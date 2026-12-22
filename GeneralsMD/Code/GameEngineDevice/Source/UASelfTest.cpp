@@ -18,6 +18,10 @@
 #include "GameClient/UASelfTest.h"
 #include "GameClient/UAWeather.h"
 #include "GameClient/View.h"
+#include "Common/PlayerTemplate.h"
+#include "Common/ThingTemplate.h"
+#include "GameNetwork/GameInfo.h"
+#include "GameLogic/Object.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/ScriptEngine.h"
@@ -178,6 +182,29 @@ void UASelfTest_update()
 	{
 		line >> x;
 		UAWeather_forceHour(x);
+	}
+	else if (what == "bots")			// army of all bots, before start
+	{
+		std::string name;
+		line >> name;
+		for (Int i = 0; i < ThePlayerTemplateStore->getPlayerTemplateCount(); ++i)
+			if (ThePlayerTemplateStore->getNthPlayerTemplate(i)->getName() == name.c_str())
+				for (Int k = 0; k < MAX_SLOTS; ++k)
+					if (TheSkirmishGameInfo->getSlot(k) && TheSkirmishGameInfo->getSlot(k)->isAI())
+						TheSkirmishGameInfo->getSlot(k)->setPlayerTemplate(i);
+	}
+	else if (what == "count")			// what every player owns
+	{
+		for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+		{
+			Player *p = ThePlayerList->getNthPlayer(i);
+			std::string all;
+			for (Object *o = TheGameLogic->getFirstObject(); p->getPlayerTemplate() && p->getPlayerTemplate()->isPlayableSide() && o; o = o->getNextObject())
+				if (o->getControllingPlayer() == p && (o->isKindOf(KINDOF_STRUCTURE) || o->isKindOf(KINDOF_DOZER)) && !o->isEffectivelyDead())
+					all += std::string(" ") + o->getTemplate()->getName().str() + (o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) ? "(building)" : "");
+			if (!all.empty())
+				fprintf(stderr, "[SELFTEST] player %d %s $%u:%s\n", i, p->getPlayerTemplate()->getName().str(), p->getMoney()->countMoney(), all.c_str());
+		}
 	}
 	else if (what == "prize")
 		UASuperReset_give(ThePlayerList->getLocalPlayer());

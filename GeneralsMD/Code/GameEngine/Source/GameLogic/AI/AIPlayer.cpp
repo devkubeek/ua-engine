@@ -567,9 +567,12 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 		return nullptr;
 	}
 	Real angle = info->getAngle();
- 	if( TheBuildAssistant->isLocationLegalToBuild( &pos, bldgPlan, angle,
-																								 BuildAssistant::NO_ENEMY_OBJECT_OVERLAP,
-																								 dozer, m_player ) != LBC_OK ) {
+	// UA build: a spot that the map itself forbids (outside the base, off the map, on a lane) is not an enemy at the door:
+	// look for another one below. Without this the first such building stopped the whole base for the rest of the match.
+	const LegalBuildCode spot = TheBuildAssistant->isLocationLegalToBuild( &pos, bldgPlan, angle,
+																								 BuildAssistant::NO_ENEMY_OBJECT_OVERLAP, dozer, m_player );
+	const Bool lookElsewhere = isSkirmishAI() && (spot == LBC_RESTRICTED_TERRAIN || TheScriptEngine->getCounter("RzA6Clock") != nullptr);
+	if( spot != LBC_OK && !lookElsewhere ) {
 		// If there's enemy units or structures, don't build/rebuild.
 		TheTerrainVisual->removeAllBibs();	// isLocationLegalToBuild adds bib feedback, turn it off.  jba.
 		return nullptr;

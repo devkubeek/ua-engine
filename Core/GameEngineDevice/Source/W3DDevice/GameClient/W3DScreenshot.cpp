@@ -20,6 +20,7 @@
 #include "Common/GlobalData.h"
 #include "GameClient/GameText.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/UASelfTest.h"
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/surfaceclass.h"
 #include "WWLib/mpsc_intrusive_queue.h"
@@ -28,10 +29,10 @@
 #ifndef _WIN32
 #include <thread>
 #include <filesystem>
-#include "GameClient/UASelfTest.h"
+
+#endif
 
 Int UASelfTest_shot = 0;
-#endif
 
 struct ScreenshotThreadData
 {
