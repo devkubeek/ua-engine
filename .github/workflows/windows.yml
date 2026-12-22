@@ -1,0 +1,16 @@
+name: Windows build
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+concurrency:
+  group: windows
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+jobs:
+  windows:
+    uses: ./.github/workflows/build-windows.yml

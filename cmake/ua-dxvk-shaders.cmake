@@ -1,0 +1,17 @@
+# UA build: DXVK keeps Direct3D 8 programs to pixel shader 1.x. Our shader pack is pixel shader 2.x, which its
+# Direct3D 9 half runs without changes, so only that check is lifted. Run in the DXVK source directory.
+set(F "src/d3d9/d3d9_device.cpp")
+file(READ "${F}" S)
+set(OLD "const uint32_t shaderModelPS = m_isD3D8Compatible ? std::min(1u, m_d3d9Options.shaderModel) : m_d3d9Options.shaderModel;")
+set(NEW "const uint32_t shaderModelPS = m_d3d9Options.shaderModel;")
+string(FIND "${S}" "${OLD}" AT)
+if(NOT AT EQUAL -1)
+    string(REPLACE "${OLD}" "${NEW}" S "${S}")
+    file(WRITE "${F}" "${S}")
+    message(STATUS "DXVK: pixel shader 2.x allowed for Direct3D 8")
+else()
+    string(FIND "${S}" "${NEW}" AT)
+    if(AT EQUAL -1)
+        message(FATAL_ERROR "DXVK: the pixel shader check has moved, look at ${F}")
+    endif()
+endif()
