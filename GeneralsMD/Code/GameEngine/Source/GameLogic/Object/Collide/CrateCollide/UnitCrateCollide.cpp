@@ -34,6 +34,7 @@
 #include "Common/Player.h"
 #include "Common/ThingFactory.h"
 #include "Common/Xfer.h"
+#include "GameClient/UAFeed.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/Module/UnitCrateCollide.h"
@@ -88,6 +89,7 @@ Bool UnitCrateCollide::executeCrateBehavior( Object *other )
 	soundToPlay.setObjectID( other->getID() );
 	TheAudio->addAudioEvent(&soundToPlay);
 
+	UAFeed_crate( getObject(), other->getControllingPlayer(), 0 );
 	return TRUE;
 }
 

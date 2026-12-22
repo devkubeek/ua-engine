@@ -95,6 +95,12 @@ static void drawFramerateBar();
 #include "W3DDevice/GameClient/W3DVideoBuffer.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/W3DPostProcess.h"
+#include "W3DDevice/GameClient/UARain.h"
+#include "GameClient/UAWeather.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "GameLogic/PartitionManager.h"
+#include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DDebugDisplay.h"
 #include "W3DDevice/GameClient/W3DProjectedShadow.h"
 #include "W3DDevice/GameClient/W3DScreenshot.h"
@@ -2174,6 +2180,52 @@ void W3DDisplay::step()
 
 //DECLARE_PERF_TIMER(BigAssRenderLoop)
 
+/// UA build: where a drop of rain ends, FALSE where this player sees only black
+static bool uaRainPlace( float x, float y, float *z )
+{
+	Coord3D p;
+	p.set(x, y, 0.0f);
+	if (ThePartitionManager->getShroudStatusForPlayer(ThePlayerList->getLocalPlayer()->getPlayerIndex(), &p) == CELLSHROUD_SHROUDED)
+		return false;
+	Real ground = TheTerrainLogic->getGroundHeight(x, y), water = 0.0f;
+	if (TheTerrainLogic->isUnderwater(x, y, &water) && water > ground)
+		ground = water;
+	*z = ground;
+	return true;
+}
+
+/// UA build: the rain is a part of the world, so it is drawn before the picture goes through the shaders
+static void uaDrawRain()
+{
+	Real night = 0.0f, rain = 0.0f;
+	UAWeather_look(&night, &rain);
+	W3DView *view = (W3DView *)TheTacticalView;
+	if (rain <= 0.01f || !view || !view->get3DCamera() || !ThePartitionManager || !TheTerrainLogic || !ThePlayerList)
+		return;
+	UARainLook look;
+	Matrix4x4 proj;
+	view->get3DCamera()->Get_D3D_Projection_Matrix(&proj);
+	Matrix3D eye;
+	view->get3DCamera()->Get_View_Matrix(&eye);
+	// W3D keeps its matrices as columns, Direct3D as rows
+	for (Int i = 0; i < 4; ++i)
+		for (Int j = 0; j < 4; ++j)
+		{
+			look.projection[i * 4 + j] = proj[j][i];
+			look.view[i * 4 + j] = j < 3 ? eye[j][i] : (i == 3 ? 1.0f : 0.0f);
+		}
+	const Coord3D from = TheTacticalView->get3DCameraPosition();
+	look.eye[0] = from.x; look.eye[1] = from.y; look.eye[2] = from.z;
+	look.light[0] = 0.95f - 0.55f * night;
+	look.light[1] = 0.95f - 0.48f * night;
+	look.light[2] = 0.95f - 0.30f * night;
+	look.power = rain;
+	look.seconds = (timeGetTime() % 3600000u) / 1000.0;
+	UARain_draw(look, uaRainPlace);
+	DX8Wrapper::Invalidate_Cached_Render_States();
+	ShaderClass::Invalidate();
+}
+
 // W3DDisplay::draw ===========================================================
 /** Draw the entire W3D Display */
 //=============================================================================
@@ -2390,6 +2442,7 @@ AGAIN:
 
 				// draw all views of the world
 				drawViews();
+				uaDrawRain();
 
 				// GeneralsX @feature fbraz3 08/10/2026 Apply bloom, HDR tone curve, and FXAA before UI drawing
 				if (TheW3DPostProcess)

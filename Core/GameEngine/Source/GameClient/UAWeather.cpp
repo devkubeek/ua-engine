@@ -17,6 +17,7 @@
 #include "GameClient/Display.h"
 #include "GameClient/Image.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
 #include "GameClient/UAWeather.h"
 #include "GameClient/View.h"
@@ -185,32 +186,6 @@ namespace
 		}
 	}
 
-	void drops( Real power )
-	{
-		const Int w = TheDisplay->getWidth(), h = TheDisplay->getHeight();
-		const Real k = h / 1080.0f, t = timeGetTime() / 1000.0f;
-		const Int count = (Int)(430 * power);
-		for (Int i = 0; i < count; ++i)
-		{
-			const UnsignedInt a = hash(i, 71), b = hash(i, 913);
-			const Real nearness = 0.45f + (Real)(a & 255) / 255.0f * 0.55f;
-			const Real len = (26.0f + 34.0f * nearness) * k, speed = (1150.0f + 900.0f * nearness) * k, span = h + 2.0f * len;
-			const Real fall = (Real)((b >> 4) & 4095) / 4095.0f * span + t * speed;
-			const Int pass = (Int)(fall / span);
-			const Real y = fall - pass * span - len;
-			const Real x = (Real)(hash(i, 5000 + pass) & 4095) / 4095.0f * (w + 0.25f * h) - 0.22f * y;
-			TheDisplay->drawLine((Int)x, (Int)y, (Int)(x - 0.22f * len), (Int)(y + len), max(1.0f, 1.3f * nearness * k),
-				GameMakeColor(196, 212, 228, (Int)(28 + 62 * nearness * nearness)));
-			// a drop that has reached the ground
-			if ((i & 3) == 0)
-			{
-				const UnsignedInt c = hash(i, 9000 + (UnsignedInt)(t * 9.0f + i * 0.37f));
-				const Int sx = (Int)((c & 4095) / 4095.0f * w), sy = (Int)(((c >> 12) & 4095) / 4095.0f * h), r = max(1, (Int)(2.4f * k));
-				TheDisplay->drawFillRect(sx - r, sy, 2 * r, max(1, r / 2), GameMakeColor(205, 218, 230, 74));
-			}
-		}
-	}
-
 	void findLamps()
 	{
 		s_lamps.clear();
@@ -309,12 +284,12 @@ void UAWeather_drawWorld()
 	if (s_night != s_wasNight)
 	{
 		s_wasNight = s_night;
-		TheInGameUI->messageNoFormat(UnicodeString(s_night ? L"\u041d\u0430\u0441\u0442\u0430\u043b\u0430 \u043d\u0456\u0447: \u0443\u0441\u0456 \u0431\u0430\u0447\u0430\u0442\u044c \u043d\u0430 30% \u0431\u043b\u0438\u0436\u0447\u0435" : L"\u0421\u0432\u0456\u0442\u0430\u0454: \u0432\u0438\u0434\u043d\u043e \u044f\u043a \u0443\u0434\u0435\u043d\u044c"));
+		UAFeed_say(UAFEED_SKY, s_night, UnicodeString(s_night ? L"\u041d\u0430\u0441\u0442\u0430\u043b\u0430 \u043d\u0456\u0447: \u0443\u0441\u0456 \u0431\u0430\u0447\u0430\u0442\u044c \u043d\u0430 30% \u0431\u043b\u0438\u0436\u0447\u0435" : L"\u0421\u0432\u0456\u0442\u0430\u0454: \u0432\u0438\u0434\u043d\u043e \u044f\u043a \u0443\u0434\u0435\u043d\u044c"));
 	}
 	if ((rain > 0.0f) != s_wasRain)
 	{
 		s_wasRain = rain > 0.0f;
-		TheInGameUI->messageNoFormat(UnicodeString(s_wasRain ? L"\u041f\u043e\u0447\u0430\u0432\u0441\u044f \u0434\u043e\u0449: \u0442\u0435\u0445\u043d\u0456\u043a\u0430 \u0432'\u044f\u0437\u043d\u0435 \u0432 \u0431\u043e\u043b\u043e\u0442\u0456" : L"\u0414\u043e\u0449 \u0437\u0430\u043a\u0456\u043d\u0447\u0438\u0432\u0441\u044f"));
+		UAFeed_say(UAFEED_SKY, FALSE, UnicodeString(s_wasRain ? L"\u041f\u043e\u0447\u0430\u0432\u0441\u044f \u0434\u043e\u0449: \u0442\u0435\u0445\u043d\u0456\u043a\u0430 \u0432'\u044f\u0437\u043d\u0435 \u0432 \u0431\u043e\u043b\u043e\u0442\u0456" : L"\u0414\u043e\u0449 \u0437\u0430\u043a\u0456\u043d\u0447\u0438\u0432\u0441\u044f"));
 	}
 	sound(rain > 0.25f);
 
@@ -341,8 +316,6 @@ void UAWeather_drawWorld()
 			TheDisplay->drawImage(glow, b.x - R, b.y - R * 6 / 10, b.x + R, b.y + R * 6 / 10, GameMakeColor(c * 42 / 100, c * 32 / 100, c * 17 / 100, 255), Display::DRAW_IMAGE_ADDITIVE);
 		}
 	}
-	if (rain > 0.01f)
-		drops(rain);
 }
 
 void UAWeather_drawSky( const IRegion2D& r )

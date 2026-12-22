@@ -42,6 +42,7 @@
 #include "Common/Money.h"
 #include "Common/SpecialPower.h"
 #include "GameClient/Eva.h"
+#include "GameClient/UAFeed.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/UAHud.h"
 
@@ -209,6 +210,7 @@ void OCLSpecialPower::doSpecialPowerAtLocation( const Coord3D *loc, Real angle, 
 			return;
 		}
 		money->withdraw( uaCost );
+		UAFeed_bought( uaPlayer );
 	}
 
 	// call the base class action cause we are *EXTENDING* functionality

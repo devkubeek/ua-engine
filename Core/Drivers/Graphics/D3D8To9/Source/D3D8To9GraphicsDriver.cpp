@@ -94,7 +94,7 @@ const GraphicsDriverDescriptor &getDriverDescriptor()
 		"Direct3D 9 (d3d8to9)",
 		"Direct3D 9",
 		kSupportedPlatforms,
-		80,
+		110,	// UA build: before Direct3D 11, whose layer has no pixel shader 2.x
 		true,
 		{
 			false, // supportsNativeMSAA (d3d8to9 renders without MSAA)

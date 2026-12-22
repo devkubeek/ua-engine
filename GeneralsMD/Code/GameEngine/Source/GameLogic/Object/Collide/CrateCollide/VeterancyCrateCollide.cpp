@@ -31,6 +31,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/Player.h"
 #include "Common/Xfer.h"
+#include "GameClient/UAFeed.h"
 #include "GameLogic/ExperienceTracker.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
@@ -166,6 +167,7 @@ Bool VeterancyCrateCollide::executeCrateBehavior( Object *other )
 		TheScriptEngine->transferObjectName( getObject()->getName(), other );
 	}
 
+	UAFeed_crate( getObject(), other->getControllingPlayer(), 0 );
 	return TRUE;
 }
 

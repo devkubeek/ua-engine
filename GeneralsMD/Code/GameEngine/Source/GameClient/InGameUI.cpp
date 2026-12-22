@@ -79,6 +79,7 @@
 #include "GameClient/SelectionXlat.h"
 #include "GameClient/Shadow.h"
 #include "GameClient/GlobalLanguage.h"
+#include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
 #include "GameClient/UAHudLayout.h"
 #include "GameClient/UAWeather.h"
@@ -2583,6 +2584,8 @@ void InGameUI::freeMessageResources()
 {
 	Int i;
 
+	UAFeed_reset();
+
 	// release display strings and set text to empty
 	for( i = 0; i < MAX_UI_MESSAGES; i++ )
 	{
@@ -2634,6 +2637,7 @@ void InGameUI::message( AsciiString stringManagerLabel, ... )
 
 	// fetch the string from the string manger
 	stringManagerString = TheGameText->fetch( stringManagerLabel.str() );
+	UAFeed_label( stringManagerLabel );
 
 	// GeneralsX @bugfix copilot 19/04/2026 Route UI text formatting through UnicodeString for cross-platform wide printf compatibility.
 	va_list args;
@@ -2702,6 +2706,13 @@ void InGameUI::addMessageText( const UnicodeString& formattedMessage, const RGBC
 	Int i;
 	Color color1 = m_messageColor1;
 	Color color2 = m_messageColor2;
+
+	// UA build: our own list of events instead of the plain lines
+	if (UAHud_on())
+	{
+		UAFeed_add( formattedMessage, rgbColor ? rgbColor->getAsInt() | GameMakeColor( 0, 0, 0, 255 ) : 0 );
+		return;
+	}
 
 	if (rgbColor)
 	{
@@ -4110,8 +4121,7 @@ void InGameUI::postDraw()
 		// GeneralsX @feature ClaudeCode 22/11/2026 Game messages start at the left edge of the UI layout rect instead of the far screen corner.
 		x = m_messagePosition.x + TheDisplay->getUILayoutOriginX();
 		y = m_messagePosition.y;
-		if (UAHud_on())
-			y = TheDisplay->getHeight() * 40 / 100;   // UA build: on the left at half height, clear of the match bar
+		UAFeed_draw();   // UA build: on the left at half height, clear of the match bar
 		for( i = MAX_UI_MESSAGES - 1; i >= 0; i-- )
 		{
 

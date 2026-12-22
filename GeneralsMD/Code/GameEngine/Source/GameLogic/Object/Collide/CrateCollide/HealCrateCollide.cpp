@@ -33,6 +33,7 @@
 #include "Common/MiscAudio.h"
 #include "Common/Player.h"
 #include "Common/Xfer.h"
+#include "GameClient/UAFeed.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/HealCrateCollide.h"
 
@@ -61,6 +62,7 @@ Bool HealCrateCollide::executeCrateBehavior( Object *other )
 	soundToPlay.setPosition( other->getPosition() );
 	TheAudio->addAudioEvent(&soundToPlay);
 
+	UAFeed_crate( getObject(), other->getControllingPlayer(), 0 );
 	return TRUE;
 }
 

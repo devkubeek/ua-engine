@@ -59,6 +59,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/Eva.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/UAFeed.h"
 #include "GameClient/InGameUI.h"
 
 #include "GameClient/UAWeather.h"
@@ -3003,6 +3004,7 @@ void Object::scoreTheKill( const Object *victim )
 {
 	// Do stuff that has nothing to do with experience points here, like tell our Player we killed something
 	/// @todo Multiplayer score hook location?
+	UAFeed_destroyed( victim );
 
 	Player* victimController = victim->getControllingPlayer();
 	// if the other player is not a playable side (i.e. they are civilian, observer, whatever)

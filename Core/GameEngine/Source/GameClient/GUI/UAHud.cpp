@@ -933,6 +933,20 @@ static Int sideOfPlayer( const Player *p )
 	return 0;
 }
 
+Int UAHud_side( const Player *p ) { return sideOfPlayer(p); }
+
+Int UAHud_sideOfObject( const Object *obj )
+{
+	Int side = sideOfPlayer(obj->getControllingPlayer());
+	// buildings of the map belong to the creeps of a side
+	if (side == 0 && obj->getTeam())
+	{
+		const char *team = obj->getTeam()->getName().str();
+		side = strstr(team, "CW") ? 1 : strstr(team, "CE") ? 2 : 0;
+	}
+	return side;
+}
+
 const Image *UAHud_sideImage( const Image *image, const Object *owner )
 {
 	if (!image || !UAHud_on() || !TheMappedImageCollection || !TheGameLogic || !TheGameLogic->isInGame())
@@ -959,19 +973,7 @@ const Image *UAHud_sideImage( const Image *image, const Object *owner )
 	}
 	if (!it->second.west || !it->second.east)
 		return image;
-	Int side = 0;
-	if (owner)
-	{
-		side = sideOfPlayer(owner->getControllingPlayer());
-		// buildings of the map belong to the creeps of a side
-		if (side == 0 && owner->getTeam())
-		{
-			const char *team = owner->getTeam()->getName().str();
-			side = strstr(team, "CW") ? 1 : strstr(team, "CE") ? 2 : 0;
-		}
-	}
-	else if (ThePlayerList)
-		side = sideOfPlayer(ThePlayerList->getLocalPlayer());
+	const Int side = owner ? UAHud_sideOfObject(owner) : ThePlayerList ? sideOfPlayer(ThePlayerList->getLocalPlayer()) : 0;
 	return side == 1 ? it->second.west : side == 2 ? it->second.east : image;
 }
 

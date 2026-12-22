@@ -71,8 +71,9 @@ TEST(D3D11DriverTest, PriorityExceedsD3D8To9Fallback)
 		return desc && std::strcmp(desc->id, "d3d8to9") == 0;
 	});
 	ASSERT_NE(d3d8to9It, drivers.end());
-	EXPECT_GT((*d3d11It)->defaultPriority, (*d3d8to9It)->defaultPriority);
-	EXPECT_LT(d3d11It, d3d8to9It);
+	// UA build: the shader pack needs pixel shader 2.x, so Direct3D 9 goes first
+	EXPECT_LT((*d3d11It)->defaultPriority, (*d3d8to9It)->defaultPriority);
+	EXPECT_GT(d3d11It, d3d8to9It);
 #endif
 }
 

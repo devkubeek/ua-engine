@@ -367,6 +367,8 @@ struct GfxDrawBindings
 	GfxCombinerUniforms uniforms = {};
 	PixelShaderHandle pixelShader = kInvalidPixelShader;
 	std::array<std::array<float, 4>, 8> pixelShaderConstants = {};
+	std::array<TextureHandle, 4> moreTextures = { kInvalidTexture, kInvalidTexture, kInvalidTexture, kInvalidTexture };	// stages 4..7, only for pixel shader 2.x
+	std::array<GfxSamplerState, 4> moreSamplers = {};
 	std::array<uint32_t, 4> colorArg0 = { 1u, 1u, 1u, 1u };
 	std::array<uint32_t, 4> alphaArg0 = { 1u, 1u, 1u, 1u };
 	std::array<uint32_t, 4> texTransformFlags = {};

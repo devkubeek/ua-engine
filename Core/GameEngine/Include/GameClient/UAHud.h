@@ -23,6 +23,8 @@ void UAHud_drawLabels();
 /// Rubizh map: the blue (West) or red (East) version of a picture: <name>_W, <name>_E. The side is that of the object,
 /// or of the player at the screen. <name>_UA is the picture of the Ukrainian army. The picture itself when there is no such version.
 const Image *UAHud_sideImage( const Image *image, const Object *owner = nullptr );
+Int UAHud_side( const class Player *p );				///< Rubizh map: 1 = West, 2 = East, 0 = no sides here
+Int UAHud_sideOfObject( const Object *obj );		///< the same for the owner of an object, creeps too
 void UAHud_hint( const IRegion2D& r, const UnicodeString& t );	///< name to show when the mouse is over this place
 void UAHud_placeChat( GameWindow *parent, GameWindow *entry, GameWindow *type, GameWindow *clear );
 void UAHud_drawPower( GameWindow *window );

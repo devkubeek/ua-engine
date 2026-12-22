@@ -1393,7 +1393,8 @@ struct MetalBackend::Impl
 			}
 		}
 
-		const bool useGamma = gammaEnabled && !forceGammaDisable;
+		// UA build: the curve belongs to the screen, not to pictures that are drawn first and used again
+		const bool useGamma = gammaEnabled && !forceGammaDisable && activeTarget.colorTexture == RHI::kInvalidTexture;
 		id<MTLTexture> lutTex = useGamma ? gammaTexture : whiteTexture;
 		if (lutTex != boundTextures[4])
 		{
@@ -1420,6 +1421,21 @@ struct MetalBackend::Impl
 
 		if (bindings.pixelShader != RHI::kInvalidPixelShader)
 		{
+			// UA build: stages 4..7 of pixel shader 2.x, slot 4 is taken by the gamma curve
+			for (uint32_t i = 0u; i < 4u; ++i)
+			{
+				const auto it = textures.find(bindings.moreTextures[i]);
+				if (bindings.moreTextures[i] == RHI::kInvalidTexture || it == textures.end() || !it->second.texture)
+				{
+					continue;
+				}
+				[currentEncoder setFragmentTexture:it->second.texture atIndex:5u + i];
+				uint64_t samplerKey = 0u;
+				if (id<MTLSamplerState> samp = getOrCreateSampler(bindings.moreSamplers[i], samplerKey))
+				{
+					[currentEncoder setFragmentSamplerState:samp atIndex:4u + i];
+				}
+			}
 			MetalPsConstantsBlock psConsts;
 			for (size_t i = 0u; i < 8u; ++i)
 			{

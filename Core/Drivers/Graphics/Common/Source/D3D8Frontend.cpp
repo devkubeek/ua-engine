@@ -205,7 +205,9 @@ RHI::GfxFillMode mapFillMode(DWORD mode)
 
 uint32_t computePixelShaderDwordCount(const DWORD *function)
 {
-	if (!function || function[0] < D3DPS_VERSION(1, 0) || function[0] > D3DPS_VERSION(1, 4))
+	// UA build: programs of version 2.x (0xFFFF02xx) are counted the same way; what a backend cannot translate it refuses
+	const bool isPs2 = function && (function[0] & 0xFFFFFF00u) == 0xFFFF0200u;
+	if (!function || (!isPs2 && (function[0] < D3DPS_VERSION(1, 0) || function[0] > D3DPS_VERSION(1, 4))))
 	{
 		return 0u;
 	}
@@ -2536,6 +2538,15 @@ RHI::GfxDrawBindings D3D8Device::buildDrawBindings() const
 	uint32_t pixelShaderTextureCount = 0;
 	if (m_pixelShader)
 	{
+		// UA build: programs of version 2.x may read more than four textures
+		for (UINT stage = 4; stage < kTextureStageCount; ++stage)
+		{
+			if (m_textures[stage])
+			{
+				bindings.moreTextures[stage - 4] = m_textures[stage]->gpuHandle();
+				bindings.moreSamplers[stage - 4] = buildSamplerState(stage);
+			}
+		}
 		const auto program = m_pixelShaders.find(m_pixelShader);
 		if (program != m_pixelShaders.end())
 		{

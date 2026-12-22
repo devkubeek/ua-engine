@@ -70,6 +70,7 @@
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/UAWater.h"
+#include "W3DDevice/GameClient/UARain.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "GameClient/UAWeather.h"
 #include "GameClient/View.h"
@@ -836,6 +837,7 @@ HRESULT WaterRenderObjClass::generateIndexBuffer(Int sizeX, Int sizeY)
 void WaterRenderObjClass::ReleaseResources()
 {
 	UAWater_release();
+	UARain_release();
 
 	REF_PTR_RELEASE(m_indexBuffer);
 

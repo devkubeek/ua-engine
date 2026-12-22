@@ -1016,12 +1016,145 @@ MetalCombinerUniformBlock packMetalCombinerUniformBlock(const RHI::GfxDrawBindin
 	return dst;
 }
 
+/// UA build: pixel shader 2.0 / 2.x without flow control -> Metal. This is what tools/gfx/psc.py writes.
+static bool translatePs2ToMsl(const uint32_t *code, uint32_t count, std::string &outMsl, std::string *outError)
+{
+	auto fail = [&](const std::string &why) { if (outError) *outError = "ps_2_x: " + why; return false; };
+	auto letters = [](uint32_t bits) {
+		std::string s;
+		for (int i = 0; i < 4; ++i) s += "xyzw"[(bits >> (2 * i)) & 3u];
+		return s;
+	};
+	auto reg = [](uint32_t token) -> std::string {
+		const uint32_t type = getRegType(token), idx = getRegIndex(token);
+		switch (type)
+		{
+			case 0u: return idx < 32u ? "r[" + std::to_string(idx) + "]" : "";
+			case 1u: return idx == 0u ? "in.color" : idx == 1u ? "in.specular" : "";
+			case 2u: return idx < 32u ? "c[" + std::to_string(idx) + "]" : "";
+			case 3u: return idx < 4u ? "in.uv" + std::to_string(idx) : "";
+			case 8u: return idx == 0u ? "oC0" : "";
+			default: return "";
+		}
+	};
+	std::ostringstream defs, body;
+	uint32_t samplers = 0u, pos = 1u;
+	bool ended = false;
+	while (pos < count)
+	{
+		const uint32_t token = code[pos++], op = token & 0xFFFFu;
+		if (op == 0xFFFFu) { ended = true; break; }
+		if (op == 0xFFFEu) { pos += (token >> 16) & 0x7FFFu; continue; }
+		const uint32_t n = (token >> 24) & 0xFu;
+		if (pos + n > count) return fail("cut off");
+		const uint32_t *p = code + pos;
+		pos += n;
+		if (op == 0u) continue;
+		if (op == 31u)	// dcl
+		{
+			if (n == 2u && getRegType(p[1]) == 10u) samplers |= 1u << (getRegIndex(p[1]) & 7u);
+			continue;
+		}
+		if (op == 81u)	// def
+		{
+			if (n != 5u || getRegIndex(p[0]) >= 32u) return fail("bad constant");
+			defs << "    c[" << getRegIndex(p[0]) << "] = float4(" << floatLiteral(p[1]) << ", " << floatLiteral(p[2]) << ", " << floatLiteral(p[3]) << ", " << floatLiteral(p[4]) << ");\n";
+			continue;
+		}
+		if (n < 2u) return fail("opcode " + std::to_string(op));
+		const std::string dst = reg(p[0]);
+		if (dst.empty()) return fail("destination");
+		std::string a[3];
+		for (uint32_t i = 1u; i < n && i < 4u; ++i)
+		{
+			if (op == 66u && i == 2u) break;
+			std::string s = reg(p[i]);
+			if (s.empty()) return fail("source");
+			s += "." + letters((p[i] >> 16) & 0xFFu);
+			switch ((p[i] >> 24) & 0xFu)
+			{
+				case 0u: break;
+				case 1u: s = "(-" + s + ")"; break;
+				case 11u: s = "abs(" + s + ")"; break;
+				case 12u: s = "(-abs(" + s + "))"; break;
+				default: return fail("source modifier");
+			}
+			a[i - 1u] = s;
+		}
+		std::string e;
+		uint32_t need = 1u;
+		switch (op)
+		{
+			case 1u: e = a[0]; break;
+			case 2u: need = 2u; e = a[0] + " + " + a[1]; break;
+			case 3u: need = 2u; e = a[0] + " - " + a[1]; break;
+			case 4u: need = 3u; e = a[0] + " * " + a[1] + " + " + a[2]; break;
+			case 5u: need = 2u; e = a[0] + " * " + a[1]; break;
+			case 6u: e = "float4(ps2_rcp(" + a[0] + ".x))"; break;
+			case 7u: e = "float4(ps2_rsq(" + a[0] + ".x))"; break;
+			case 8u: need = 2u; e = "float4(dot(" + a[0] + ".xyz, " + a[1] + ".xyz))"; break;
+			case 9u: need = 2u; e = "float4(dot(" + a[0] + ", " + a[1] + "))"; break;
+			case 10u: need = 2u; e = "min(" + a[0] + ", " + a[1] + ")"; break;
+			case 11u: need = 2u; e = "max(" + a[0] + ", " + a[1] + ")"; break;
+			case 14u: e = "float4(exp2(" + a[0] + ".x))"; break;
+			case 15u: e = "float4(log2(max(abs(" + a[0] + ".x), 1.0e-30f)))"; break;
+			case 18u: need = 3u; e = a[2] + " + " + a[0] + " * (" + a[1] + " - " + a[2] + ")"; break;
+			case 19u: e = "fract(" + a[0] + ")"; break;
+			case 32u: need = 2u; e = "float4(pow(abs(" + a[0] + ".x), " + a[1] + ".x))"; break;
+			case 35u: e = "abs(" + a[0] + ")"; break;
+			case 36u: e = a[0] + " * ps2_rsq(dot(" + a[0] + ".xyz, " + a[0] + ".xyz))"; break;
+			case 88u: need = 3u; e = "select(" + a[2] + ", " + a[1] + ", " + a[0] + " >= float4(0.0f))"; break;
+			case 90u: need = 3u; e = "float4(dot(" + a[0] + ".xy, " + a[1] + ".xy) + " + a[2] + ".x)"; break;
+			case 66u:
+			{
+				if (n != 3u || getRegType(p[2]) != 10u || getRegIndex(p[2]) > 7u) return fail("texture");
+				const std::string s = std::to_string(getRegIndex(p[2]));
+				samplers |= 1u << getRegIndex(p[2]);
+				e = "tex" + s + ".sample(samp" + s + ", " + a[0] + ".xy)";
+				break;
+			}
+			default: return fail("opcode " + std::to_string(op));
+		}
+		if (op != 66u && n < need + 1u) return fail("operands");
+		if (((p[0] >> 20) & 1u) != 0u) e = "saturate(" + e + ")";
+		const std::string mask = formatWriteMask((p[0] >> 16) & 0xFu);
+		body << "    " << dst << "." << mask << " = float4(" << e << ")." << mask << ";\n";
+	}
+	if (!ended) return fail("no end");
+
+	std::ostringstream ss;
+	ss << kMetalFragmentPrelude << "\n"
+	   << "static float ps2_rcp(float v) { return v == 0.0f ? 3.4e38f : 1.0f / v; }\n"
+	   << "static float ps2_rsq(float v) { return v == 0.0f ? 3.4e38f : rsqrt(abs(v)); }\n"
+	   << "struct PsConstants\n{\n    float4 psConst[8];\n};\n\n"
+	   << "fragment float4 custom_ps(\n    FragIn in [[stage_in]],\n"
+	   << "    constant CombinerUniforms &u_ps [[buffer(0)]],\n    constant PsConstants &u_psConsts [[buffer(1)]],\n";
+	for (uint32_t i = 0u; i < 8u; ++i)
+	{
+		if (samplers & (1u << i))
+		{
+			ss << "    texture2d<float> tex" << i << " [[texture(" << (i < 4u ? i : i + 1u) << ")]],\n    sampler samp" << i << " [[sampler(" << i << ")]],\n";
+		}
+	}
+	ss << "    texture2d<float> gammaLut [[texture(4)]])\n{\n"
+	   << "    float4 c[32] = {};\n    for (int i = 0; i < 8; ++i) c[i] = u_psConsts.psConst[i];\n" << defs.str()
+	   << "    float4 r[32] = {};\n    float4 oC0 = float4(0.0f);\n" << body.str()
+	   << "    constexpr sampler lutSampler(filter::linear, address::clamp_to_edge);\n"
+	   << "    return finalize_pixel_output(saturate(oC0), in.fog, u_ps, gammaLut, lutSampler);\n}\n";
+	outMsl = ss.str();
+	return true;
+}
+
 bool translateD3D8PixelShaderToMsl(
 	const uint32_t *bytecode,
 	uint32_t dwordCount,
 	std::string &outMsl,
 	std::string *outError)
 {
+	if (bytecode && dwordCount >= 2u && (bytecode[0] & 0xFFFFFF00u) == 0xFFFF0200u)
+	{
+		return translatePs2ToMsl(bytecode, dwordCount, outMsl, outError);
+	}
 	if (!bytecode || dwordCount < 2u || bytecode[0] < 0xFFFF0100u || bytecode[0] > 0xFFFF0104u)
 	{
 		if (outError) *outError = "invalid ps_1_x header";
