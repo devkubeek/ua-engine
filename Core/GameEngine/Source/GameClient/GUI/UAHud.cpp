@@ -37,6 +37,8 @@
 #include "GameLogic/UASuperReset.h"
 #include "GameClient/UAHudLayout.h"
 #include "GameClient/UAStyle.h"
+#include "GameClient/View.h"
+#include "GameLogic/TerrainLogic.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/SpecialPowerModule.h"
@@ -46,20 +48,25 @@
 
 namespace
 {
-	enum { SHOP_ITEMS = 8 };
+	enum { SHOP_ITEMS = 8, AF_ROWS = 6 };
 	const Real SHOP_LIFT = 74.0f;	// the shop panel stands above the money block
 	const char *SHOP_OBJECT = "UA_RubizhHoldBeacon";
 	const char *SHOP_SET = "UA_ShopPanelCommandSet";
 	const char *GLYPH_BUTTON = "Command_UAHudHoldLine";
+	const char *PRIZE_BUTTON = "Command_UAPanelSuperReset";
 
 	enum { TXT_GLYPH, TXT_HEALTH, TXT_DAMAGE, TXT_ARMOR, TXT_NAME, TXT_POWER, TXT_SHOP, TXT_SHOP_TITLE, TXT_SHOP_HEAD, TXT_LABEL,
-		TXT_ITEM, TXT_PRICE = TXT_ITEM + SHOP_ITEMS, TXT_COUNT = TXT_PRICE + SHOP_ITEMS };
+		TXT_ITEM, TXT_PRICE = TXT_ITEM + SHOP_ITEMS, TXT_AF_TAG = TXT_PRICE + SHOP_ITEMS, TXT_AF_TAG2, TXT_AF_TITLE, TXT_AF_STATE,
+		TXT_AF_HEAD1, TXT_AF_HEAD2, TXT_AF_NOTE, TXT_PRIZE, TXT_AF_PRIZE, TXT_AF_GUARD = TXT_AF_PRIZE + AF_ROWS, TXT_COUNT = TXT_AF_GUARD + AF_ROWS };
 
 	DisplayString *s_text[TXT_COUNT] = {};
 	GameWindow *s_master = nullptr, *s_glyph = nullptr, *s_shopButton = nullptr, *s_shop = nullptr, *s_shopClose = nullptr;
 	GameWindow *s_items[SHOP_ITEMS] = {};
 	const CommandButton *s_itemCommand[SHOP_ITEMS] = {};
 	Int s_masterY = 0;
+	// the airfield: sign over the island, panel, slot of the prize
+	GameWindow *s_fieldTag = nullptr, *s_field = nullptr, *s_fieldClose = nullptr, *s_prize = nullptr, *s_prizeButton = nullptr;
+	UnsignedInt s_prizeSince = 0;
 
 	// the first place of the windows that show a context (observer, construction and so on)
 	struct Kept { GameWindow *window; Int x, y, w, h; GameFont *font; };
@@ -422,18 +429,7 @@ namespace
 			const UnsignedInt cost = UAShop_powerCost(c->getSpecialPowerTemplate());
 			UnicodeString t;
 			Color color = AMBER;
-			if (UASuperReset_isPower(c->getSpecialPowerTemplate()))
-			{
-				const Int have = UASuperReset_count(p);
-				if (have > 0)
-					t.format(L"\u043c\u0430\u0454\u0448: %d", have);
-				else
-				{
-					t = UnicodeString(L"\u043f\u0440\u0438\u0437 \u0430\u0435\u0440\u043e\u0434\u0440\u043e\u043c\u0443");
-					color = DIM;
-				}
-			}
-			else if (wait > 0)
+			if (wait > 0)
 			{
 				t = clockText(wait);
 				color = LIGHT;
@@ -602,8 +598,351 @@ Object *UAShortcut_findObject( const CommandButton *command )
 }
 
 //-------------------------------------------------------------------------------------------------
+// The airfield in the river: a click shows who guards it and what for (like the pit of Roshan), and the prize that a
+// player has won lies in a slot between the unit block and the money.
+//-------------------------------------------------------------------------------------------------
+namespace
+{
+	enum { AF_CLOSED, AF_GUARDED, AF_CRATES, AF_WAITING };
+
+	Int counter( const char *name )
+	{
+		const TCounter *c = TheScriptEngine ? TheScriptEngine->getCounter(name) : nullptr;
+		return c ? c->value : 0;
+	}
+
+	/// middle of the island in the world; FALSE on maps without it
+	Bool airfieldPlace( Coord3D *at )
+	{
+		if (!UAHud_on() || !TheGameLogic || !TheGameLogic->isInGame() || !TheTerrainLogic)
+			return FALSE;
+		const Waypoint *w = TheTerrainLogic->getWaypointByName("AfC1");
+		if (!w)
+			return FALSE;
+		*at = *w->getLocation();
+		at->x -= 15.0f;
+		at->y += 20.0f;
+		at->z = TheTerrainLogic->getGroundHeight(at->x, at->y);
+		return TRUE;
+	}
+
+	Bool cratesLie()
+	{
+		static UnsignedInt s_looked = 0;
+		static Bool s_lie = FALSE;
+		const UnsignedInt now = TheGameLogic->getFrame();
+		if (now - s_looked >= LOGICFRAMES_PER_SECOND / 2 || now < s_looked)
+		{
+			s_looked = now;
+			s_lie = FALSE;
+			for (const Object *o = TheGameLogic->getFirstObject(); o && !s_lie; o = o->getNextObject())
+				s_lie = strncmp(o->getTemplate()->getName().str(), "UA_AfCrate", 10) == 0;
+		}
+		return s_lie;
+	}
+
+	Int airfieldState()
+	{
+		if (TheScriptEngine->uaGetFlag("RzAfLive"))
+			return AF_GUARDED;
+		if (cratesLie())
+			return AF_CRATES;
+		return counter("RzAfRound") > 0 ? AF_WAITING : AF_CLOSED;
+	}
+
+	/// which guard and prizes to show: those that are there now, or the next ones
+	Int airfieldRound( Int state )
+	{
+		const Int done = counter("RzAfRound");
+		return max(1, min(3, state == AF_GUARDED || state == AF_CRATES ? done : done + 1));
+	}
+
+	UnicodeString airfieldText( Int state )
+	{
+		if (state == AF_GUARDED)
+			return UnicodeString(L"\u041e\u0445\u043e\u0440\u043e\u043d\u0430 \u043d\u0430 \u043c\u0456\u0441\u0446\u0456");
+		if (state == AF_CRATES)
+			return UnicodeString(L"\u041f\u0440\u0438\u0437\u0438 \u043b\u0435\u0436\u0430\u0442\u044c \u043d\u0430 \u043f\u0435\u0440\u043e\u043d\u0456!");
+		UnicodeString t;
+		// the guard comes with wave 5; one wave a minute, RzA5Next counts down to the next one
+		const Int left = state == AF_WAITING ? counter("RzAfTimer") : max(0, 4 - counter("RubizhWave")) * 60 * LOGICFRAMES_PER_SECOND + counter("RzA5Next");
+		t.format(L"\u041e\u0445\u043e\u0440\u043e\u043d\u0430 \u0431\u0443\u0434\u0435 \u0447\u0435\u0440\u0435\u0437 %ls", clockText(max(0, left)).str());
+		return t;
+	}
+
+	void openAirfield( Bool open )
+	{
+		if (!s_field || open == !s_field->winIsHidden())
+			return;
+		s_field->winHide(!open);
+		if (open)
+			s_field->winBringToTop();
+	}
+
+	WindowMsgHandledType airfieldInput( GameWindow *window, UnsignedInt msg, WindowMsgData, WindowMsgData )
+	{
+		switch (msg)
+		{
+			case GWM_LEFT_DOWN: case GWM_LEFT_DRAG: case GWM_RIGHT_DOWN: case GWM_RIGHT_UP:
+				return MSG_HANDLED;
+			case GWM_LEFT_UP:
+				openAirfield(window == s_fieldTag && s_field && s_field->winIsHidden());
+				if (TheAudio)
+				{
+					AudioEventRTS click("GUIClick");
+					TheAudio->addAudioEvent(&click);
+				}
+				return MSG_HANDLED;
+			default:
+				return MSG_IGNORED;
+		}
+	}
+
+	IRegion2D placeOf( GameWindow *w )
+	{
+		Int x, y, cx, cy;
+		w->winGetScreenPosition(&x, &y);
+		w->winGetSize(&cx, &cy);
+		IRegion2D r;
+		r.lo.x = x; r.lo.y = y; r.hi.x = x + cx; r.hi.y = y + cy;
+		return r;
+	}
+
+	/// the sign over the island
+	void airfieldTagDraw( GameWindow *window, WinInstanceData * )
+	{
+		const IRegion2D r = placeOf(window);
+		const Bool over = mouseIn(r);
+		const Real k = UAHud_scale();
+		TheDisplay->drawFillRect(r.lo.x, r.lo.y, r.hi.x - r.lo.x, r.hi.y - r.lo.y, over ? GameMakeColor(44, 52, 28, 236) : GameMakeColor(14, 18, 11, 206));
+		UAStyle_frame(r.lo.x, r.lo.y, r.hi.x, r.hi.y);
+		const Int h = r.hi.y - r.lo.y, pad = (Int)(5 * k);
+		IRegion2D icon;
+		icon.lo.x = r.lo.x + pad; icon.lo.y = r.lo.y + pad; icon.hi.x = icon.lo.x + h - 2 * pad; icon.hi.y = r.hi.y - pad;
+		drawPicture(over ? "UA_Icon_crateHi" : "UA_Icon_crate", icon);
+		const Int state = airfieldState();
+		DisplayString *a = text(TXT_AF_TAG, font(14, TRUE), UnicodeString(L"\u0410\u0415\u0420\u041e\u0414\u0420\u041e\u041c")), *b = text(TXT_AF_TAG2, font(12, FALSE), airfieldText(state));
+		a->draw(icon.hi.x + pad, r.lo.y + (Int)(4 * k), AMBER, SHADE);
+		b->draw(icon.hi.x + pad, r.lo.y + (Int)(22 * k), state == AF_CRATES ? GREEN : LIGHT, SHADE);
+	}
+
+	/// lines "picture|words" of a text of the map; returns the y under the last one
+	Int listDraw( const AsciiString& label, Int slot, Int x, Int y, Int right, Color colour )
+	{
+		const Real k = UAHud_scale();
+		const Int iw = (Int)(54 * k), ih = (Int)(43 * k), step = (Int)(49 * k);
+		const UnicodeString all = TheGameText->fetch(label);
+		const WideChar *s = all.str();
+		for (Int n = 0; n < AF_ROWS && *s; ++n)
+		{
+			char name[64];
+			Int i = 0;
+			while (*s && *s != L'|' && i < 63)
+				name[i++] = (char)*s++;
+			name[i] = 0;
+			if (*s == L'|')
+				++s;
+			const WideChar *from = s;
+			while (*s && *s != L'\n')
+				++s;
+			UnicodeString words;
+			words.format(L"%.*ls", (Int)(s - from), from);
+			if (*s)
+				++s;
+			TheDisplay->drawFillRect(x, y, iw, ih, GameMakeColor(6, 8, 4, 255));
+			if (const Image *image = picture(name))
+				TheDisplay->drawImage(image, x + 1, y + 1, x + iw - 1, y + ih - 1);
+			DisplayString *d = text(slot + n, font(14, FALSE), words);
+			Int w, h;
+			d->getSize(&w, &h);
+			d->draw(x + iw + (Int)(10 * k), y + (ih - h) / 2, colour, SHADE);
+			y += step;
+		}
+		return y;
+	}
+
+	Int lines( const AsciiString& label )
+	{
+		const UnicodeString all = TheGameText->fetch(label);
+		Int n = 1;
+		for (const WideChar *s = all.str(); *s; ++s)
+			n += *s == L'\n' && s[1] ? 1 : 0;
+		return min(n, (Int)AF_ROWS);
+	}
+
+	void airfieldDraw( GameWindow *window, WinInstanceData *instData )
+	{
+		UAHud_panelDraw(window, instData);
+		const Real k = UAHud_scale();
+		const IRegion2D r = placeOf(window);
+		const Int state = airfieldState(), round = airfieldRound(state), x = r.lo.x + (Int)(18 * k);
+		AsciiString guard, prize;
+		guard.format("RUBIZH:AfGuard%d", round); prize.format("RUBIZH:AfPrize%d", round);
+		IRegion2D head = r; head.lo.y += (Int)(10 * k); head.hi.y = head.lo.y + (Int)(26 * k);
+		centred(TXT_AF_TITLE, head, 18, TRUE, UnicodeString(L"\u0410\u0415\u0420\u041e\u0414\u0420\u041e\u041c"), AMBER);
+		head.lo.y = head.hi.y; head.hi.y += (Int)(20 * k);
+		centred(TXT_AF_STATE, head, 13, FALSE, airfieldText(state), state == AF_CRATES ? GREEN : LIGHT);
+		Int y = head.hi.y + (Int)(8 * k);
+		text(TXT_AF_HEAD1, font(13, TRUE), UnicodeString(L"\u041f\u0420\u0418\u0417\u0418 \u0417\u0410 \u041f\u0415\u0420\u0415\u041c\u041e\u0413\u0423"))->draw(x, y, AMBER, SHADE);
+		y = listDraw(prize, TXT_AF_PRIZE, x, y + (Int)(21 * k), r.hi.x, GameMakeColor(255, 226, 150, 255)) + (Int)(6 * k);
+		text(TXT_AF_HEAD2, font(13, TRUE), UnicodeString(L"\u041e\u0425\u041e\u0420\u041e\u041d\u0410"))->draw(x, y, AMBER, SHADE);
+		y = listDraw(guard, TXT_AF_GUARD, x, y + (Int)(21 * k), r.hi.x, LIGHT);
+		text(TXT_AF_NOTE, font(12, FALSE), UnicodeString(round < 3 ? L"\u0429\u043e\u0440\u0430\u0437\u0443 \u043e\u0445\u043e\u0440\u043e\u043d\u0430 \u0441\u0438\u043b\u044c\u043d\u0456\u0448\u0430, \u0430 \u043f\u0440\u0438\u0437\u0438 \u043a\u0440\u0430\u0449\u0456" : L"\u041d\u0430\u0439\u0441\u0438\u043b\u044c\u043d\u0456\u0448\u0430 \u043e\u0445\u043e\u0440\u043e\u043d\u0430 \u0456 \u043d\u0430\u0439\u043a\u0440\u0430\u0449\u0456 \u043f\u0440\u0438\u0437\u0438"))->draw(x, y + (Int)(2 * k), DIM, SHADE);
+		const IRegion2D c = placeOf(s_fieldClose);
+		drawPicture(mouseIn(c) ? "UA_Icon_closeHi" : "UA_Icon_close", c);
+	}
+
+	/// the slot of the prize; it lights up when the prize has just come
+	void prizeDraw( GameWindow *window, WinInstanceData *instData )
+	{
+		UAHud_panelDraw(window, instData);
+		const IRegion2D r = placeOf(window);
+		const Real k = UAHud_scale(), age = (timeGetTime() - s_prizeSince) / 1000.0f;
+		const Real wave = 0.5f + 0.5f * sinf(age * (age < 8.0f ? 7.0f : 2.4f));
+		const Int glowing = (Int)((age < 8.0f ? 210 : 70) * wave);
+		for (Int i = 1; i <= 3; ++i)
+			TheDisplay->drawOpenRect(r.lo.x - i, r.lo.y - i, r.hi.x - r.lo.x + 2 * i, r.hi.y - r.lo.y + 2 * i, 1.0f, GameMakeColor(255, 206, 110, glowing / i));
+		IRegion2D t = r;
+		t.lo.y = r.hi.y - (Int)(23 * k);
+		const Int have = UASuperReset_count(ThePlayerList->getLocalPlayer());
+		UnicodeString words;
+		if (have > 1)
+			words.format(L"\u041f\u0420\u0418\u0417 x%d", have);
+		else
+			words = UnicodeString(L"\u041f\u0420\u0418\u0417");
+		centred(TXT_PRIZE, t, 13, TRUE, words, AMBER);
+	}
+
+	void prizeButtonDraw( GameWindow *window, WinInstanceData *instData )
+	{
+		const IRegion2D r = placeOf(window);
+		drawPicture("UA_ResetCameo", r);
+		if (mouseIn(r))
+		{
+			glow(r);
+			UAHud_hint(r, UnicodeString(L"\u041f\u0435\u0440\u0435\u0437\u0430\u0440\u044f\u0434\u043a\u0430: \u0432\u0441\u044f \u0442\u0432\u043e\u044f \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u044f \u043e\u0434\u0440\u0430\u0437\u0443 \u0433\u043e\u0442\u043e\u0432\u0430.\n\u041d\u0430\u0442\u0438\u0441\u043d\u0438, \u043a\u043e\u043b\u0438 \u0442\u0440\u0435\u0431\u0430. \u041e\u0434\u0438\u043d \u0440\u0430\u0437."));
+		}
+	}
+
+	GameWindow *plain( GameWindow *parent, GameWinInputFunc input, GameWinDrawFunc draw )
+	{
+		GameWindow *w = TheWindowManager->winCreate(parent, WIN_STATUS_ENABLED | WIN_STATUS_NO_FOCUS, 0, 0, 10, 10, ControlBarSystem, nullptr);
+		if (w)
+		{
+			w->winSetInputFunc(input);
+			w->winSetDrawFunc(draw);
+		}
+		return w;
+	}
+
+	void put( GameWindow *w, Int x, Int y, Int cx, Int cy )
+	{
+		w->winSetPosition(x, y);
+		w->winSetSize(cx, cy);
+	}
+
+	void makeFieldWindows()
+	{
+		if (!s_fieldTag && (s_fieldTag = plain(nullptr, airfieldInput, airfieldTagDraw)))
+			s_fieldTag->winHide(TRUE);
+		if (!s_field && (s_field = plain(nullptr, GameWinBlockInput, airfieldDraw)))
+		{
+			s_field->winHide(TRUE);
+			s_fieldClose = plain(s_field, airfieldInput, []( GameWindow *, WinInstanceData * ) {});
+		}
+		if (!s_prize && (s_prize = plain(nullptr, GameWinBlockInput, prizeDraw)))
+		{
+			s_prize->winHide(TRUE);
+			if (const CommandButton *c = TheControlBar->findCommandButton(PRIZE_BUTTON))
+				if ((s_prizeButton = makeButton(s_prize, c)))
+					s_prizeButton->winSetDrawFunc(prizeButtonDraw);
+		}
+	}
+
+	void updateField()
+	{
+		const Real k = UAHud_scale();
+		const Bool usable = s_master && !s_master->winIsHidden() && !TheInGameUI->isQuitMenuVisible();
+		Coord3D at;
+		const Bool here = usable && airfieldPlace(&at);
+		if (s_fieldTag)
+		{
+			ICoord2D s;
+			at.z += 75.0f;
+			const Int w = (Int)(236 * k), h = (Int)(43 * k);
+			Bool show = here && TheTacticalView->worldToScreenTriReturn(&at, &s) == View::WTS_INSIDE_FRUSTUM;
+			show = show && s.y - h > (Int)(110 * k) && s.y < hudY(UAR_ArtCentre.y0) && s.x > w / 2 && s.x < (Int)TheDisplay->getWidth() - w / 2;
+			if (show)
+				put(s_fieldTag, s.x - w / 2, s.y - h, w, h);
+			if (show == s_fieldTag->winIsHidden())
+				s_fieldTag->winHide(!show);
+		}
+		if (s_field && !s_field->winIsHidden())
+		{
+			if (!here)
+				openAirfield(FALSE);
+			else
+			{
+				const Int round = airfieldRound(airfieldState());
+				AsciiString guard, prize;
+				guard.format("RUBIZH:AfGuard%d", round); prize.format("RUBIZH:AfPrize%d", round);
+				const Int w = (Int)(330 * k), h = (Int)((64 + 21 + 6 + 21 + 26 + 49 * (lines(guard) + lines(prize))) * k), c = (Int)(24 * k);
+				put(s_field, (Int)TheDisplay->getWidth() - w - (Int)(14 * k), (Int)(76 * k), w, h);
+				if (s_fieldClose)
+					put(s_fieldClose, w - c - (Int)(9 * k), (Int)(9 * k), c, c);
+			}
+		}
+		if (s_prize)
+		{
+			const Bool show = usable && shopObject() && UASuperReset_count(ThePlayerList->getLocalPlayer()) > 0;
+			if (show)
+			{
+				const Int w = (Int)(112 * k), h = (Int)(108 * k), pad = (Int)(7 * k);
+				put(s_prize, (hudX(UAR_ArtCentre.x1) + hudX(UAR_ArtRight.x0) - w) / 2, hudY(1046.0f) - h, w, h);
+				if (s_prizeButton)
+					put(s_prizeButton, pad, pad, w - 2 * pad, (w - 2 * pad) * 4 / 5);
+			}
+			if (show == s_prize->winIsHidden())
+			{
+				if (show)
+					s_prizeSince = timeGetTime();
+				s_prize->winHide(!show);
+			}
+		}
+	}
+
+	void forgetField()
+	{
+		GameWindow *all[] = { s_fieldTag, s_field, s_prize };
+		for (GameWindow *w : all)
+			if (w && TheWindowManager)
+				TheWindowManager->winDestroy(w);
+		s_fieldTag = s_field = s_fieldClose = s_prize = s_prizeButton = nullptr;
+	}
+}
+
+/// a click on the world while nothing is selected that could get an order
+void UAHud_worldClick( const ICoord2D& mouse )
+{
+	Coord3D at, ground;
+	if (!s_field || !airfieldPlace(&at) || TheInGameUI->getGUICommand() || !TheTacticalView->screenToTerrain(&mouse, &ground))
+		return;
+	const Real x = (ground.x - at.x) / 165.0f, y = (ground.y - at.y) / 310.0f;
+	if (x * x + y * y < 1.0f)
+	{
+		const Drawable *d = TheInGameUI->getFirstSelectedDrawable();
+		const Object *o = d ? d->getObject() : nullptr;
+		if (!o || !o->isLocallyControlled() || o->isKindOf(KINDOF_IMMOBILE))
+			openAirfield(TRUE);
+	}
+	else
+		openAirfield(FALSE);
+}
+
+//-------------------------------------------------------------------------------------------------
 void UAHud_forget()
 {
+	forgetField();
 	if (s_shop && TheWindowManager)
 		TheWindowManager->winDestroy(s_shop);
 	s_shop = s_shopClose = s_master = s_glyph = s_shopButton = nullptr;
@@ -618,6 +957,7 @@ void UAHud_forget()
 void UAHud_reset()
 {
 	openShop(FALSE);
+	openAirfield(FALSE);
 }
 
 /// puts every window of the control bar in its place on our plates; runs after each change of the stock scheme
@@ -741,6 +1081,7 @@ void ControlBar::uaHudLayout()
 		}
 	}
 	place(s_shopButton, area(UAR_Shop));
+	makeFieldWindows();
 
 	if (!s_shop)
 	{
@@ -784,6 +1125,7 @@ void UAHud_update()
 {
 	if (!s_master || !UAHud_on() || !TheGameLogic || !TheInGameUI)
 		return;
+	updateField();
 
 	if (shopOpen())
 	{

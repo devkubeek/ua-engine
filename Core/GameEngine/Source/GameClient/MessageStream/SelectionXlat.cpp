@@ -37,6 +37,7 @@
 #include "Common/PlayerList.h"
 #include "Common/ThingTemplate.h"
 
+#include "GameClient/UAHud.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
@@ -749,6 +750,8 @@ GameMessageDisposition SelectionTranslator::onMouseLeftClick(MAYBE_UNUSED const 
 	// If there aren't then this click should move forward.
 	IRegion2D selectionRegion = msg->getArgument(0)->pixelRegion;
 	Bool isPoint = (selectionRegion.height() == 0 && selectionRegion.width() == 0);
+	if (isPoint)
+		UAHud_worldClick(selectionRegion.lo);
 
 	DrawableList drawablesThatWillSelect;
 	PickDrawableStruct pds;
