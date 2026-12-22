@@ -9,6 +9,7 @@
 #include "Common/NameKeyGenerator.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "GameClient/Gadget.h"
 #include "GameClient/UAFeed.h"
 #include "GameClient/Display.h"
 #include "GameClient/GameWindow.h"
@@ -322,7 +323,17 @@ void UASelfTest_update()
 			TheSkirmishGameInfo->getSlot(slot)->setState((SlotState)state);
 	}
 	else if (what == "sound")			// is the announcement of the winner still heard
-		fprintf(stderr, "[SELFTEST] finale %d sounds %d frames left %d\n", (int)UAFeed_isFinale(), (int)UAFeed_finaleSounds(), (int)UAFeed_finaleFramesLeft());
+		fprintf(stderr, "[SELFTEST] rain sounds %d, finale %d sounds %d frames left %d\n", (int)UAWeather_rainSounds(), (int)UAFeed_isFinale(), (int)UAFeed_finaleSounds(), (int)UAFeed_finaleFramesLeft());
+	else if (what == "press")			// a button by its name in the layout
+	{
+		std::string name;
+		line >> name;
+		GameWindow *w = TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey(AsciiString(name.c_str())));
+		if (w)
+			TheWindowManager->winSendSystemMsg(w->winGetOwner(), GBM_SELECTED, (WindowMsgData)w, w->winGetWindowId());
+		else
+			fprintf(stderr, "[SELFTEST] no button %s\n", name.c_str());
+	}
 	else if (what == "destroy")			// name given by the map: that thing is gone
 	{
 		std::string name;

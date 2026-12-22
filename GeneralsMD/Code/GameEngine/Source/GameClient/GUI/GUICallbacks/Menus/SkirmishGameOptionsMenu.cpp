@@ -67,6 +67,7 @@
 #include "GameClient/ExtendedMessageBox.h"
 #include "GameClient/MessageBox.h"
 #include "GameClient/UAStyle.h"
+#include "GameClient/UALobby.h"
 #include "GameNetwork/GameInfo.h"
 #include "GameNetwork/GUIUtil.h"
 #include "GameNetwork/IPEnumeration.h"
@@ -1419,6 +1420,7 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	TheSkirmishGameInfo->setLocalIP(localIP);
 
   TheSkirmishGameInfo->enterGame();
+  UALobby_open();
 
   EnableSlotListUpdates(FALSE);
 	//initialize the gadgets
@@ -1455,7 +1457,8 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
   TheSkirmishGameInfo->setStartingCash( prefs.getStartingCash() );
   TheSkirmishGameInfo->setSuperweaponRestriction( prefs.getSuperweaponRestricted() ? 1 : 0 );
 
-  TheSkirmishGameInfo->setMap(prefs.getPreferredMap());
+  const AsciiString uaMap = UALobby_map();		// UA build: the only map of this screen
+  TheSkirmishGameInfo->setMap(uaMap.isEmpty() ? prefs.getPreferredMap() : uaMap);
 	const MapMetaData *md = TheMapCache->findMap(TheSkirmishGameInfo->getMap());
 	if (!md)
 	{
@@ -1469,7 +1472,7 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	}
 
 	// GeneralsX @bugfix felipebraz 06/11/2026 Use findMap to handle mixed/normalized path separators on macOS/Linux (Issue #372).
-	const MapMetaData *prefMd = TheMapCache ? TheMapCache->findMap(prefs.getPreferredMap()) : nullptr;
+	const MapMetaData *prefMd = TheMapCache ? TheMapCache->findMap(TheSkirmishGameInfo->getMap()) : nullptr;
 	if (prefMd != nullptr)
 	{
     GadgetStaticTextSetText(textEntryMapDisplay, prefMd->m_displayName);
@@ -1586,6 +1589,14 @@ void SkirmishGameOptionsMenuShutdown( WindowLayout *layout, void *userData )
 
 }
 
+// UA build: the screen of the Rubizh map, three seats on each side
+static void uaPlaceLobby()
+{
+	const UALobbyParts parts = { "SkirmishGameOptionsMenu.wnd", buttonStart, comboBoxPlayer, textEntryPlayerName, comboBoxPlayerTemplate, comboBoxStartingCash, checkBoxLimitSuperweapons, FALSE };
+	if (!buttonPushed && TheSkirmishGameInfo && UALobby_update(TheSkirmishGameInfo, parts))
+		skirmishUpdateSlotList();
+}
+
 //-------------------------------------------------------------------------------------------------
 /** Skirmish Game Options menu update method */
 //-------------------------------------------------------------------------------------------------
@@ -1616,6 +1627,8 @@ void SkirmishGameOptionsMenuUpdate( WindowLayout * layout, void *userData)
 		TheTransitionHandler->setGroup("SkirmishGameOptionsMenuFade");
 		stillNeedsToSetOptions = FALSE;
 	}
+
+	uaPlaceLobby();
 
 	// UA build: quick start presses Start by itself once the menu is up
 	if (uaAutoStartDelay > 0 && !justEntered && !buttonPushed)
@@ -1758,7 +1771,12 @@ WindowMsgHandledType SkirmishGameOptionsMenuSystem( GameWindow *window, Unsigned
 ///				static NameKeyType buttonResetFPSID = TheNameKeyGenerator->nameToKey( "SkirmishGameOptionsMenu.wnd:ButtonResetFPS" );
 				if(buttonPushed)
 					break;
-				if ( controlID == buttonExitID )
+				if (UALobby_seatOf(control) >= 0)
+				{
+					if (UALobby_sit(TheSkirmishGameInfo, TheSkirmishGameInfo->getLocalSlotNum(), UALobby_seatOf(control)))
+						skirmishUpdateSlotList();
+				}
+				else if ( controlID == buttonExitID )
 				{
 					buttonPushed = TRUE;
           SkirmishPreferences prefs;

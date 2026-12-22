@@ -59,6 +59,7 @@
 #include "Common/MultiplayerSettings.h"
 #include "GameClient/GameText.h"
 #include "GameClient/UAStyle.h"
+#include "GameClient/UALobby.h"
 #include "GameNetwork/GUIUtil.h"
 #include "GeneralsX/AI/AIStrategyRegistry.h"
 
@@ -901,6 +902,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 
 	LANbuttonPushed = false;
 	LANisShuttingDown = false;
+	UALobby_open();
 
 	//initialize the gadgets
 	EnableSlotListUpdates(FALSE);
@@ -935,6 +937,8 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		slot->setPlayerTemplate( pref.getPreferredFaction() );
 		slot->setNATBehavior(FirewallHelperClass::FIREWALL_TYPE_SIMPLE);
 		AsciiString mapName = pref.getPreferredMap();
+		if (UALobby_map().isNotEmpty())		// UA build: the only map of this screen
+			mapName = UALobby_map();
 		const MapMetaData *mapData = TheMapCache ? TheMapCache->findMap(mapName) : nullptr;
 		if (mapData != nullptr)
 		{
@@ -1148,6 +1152,16 @@ void LanGameOptionsMenuUpdate( WindowLayout * layout, void *userData)
 {
 	if(LANisShuttingDown && TheShell->isAnimFinished() && TheTransitionHandler->isFinished())
 		shutdownComplete(layout);
+	else if (!LANisShuttingDown && !s_isIniting && TheLAN && TheLAN->GetMyGame() && buttonStart)
+	{
+		// UA build: the screen of the Rubizh map, three seats on each side; the host gives the seats and tells the others
+		const UALobbyParts parts = { "LanGameOptionsMenu.wnd", buttonStart, comboBoxPlayer, nullptr, comboBoxPlayerTemplate, comboBoxStartingCash, checkboxLimitSuperweapons, TRUE };
+		if (UALobby_update(TheLAN->GetMyGame(), parts))
+		{
+			TheLAN->RequestGameOptions(GenerateGameOptionsString(), true);
+			lanUpdateSlotList();
+		}
+	}
 	//TheLAN->update(); // this is handled in the lobby
 }
 
@@ -1302,7 +1316,23 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				GameWindow *control = (GameWindow *)mData1;
 				Int controlID = control->winGetWindowId();
 
-				if ( controlID == buttonBackID )
+				if (UALobby_seatOf(control) >= 0)
+				{
+					LANGameInfo *game = TheLAN->GetMyGame();
+					if (game && !game->amIHost())
+					{
+						AsciiString options;
+						options.format("StartPos=%d", UALobby_seatOf(control));	// the host moves us
+						TheLAN->RequestGameOptions(options, true);
+					}
+					else if (game && UALobby_sit(game, game->getLocalSlotNum(), UALobby_seatOf(control)))
+					{
+						game->resetAccepted();
+						TheLAN->RequestGameOptions(GenerateGameOptionsString(), true);
+						lanUpdateSlotList();
+					}
+				}
+				else if ( controlID == buttonBackID )
 				{
 					if( mapSelectLayout )
 						{

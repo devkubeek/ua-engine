@@ -15,6 +15,7 @@ Real UAWeather_speed( Int appearance );				///< share of the normal speed, by Lo
 // ---- the look: only what this player sees
 void UAWeather_drawWorld();							///< every rendered frame, between the world and the interface
 void UAWeather_force( Bool night, Real value );		///< self-test: fix the darkness or the rain, below 0 = as in the game
+Bool UAWeather_rainSounds();
 void UAWeather_forceHour( Real value );				///< self-test: place of the sun, 0..1
 Bool UAWeather_shadowColor( UnsignedInt *colour );	///< strength of the shadows now; FALSE = as the map has it
 void UAWeather_look( Real *night, Real *rain );		///< 0..1 each, for the colours of the picture; 0 where there is no weather

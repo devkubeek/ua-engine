@@ -241,8 +241,17 @@ namespace
 	{
 		if (!TheAudio)
 			return;
+		// a loud battle can take the channel of the rain away: then it starts again
+		static Int s_check = 0;
+		if (rain && s_rainSound && ++s_check > 90)
+		{
+			s_check = 0;
+			if (!TheAudio->isCurrentlyPlaying(s_rainSound))
+				s_rainSound = 0;
+		}
 		if (rain && !s_rainSound)
 		{
+			s_check = 0;
 			AudioEventRTS loop("UA_RainLoop");
 			if (TheAudio->findAudioEventInfo("UA_RainLoop"))
 				s_rainSound = TheAudio->addAudioEvent(&loop);
@@ -258,6 +267,7 @@ namespace
 }
 
 void UAWeather_force( Bool night, Real value ) { (night ? s_forceNight : s_forceRain) = value; }
+Bool UAWeather_rainSounds() { return s_rainSound && TheAudio->isCurrentlyPlaying(s_rainSound); }
 void UAWeather_forceHour( Real value ) { s_forceHour = value; }
 
 Bool UAWeather_shadowColor( UnsignedInt *colour )

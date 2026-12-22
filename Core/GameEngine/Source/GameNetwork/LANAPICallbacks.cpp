@@ -41,6 +41,7 @@
 #include "Common/QuotedPrintable.h"
 #include "Common/RandomValue.h"
 #include "Common/UserPreferences.h"
+#include "GameClient/UALobby.h"
 #include "GameClient/GameText.h"
 #include "GameClient/LanguageFilter.h"
 #include "GameClient/MapUtil.h"
@@ -420,6 +421,8 @@ void LANAPI::OnGameOptions( UnsignedInt playerIP, Int playerSlot, AsciiString op
 					if (val >= -1 && val < MAX_SLOTS && val != slot->getStartPos())
 					{
 						Bool startPosAvailable = TRUE;
+						if (UALobby_map().isNotEmpty())
+							UALobby_sit(m_currentGame, playerSlot, val);		// UA build: a bot in that seat makes room
 						if(val != -1)
 							for(Int i=0; i <MAX_SLOTS; i++)
 							{
