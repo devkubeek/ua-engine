@@ -9,6 +9,7 @@
 #include "Common/NameKeyGenerator.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "GameClient/UAFeed.h"
 #include "GameClient/Display.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
@@ -320,6 +321,8 @@ void UASelfTest_update()
 		if (TheSkirmishGameInfo->getSlot(slot))
 			TheSkirmishGameInfo->getSlot(slot)->setState((SlotState)state);
 	}
+	else if (what == "sound")			// is the announcement of the winner still heard
+		fprintf(stderr, "[SELFTEST] finale %d sounds %d frames left %d\n", (int)UAFeed_isFinale(), (int)UAFeed_finaleSounds(), (int)UAFeed_finaleFramesLeft());
 	else if (what == "destroy")			// name given by the map: that thing is gone
 	{
 		std::string name;

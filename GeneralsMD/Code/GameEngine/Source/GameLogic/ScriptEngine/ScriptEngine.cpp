@@ -5727,8 +5727,8 @@ void ScriptEngine::startQuickEndGameTimer()
 void ScriptEngine::startEndGameTimer()
 {
 	m_endGameTimer = framesToShowWinLoseMessage();
-	if (UAFeed_isFinale())
-		m_endGameTimer = logicFramesFromBaseFrames(330);	// UA build: the words and the music of the winner last 11 s
+	if (UAFeed_isFinale())		// UA build: the words and the music of the winner are heard to the end
+		m_endGameTimer = max(m_endGameTimer, UAFeed_finaleFramesLeft());
 }
 
 //-------------------------------------------------------------------------------------------------

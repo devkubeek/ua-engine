@@ -123,6 +123,8 @@ namespace
 	}
 
 	Bool s_finale = FALSE;
+	UnsignedInt s_finaleFrame = 0;
+	UnsignedInt s_finaleSound = 0;
 	Bool onOurMap() { return UAHud_on() && TheGameLogic && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame(); }
 }
 
@@ -206,8 +208,25 @@ Bool UAFeed_finale( const AsciiString& speech )
 	if (!onOurMap() || !starts(speech.str(), "UA_Rz_hqlost"))
 		return FALSE;
 	s_finale = TRUE;
+	s_finaleFrame = TheGameLogic->getFrame();
 	TheAudio->removeAudioEvent(AHSV_StopTheMusicFade);
 	return TRUE;
+}
+
+void UAFeed_finaleSound( UnsignedInt handle )
+{
+	s_finaleSound = handle;
+}
+
+Bool UAFeed_finaleSounds()
+{
+	return s_finale && TheAudio->isCurrentlyPlaying(s_finaleSound);
+}
+
+// 12 seconds from the announcement on: the words and the music last 11.2
+Int UAFeed_finaleFramesLeft()
+{
+	return (Int)(s_finaleFrame + 12 * LOGICFRAMES_PER_SECOND) - (Int)TheGameLogic->getFrame();
 }
 
 Bool UAFeed_isFinale()

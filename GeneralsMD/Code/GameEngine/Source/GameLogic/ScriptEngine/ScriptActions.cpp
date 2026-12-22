@@ -2833,7 +2833,9 @@ void ScriptActions::doSpeechPlay(const AsciiString& speechName, Bool allowOverla
 	speech.setIsLogicalAudio(true);
 	speech.setPlayerIndex(ThePlayerList->getLocalPlayer()->getPlayerIndex());
 	speech.setUninterruptible(!allowOverlap);
-	TheAudio->addAudioEvent(&speech);
+	const AudioHandle handle = TheAudio->addAudioEvent(&speech);
+	if (UAFeed_isFinale())
+		UAFeed_finaleSound(handle);
 
 
 	AsciiString subtitleLabel("DIALOGEVENT:");
