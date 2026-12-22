@@ -9,6 +9,7 @@ class Object;
 void UAWeather_logicUpdate();						///< once per logic frame, right after the scripts
 Int UAWeather_night();								///< number of the night, -1 = it is day
 Real UAWeather_vision( const Object *obj );			///< share of the normal sight range
+Real UAWeather_scout( const Object *obj );			///< share of the normal range in which it opens the map: artillery needs scouts
 Real UAWeather_speed( Int appearance );				///< share of the normal speed, by LocomotorAppearance
 
 // ---- the look: only what this player sees

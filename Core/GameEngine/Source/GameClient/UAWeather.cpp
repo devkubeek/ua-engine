@@ -101,6 +101,22 @@ Real UAWeather_vision( const Object *obj )
 	return NIGHT_VISION;
 }
 
+Real UAWeather_scout( const Object *obj )
+{
+	const Real vision = UAWeather_vision(obj);
+	if (!s_on || !obj || !obj->getTemplate() || !obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT))
+		return vision;
+	// guns and rocket launchers of all armies: they fire further than they see, so somebody has to stand in front
+	static const char *const ARTILLERY[] = { "Himars", "MLRS", "Gvozdika", "Grad", "BM21", "Orkan", "Smerch", "Burantino", "BMD20", "rocket_truck",
+		"Tomahawk", "ScudLauncher", "MissileLauncher", "BalisticMissile", "NukeLauncher", "NukeMissile", "InfernoCannon", "M109", "K9Thunder",
+		"Howitzer", "ShellArtillery", "TowedArtillery" };
+	const char *name = obj->getTemplate()->getName().str();
+	for (const char *part : ARTILLERY)
+		if (strstr(name, part))
+			return vision * 0.35f;
+	return vision;
+}
+
 Real UAWeather_speed( Int appearance )
 {
 	if (!s_mud)

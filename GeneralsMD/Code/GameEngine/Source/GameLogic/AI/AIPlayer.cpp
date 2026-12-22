@@ -596,6 +596,15 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 			if (isSkirmishAI()) {
 				limit = 120*PATHFIND_CELL_SIZE_F;
 			}
+			// UA build: on the Rubizh map a spot far from the own base may be next to the enemy; go straight to the search around
+			// the own command center then
+			if (lookElsewhere && TheScriptEngine->getCounter("RzA6Clock") != nullptr) {
+				const Object *home = m_player->findNaturalCommandCenter();
+				if (home) {
+					const Real hx = home->getPosition()->x - pos.x, hy = home->getPosition()->y - pos.y;
+					if (hx*hx + hy*hy > 600.0f*600.0f) limit = 0.0f;
+				}
+			}
 			Coord3D newPos = pos;
 			for (posOffset = 0; posOffset<limit; posOffset += 2*PATHFIND_CELL_SIZE_F) {
 				if (isSkirmishAI()) {
@@ -676,6 +685,7 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 				}
 				if (!valid) {
 					TheTerrainVisual->removeAllBibs();
+					info->setObjectTimestamp(TheGameLogic->getFrame()+1);	// try the other buildings first, this one later
 					return nullptr;
 				}
 			}

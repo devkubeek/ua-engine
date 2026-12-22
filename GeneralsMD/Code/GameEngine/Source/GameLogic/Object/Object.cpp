@@ -5347,7 +5347,7 @@ void Object::setVisionRange( Real newVisionRange )
 //-------------------------------------------------------------------------------------------------
 Real Object::getShroudClearingRange() const
 {
-	Real shroudClearingRange=m_shroudClearingRange * UAWeather_vision(this);
+	Real shroudClearingRange=m_shroudClearingRange * UAWeather_scout(this);
 
 	if( getStatusBits().test( OBJECT_STATUS_UNDER_CONSTRUCTION ) )
 	{

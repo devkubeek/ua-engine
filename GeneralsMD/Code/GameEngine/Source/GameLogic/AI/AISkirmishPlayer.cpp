@@ -198,7 +198,8 @@ void AISkirmishPlayer::processBaseBuilding()
 				continue; // already built.
 			}
 			// Make sure it is safe to build here.
-			if (!isLocationSafe(info->getLocation(), curPlan)) {
+			// UA build: on the Rubizh map the spot is only a first guess, the real one is always in the own base
+			if (TheScriptEngine->getCounter("RzA6Clock") == nullptr && !isLocationSafe(info->getLocation(), curPlan)) {
 				continue;
 			}
 			if (info->isPriorityBuild()) {
