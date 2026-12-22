@@ -3,6 +3,8 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/AudioEventRTS.h"
+#include "Common/GameAudio.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/Team.h"
@@ -193,6 +195,15 @@ void UAFeed_say( UAFeedKind kind, Bool important, const UnicodeString& text )
 	s_nextKind = kind;
 	s_nextImportant = important;
 	TheInGameUI->messageNoFormat(text);
+}
+
+void UAFeed_voice( const char *speech )
+{
+	if (!onOurMap() || !TheAudio || !ThePlayerList)
+		return;
+	AudioEventRTS event((AsciiString(speech)));
+	event.setPlayerIndex(ThePlayerList->getLocalPlayer()->getPlayerIndex());
+	TheAudio->addAudioEvent(&event);
 }
 
 void UAFeed_crate( const Object *crate, const Player *who, UnsignedInt money )

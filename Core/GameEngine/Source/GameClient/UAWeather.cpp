@@ -19,6 +19,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
+#include "GameClient/UALights.h"
 #include "GameClient/UAWeather.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"
@@ -26,6 +27,7 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UABlackout.h"
 #include "GameLogic/UASuperReset.h"
 
 namespace
@@ -71,6 +73,7 @@ void UAWeather_logicUpdate()
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	s_on = TheScriptEngine && TheScriptEngine->getCounter("RzA6Clock") != nullptr;
 	s_night = s_on && nightAt(frame);
+	UABlackout_logicUpdate();
 	s_mud = s_on && rainAt(frame, MUD_DELAY);	// the ground gets wet a little later and dries a little later
 	if (!s_on)
 		return;
@@ -81,6 +84,11 @@ void UAWeather_logicUpdate()
 		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 			if ((UnsignedInt)obj->getID() % RELOOK_FRAMES == passed)
 				obj->handlePartitionCellMaintenance();
+}
+
+Int UAWeather_night()
+{
+	return s_night ? (Int)(TheGameLogic->getFrame() / (PHASE_SECONDS * LOGICFRAMES_PER_SECOND)) : -1;
 }
 
 Real UAWeather_vision( const Object *obj )
@@ -111,6 +119,7 @@ Real UAWeather_speed( Int appearance )
 //-------------------------------------------------------------------------------------------------
 namespace
 {
+	enum { SUN_STEPS = 60 };
 	const Real DUSK_SECONDS = 12.0f, RAIN_FADE_SECONDS = 6.0f;
 
 	Bool s_captured = FALSE, s_wasNight = FALSE, s_wasRain = FALSE;
@@ -118,15 +127,18 @@ namespace
 	UnsignedInt s_lastFrame = 0;
 	GlobalData::TerrainLighting s_dayGround[MAX_GLOBAL_LIGHTS], s_dayThings[MAX_GLOBAL_LIGHTS];
 	AudioHandle s_rainSound = 0;
-	std::vector<UALamp> s_lamps;
-	UnsignedInt s_lampFrame = 0;
 
 	Real seconds() { return (Real)TheGameLogic->getFrame() / LOGICFRAMES_PER_SECOND; }
 	Real clamp01( Real x ) { return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; }
 
 	/// 0 = full day, 1 = full night; the change is spread around the moment it counts for the game
+	Real s_forceNight = -1.0f, s_forceRain = -1.0f, s_forceHour = -1.0f;	// only the self-test sets these
+	Real s_shadow = 1.0f;
+
 	Real darkness()
 	{
+		if (s_forceNight >= 0.0f)
+			return s_forceNight;
 		const Real t = seconds(), phase = (Real)PHASE_SECONDS;
 		const Int n = (Int)(t / phase);
 		const Real in = t - n * phase, now = (n & 1) ? 1.0f : 0.0f;
@@ -140,6 +152,8 @@ namespace
 
 	Real rainPower()
 	{
+		if (s_forceRain >= 0.0f)
+			return s_forceRain;
 		const Real t = seconds();
 		Int from, to;
 		if (!rainOf((UnsignedInt)(t / RAIN_SLOT_SECONDS), &from, &to))
@@ -154,16 +168,46 @@ namespace
 		c->blue *= (1.0f + (b - 1.0f) * d) * (1.0f - 0.15f * wet);
 	}
 
-	void applyLight( Real d, Real wet )
+	/// how far the sun or the moon has gone on its way over the map, 0 = it rises in the east, 1 = it sets in the west
+	Real way()
 	{
+		if (s_forceHour >= 0.0f)
+			return s_forceHour;
+		const Real t = seconds() / PHASE_SECONDS;
+		return t - floorf(t);
+	}
+
+	/// the light comes from the sun of this moment; low light is warm, close to the change it is weak, so nobody sees the jump
+	void moveSun( GlobalData::TerrainLighting *l, Real south, Real t, Real d )
+	{
+		Coord3D sun;
+		sun.set(Cos(PI * t), south, 0.55f + 0.80f * Sin(PI * t));
+		sun.normalize();
+		l->lightPos.x = -sun.x; l->lightPos.y = -sun.y; l->lightPos.z = -sun.z;
+		const Real edge = min(t, 1.0f - t), weak = 0.45f + 0.55f * clamp01(edge / 0.035f), low = clamp01(1.0f - edge / 0.20f), warm = low * low * (1.0f - d);
+		l->diffuse.red *= weak * (1.0f + 0.10f * warm);
+		l->diffuse.green *= weak * (1.0f - 0.16f * warm);
+		l->diffuse.blue *= weak * (1.0f - 0.42f * warm);
+	}
+
+	void applyLight( Real d, Real wet, Real t )
+	{
+		// soft shadows from the moon, almost none in the rain
+		s_shadow = (1.0f - 0.30f * d) * (1.0f - 0.85f * wet) * clamp01(min(t, 1.0f - t) / 0.035f);
 		const TimeOfDay tod = TheGlobalData->m_timeOfDay;
 		for (Int i = 0; i < MAX_GLOBAL_LIGHTS; ++i)
 		{
 			GlobalData::TerrainLighting ground = s_dayGround[i], things = s_dayThings[i];
-			tint(&ground.ambient, 0.46f, 0.54f, 0.86f, d, wet);
-			tint(&ground.diffuse, 0.26f, 0.34f, 0.60f, d, wet);
-			tint(&things.ambient, 0.50f, 0.58f, 0.90f, d, wet);
-			tint(&things.diffuse, 0.30f, 0.38f, 0.64f, d, wet);
+			tint(&ground.ambient, 0.42f, 0.47f, 0.70f, d, wet);
+			tint(&ground.diffuse, 0.25f, 0.31f, 0.50f, d, wet);
+			tint(&things.ambient, 0.47f, 0.52f, 0.76f, d, wet);
+			tint(&things.diffuse, 0.29f, 0.35f, 0.54f, d, wet);
+			if (i == 0)
+			{
+				const Real south = s_dayGround[0].lightPos.y > 0.0f ? -0.42f : 0.42f;
+				moveSun(&ground, south, t, d);
+				moveSun(&things, south, t, d);
+			}
 			TheWritableGlobalData->m_terrainLighting[tod][i] = ground;
 			TheWritableGlobalData->m_terrainObjectsLighting[tod][i] = things;
 		}
@@ -188,54 +232,19 @@ namespace
 		}
 	}
 
-	void findLamps()
-	{
-		s_lamps.clear();
-		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
-		{
-			const char *name = obj->getTemplate() ? obj->getTemplate()->getName().str() : "";
-			Real height = 0.0f;
-			if (strcmp(name, "UA_RzLamp") == 0) height = 25.0f;
-			else if (strcmp(name, "UA_BdLight") == 0) height = 31.0f;
-			else if (strcmp(name, "SoccerStadiumLight") == 0) height = 44.0f;
-			if (height <= 0.0f)
-				continue;
-			UALamp lamp;
-			lamp.pos = *obj->getPosition();
-			lamp.pos.z += height;
-			lamp.power = height;
-			s_lamps.push_back(lamp);
-		}
-	}
-
 	const Image *picture( const char *name ) { return TheMappedImageCollection ? TheMappedImageCollection->findImageByName(name) : nullptr; }
 }
 
-Int UAWeather_lamps( UALamp *out, Int most )
+void UAWeather_force( Bool night, Real value ) { (night ? s_forceNight : s_forceRain) = value; }
+void UAWeather_forceHour( Real value ) { s_forceHour = value; }
+
+Bool UAWeather_shadowColor( UnsignedInt *colour )
 {
-	if (!s_captured || !s_on)
-		return 0;
-	const Real d = clamp01((darkness() - 0.35f) * 2.2f);
-	if (d <= 0.0f || !TheTacticalView || !ThePlayerList || !ThePartitionManager)
-		return 0;
-	const Int me = ThePlayerList->getLocalPlayer()->getPlayerIndex(), w = TheDisplay->getWidth(), h = TheDisplay->getHeight();
-	Int n = 0;
-	for (size_t i = 0; i < s_lamps.size() && n < most; ++i)
-	{
-		Coord3D ground = s_lamps[i].pos;
-		ground.z -= s_lamps[i].power;
-		ICoord2D s;
-		if (TheTacticalView->worldToScreenTriReturn(&s_lamps[i].pos, &s) == View::WTS_INVALID)
-			continue;
-		if (s.x < -w / 8 || s.x > w + w / 8 || s.y < -h / 6 || s.y > h + h / 4)
-			continue;
-		if (ThePartitionManager->getShroudStatusForPlayer(me, &ground) == CELLSHROUD_SHROUDED)
-			continue;
-		out[n].pos = s_lamps[i].pos;
-		out[n].power = d;
-		++n;
-	}
-	return n;
+	if (!s_on || !s_captured)
+		return FALSE;
+	const UnsignedInt v = (UnsignedInt)(255.0f - 100.0f * s_shadow);
+	*colour = 0x7f000000u | v << 16 | v << 8 | v;
+	return TRUE;
 }
 
 void UAWeather_look( Real *night, Real *rain )
@@ -266,27 +275,27 @@ void UAWeather_drawWorld()
 		s_applied = 0;
 		s_wasNight = s_night;
 		s_wasRain = rainPower() > 0.0f;
-		s_lampFrame = 0;
+		UALights_forget();
 	}
 	s_lastFrame = frame;
 
 	const Real d = darkness(), rain = rainPower();
-	const Int step = (Int)(d * 14.0f + 0.5f) * 100 + (Int)(rain * 5.0f + 0.5f);	// the ground is lit again only on a visible change
+	const Int step = ((Int)(d * 14.0f + 0.5f) * 100 + (Int)(rain * 5.0f + 0.5f)) * 100 + (Int)(way() * SUN_STEPS);	// the ground is lit again only on a visible change
 	if (step != s_applied)
 	{
 		s_applied = step;
-		applyLight((step / 100) / 14.0f, (step % 100) / 5.0f);
+		const UnsignedInt began = timeGetTime();
+		applyLight((step / 10000) / 14.0f, (step / 100 % 100) / 5.0f, (step % 100 + 0.5f) / SUN_STEPS);
+		static const Bool s_test = getenv("UA_SELFTEST") != nullptr;
+		if (s_test)
+			fprintf(stderr, "[SELFTEST] new light in %u ms\n", timeGetTime() - began);
 	}
-	if (s_lampFrame == 0 || frame >= s_lampFrame + 2 * LOGICFRAMES_PER_SECOND)
-	{
-		s_lampFrame = frame + 1;
-		findLamps();
-	}
-
 	if (s_night != s_wasNight)
 	{
 		s_wasNight = s_night;
 		UAFeed_say(UAFEED_SKY, s_night, UnicodeString(s_night ? L"\u041d\u0430\u0441\u0442\u0430\u043b\u0430 \u043d\u0456\u0447: \u0443\u0441\u0456 \u0431\u0430\u0447\u0430\u0442\u044c \u043d\u0430 30% \u0431\u043b\u0438\u0436\u0447\u0435" : L"\u0421\u0432\u0456\u0442\u0430\u0454: \u0432\u0438\u0434\u043d\u043e \u044f\u043a \u0443\u0434\u0435\u043d\u044c"));
+		if (s_night)
+			UAFeed_voice("UA_Rz_night");
 	}
 	if ((rain > 0.0f) != s_wasRain)
 	{
@@ -297,25 +306,27 @@ void UAWeather_drawWorld()
 
 	const Int w = TheDisplay->getWidth(), h = TheDisplay->getHeight();
 	if (d > 0.01f)
-		TheDisplay->drawFillRect(0, 0, w, h, GameMakeColor(6, 12, 40, (Int)(46 * d)));
+		TheDisplay->drawFillRect(0, 0, w, h, GameMakeColor(5, 9, 28, (Int)(40 * d)));
 	if (rain > 0.01f)
 		TheDisplay->drawFillRect(0, 0, w, h, GameMakeColor(70, 80, 92, (Int)(34 * rain)));
 
-	// halos of the lamps
-	if (const Image *glow = picture("UA_LampGlow"))
+	// the shine around the lamps themselves; what they light up is made by the shaders
+	const Image *glow = d > 0.0f ? picture("UA_LampGlow") : nullptr;
+	if (glow)
 	{
-		UALamp lamps[48];
-		const Int n = UAWeather_lamps(lamps, ARRAY_SIZE(lamps));
+		static UALight lights[160];
+		const Int n = UALights_collect(d, lights, ARRAY_SIZE(lights));
 		for (Int i = 0; i < n; ++i)
 		{
-			Coord3D low = lamps[i].pos;
+			if (lights[i].halo <= 0.0f)
+				continue;
+			Coord3D low = lights[i].pos;
 			low.z -= 25.0f;
 			ICoord2D a, b;
-			if (TheTacticalView->worldToScreenTriReturn(&lamps[i].pos, &a) == View::WTS_INVALID || TheTacticalView->worldToScreenTriReturn(&low, &b) == View::WTS_INVALID)
+			if (TheTacticalView->worldToScreenTriReturn(&lights[i].pos, &a) == View::WTS_INVALID || TheTacticalView->worldToScreenTriReturn(&low, &b) == View::WTS_INVALID)
 				continue;
-			const Int r = max(8, (Int)(abs(b.y - a.y) * 0.95f)), c = (Int)(215 * lamps[i].power), R = (Int)(r * 2.6f);
-			TheDisplay->drawImage(glow, a.x - r, a.y - r, a.x + r, a.y + r, GameMakeColor(c, c * 84 / 100, c * 56 / 100, 255), Display::DRAW_IMAGE_ADDITIVE);
-			TheDisplay->drawImage(glow, b.x - R, b.y - R * 6 / 10, b.x + R, b.y + R * 6 / 10, GameMakeColor(c * 42 / 100, c * 32 / 100, c * 17 / 100, 255), Display::DRAW_IMAGE_ADDITIVE);
+			const Int r = max(5, (Int)(abs(b.y - a.y) * lights[i].halo * 0.1f));
+			TheDisplay->drawImage(glow, a.x - r, a.y - r, a.x + r, a.y + r, GameMakeColor((Int)(225 * lights[i].r), (Int)(225 * lights[i].g), (Int)(225 * lights[i].b), 255), Display::DRAW_IMAGE_ADDITIVE);
 		}
 	}
 }
@@ -337,7 +348,7 @@ void UAWeather_drawSky( const IRegion2D& r )
 	if (d > 0.0f)
 		TheDisplay->drawImage(night, r.lo.x, r.lo.y, r.hi.x, r.hi.y, GameMakeColor(255, 255, 255, (Int)(255 * d)));
 	// sun and moon cross the window in the 5 minutes they have
-	const Real way = (t - (Int)(t / PHASE_SECONDS) * (Real)PHASE_SECONDS) / PHASE_SECONDS;
+	const Real way = 1.0f - (t - (Int)(t / PHASE_SECONDS) * (Real)PHASE_SECONDS) / PHASE_SECONDS;	// east is on the right
 	const Int side = h * 44 / 100, x = r.lo.x + (Int)(w * (0.04f + 0.92f * way)) - side / 2, y = r.lo.y + (Int)(h * (0.09f + 0.32f * (2.0f * way - 1.0f) * (2.0f * way - 1.0f)));
 	TheDisplay->drawImage(nightAt(TheGameLogic->getFrame()) ? moon : sun, x, y, x + side, y + side);
 	if (rain > 0.0f)

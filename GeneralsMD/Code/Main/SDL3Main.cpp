@@ -209,7 +209,7 @@ int main(int argc, char* argv[])
 		GeneralsX::Graphics::setSDLWindow(TheSDL3Window);
 		ApplicationHWnd = (HWND)TheSDL3Window;
 		fprintf(stderr, "INFO: SDL3 window created successfully\n");
-		if (gfxCaps.supportsSplashScreen) {
+		if (gfxCaps.supportsSplashScreen && !getenv("UA_SELFTEST")) {
 			gx::SDL3SplashScreen::show("Command & Conquer Generals: Zero Hour");
 		}
 		}

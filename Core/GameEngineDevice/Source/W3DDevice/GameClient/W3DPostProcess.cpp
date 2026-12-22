@@ -49,6 +49,7 @@ namespace
 	const ShaderSource SOURCES[W3DPostProcess::PS_COUNT] = {
 		{ "AO", UAShaders::AO }, { "AOBlur", UAShaders::AOBlur }, { "Down", UAShaders::Down }, { "Bright", UAShaders::Bright },
 		{ "Blur", UAShaders::Blur }, { "Final", UAShaders::Final }, { "Edges", UAShaders::Edges },
+		{ "Light", UAShaders::Light },
 	};
 }
 
@@ -62,6 +63,7 @@ W3DPostProcess::W3DPostProcess()
 	, m_sceneDepthSurface(nullptr)
 	, m_savedRenderTarget(nullptr)
 	, m_savedDepthBuffer(nullptr)
+	, m_lampCount(0)
 {
 	memset(m_ps, 0, sizeof(m_ps));
 	memset(m_target, 0, sizeof(m_target));
@@ -169,7 +171,7 @@ bool W3DPostProcess::reacquireResources()
 	m_sceneHeight = height;
 
 	// how many times smaller than the screen each picture is
-	static const int SHRINK[RT_COUNT] = { 1, 1, 2, 2, 4, 4, 4, 16, 16 };
+	static const int SHRINK[RT_COUNT] = { 1, 1, 2, 2, 4, 4, 4, 16, 16, 2 };
 	for (int i = 0; i < RT_COUNT; ++i)
 	{
 		Target &t = m_target[i];
@@ -360,6 +362,14 @@ bool W3DPostProcess::endSceneAndApply()
 	else
 		fill(m_target[RT_AO], 0xffffffff);
 
+	// the lamps of the night, half size
+	const bool lamps = m_lampCount > 0 && m_sceneDepthTexture && m_haveCamera && m_ps[PS_LIGHT];
+	if (lamps)
+		drawLamps();
+	else
+		fill(m_target[RT_LIGHT], 0xff000000);
+	m_lampCount = 0;
+
 	// 2. small soft copy of the picture, and the glow of what is bright: a narrow one and a wide one
 	texel(scene.width, scene.height);
 	pass(soft, PS_DOWN, scene.texture, true);
@@ -384,12 +394,15 @@ bool W3DPostProcess::endSceneAndApply()
 	// 3. all together, with the colours of the hour
 	{
 		const float dull = 1.0f - 0.16f * rain;
+		const float on = lamps ? 1.0f : 0.0f;
+		const float c3[4] = { 13.5f * on, 7.6f * on, 1.7f * on, 0.0f };
+		constant(3, c3);
 		const float c4[4] = { 0.0f, 0.75f + 0.65f * night, corners ? 0.95f - 0.25f * night : 0.0f, 0.28f };
 		const float c5[4] = { 0.93f - 0.05f * night, 0.98f - 0.01f * night, 1.08f + 0.06f * night, (1.06f - 0.06f * night) * dull };	// tint of the shadows, saturation
 		const float c6[4] = { 1.05f - 0.04f * night, 1.01f, 0.94f + 0.08f * night, 0.20f - 0.08f * rain };								// tint of the lights, contrast
 		const float c7[4] = { 1.06f + 0.10f * night, 0.55f, 0.0f, 0.0f };																// brightness, darker corners of the screen
 		constant(4, c4); constant(5, c5); constant(6, c6); constant(7, c7);
-		pass(m_target[RT_FINAL], PS_FINAL, scene.texture, true, m_target[RT_AO].texture, soft.texture, glow.texture, wide.texture);
+		pass(m_target[RT_FINAL], PS_FINAL, scene.texture, true, m_target[RT_AO].texture, soft.texture, glow.texture, wide.texture, m_target[RT_LIGHT].texture);
 	}
 
 	// 4. smooth edges, a little sharper inside, to the screen
@@ -442,14 +455,89 @@ void W3DPostProcess::blur(Target &what, Target &tmp, float spread)
 	pass(what, PS_BLUR, tmp.texture, true);
 }
 
-void W3DPostProcess::pass(Target &to, int shader, IDirect3DTexture8 *t0, bool smooth, IDirect3DTexture8 *t1, IDirect3DTexture8 *t2, IDirect3DTexture8 *t3, IDirect3DTexture8 *t4)
+void W3DPostProcess::pass(Target &to, int shader, IDirect3DTexture8 *t0, bool smooth, IDirect3DTexture8 *t1, IDirect3DTexture8 *t2, IDirect3DTexture8 *t3, IDirect3DTexture8 *t4, IDirect3DTexture8 *t5)
 {
 	LPDIRECT3DDEVICE8 pDev = DX8Wrapper::_Get_D3D_Device8();
 	pDev->SetRenderTarget(to.surface, nullptr);
 	D3DVIEWPORT8 vp = { 0, 0, (DWORD)to.width, (DWORD)to.height, 0.0f, 1.0f };
 	pDev->SetViewport(&vp);
-	IDirect3DTexture8 *t[5] = { t0, t1, t2, t3, t4 };
-	quad(shader, to.width, to.height, t, 5, smooth);
+	IDirect3DTexture8 *t[6] = { t0, t1, t2, t3, t4, t5 };
+	quad(shader, to.width, to.height, t, 6, smooth);
+}
+
+void W3DPostProcess::setLamps(const Lamp *lamps, int count)
+{
+	m_lampCount = std::min(count, (int)MAX_LAMPS);
+	if (m_lampCount > 0)
+		memcpy(m_lamps, lamps, m_lampCount * sizeof(Lamp));
+}
+
+void W3DPostProcess::quadStates()
+{
+	LPDIRECT3DDEVICE8 pDev = DX8Wrapper::_Get_D3D_Device8();
+	pDev->SetRenderState(D3DRS_ZENABLE, FALSE);
+	pDev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+	pDev->SetRenderState(D3DRS_LIGHTING, FALSE);
+	pDev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+	pDev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+	pDev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+	pDev->SetRenderState(D3DRS_FOGENABLE, FALSE);
+	pDev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+	pDev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+	pDev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+}
+
+/// every lamp lights the picture from the depth buffer: only the part of the screen that it can reach is drawn
+void W3DPostProcess::drawLamps()
+{
+	LPDIRECT3DDEVICE8 pDev = DX8Wrapper::_Get_D3D_Device8();
+	Target &to = m_target[RT_LIGHT];
+	fill(to, 0xff000000);
+	D3DVIEWPORT8 vp = { 0, 0, (DWORD)to.width, (DWORD)to.height, 0.0f, 1.0f };
+	pDev->SetViewport(&vp);
+
+	const float c0[4] = { m_depthA, m_depthB, 0.0f, 0.0f }, c1[4] = { m_viewScaleX, m_viewScaleY, 0.0f, 0.0f };
+	const float c2[4] = { 1.0f / m_sceneWidth, 1.0f / m_sceneHeight, 0.0f, 0.0f }, c5[4] = { m_viewMoveX, m_viewMoveY, 1.0f, 1.0f };
+	const float c7[4] = { (float)m_sceneWidth, (float)m_sceneHeight, 0.0f, 0.0f };
+	constant(0, c0); constant(1, c1); constant(2, c2); constant(5, c5); constant(7, c7);
+
+	pDev->SetTexture(0, m_sceneDepthTexture);
+	pDev->SetTextureStageState(0, D3DTSS_ADDRESSU, D3DTADDRESS_CLAMP);
+	pDev->SetTextureStageState(0, D3DTSS_ADDRESSV, D3DTADDRESS_CLAMP);
+	pDev->SetTextureStageState(0, D3DTSS_MINFILTER, D3DTEXF_POINT);
+	pDev->SetTextureStageState(0, D3DTSS_MAGFILTER, D3DTEXF_POINT);
+	pDev->SetTextureStageState(0, D3DTSS_MIPFILTER, D3DTEXF_NONE);
+	pDev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+	pDev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+	quadStates();
+	pDev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+	pDev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+	pDev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+	pDev->SetPixelShader(m_ps[PS_LIGHT]);
+	pDev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_TEX1);
+
+	for (int i = 0; i < m_lampCount; ++i)
+	{
+		const Lamp &l = m_lamps[i];
+		const float near_ = l.z - l.radius, far_ = l.z + l.radius;
+		if (near_ < 10.0f)
+			continue;
+		// the corners of the box around the sphere, on the screen 0..1
+		const float left = std::min((l.x - l.radius) / near_, (l.x - l.radius) / far_), right = std::max((l.x + l.radius) / near_, (l.x + l.radius) / far_);
+		const float low = std::min((l.y - l.radius) / near_, (l.y - l.radius) / far_), high = std::max((l.y + l.radius) / near_, (l.y + l.radius) / far_);
+		const float u0 = std::max(0.0f, (left - m_viewMoveX) / m_viewScaleX), u1 = std::min(1.0f, (right - m_viewMoveX) / m_viewScaleX);
+		const float v0 = std::max(0.0f, (high - m_viewMoveY) / m_viewScaleY), v1 = std::min(1.0f, (low - m_viewMoveY) / m_viewScaleY);
+		if (u0 >= u1 || v0 >= v1)
+			continue;
+		const float c3[4] = { l.x, l.y, l.z, 1.0f / (l.radius * l.radius) }, c4[4] = { l.r, l.g, l.b, 0.18f };
+		constant(3, c3); constant(4, c4);
+		const float x0 = u0 * to.width - 0.5f, x1 = u1 * to.width - 0.5f, y0 = v0 * to.height - 0.5f, y1 = v1 * to.height - 0.5f;
+		PostQuadVertex1 v[4] = { { x0, y0, 0.0f, 1.0f, u0, v0 }, { x1, y0, 0.0f, 1.0f, u1, v0 }, { x0, y1, 0.0f, 1.0f, u0, v1 }, { x1, y1, 0.0f, 1.0f, u1, v1 } };
+		pDev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(PostQuadVertex1));
+	}
+	pDev->SetPixelShader(0);
+	pDev->SetTexture(0, nullptr);
+	pDev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 }
 
 /// one triangle pair over the whole target; only the first texture may be read without smoothing (depth)
@@ -477,16 +565,7 @@ void W3DPostProcess::quad(int shader, int width, int height, IDirect3DTexture8 *
 		pDev->SetTextureStageState(i, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
 	}
 
-	pDev->SetRenderState(D3DRS_ZENABLE, FALSE);
-	pDev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-	pDev->SetRenderState(D3DRS_LIGHTING, FALSE);
-	pDev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-	pDev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-	pDev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-	pDev->SetRenderState(D3DRS_FOGENABLE, FALSE);
-	pDev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-	pDev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
-	pDev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+	quadStates();
 
 	// half a pixel back: Direct3D 9 pixel centres are on whole numbers
 	const float x1 = (float)width - 0.5f, y1 = (float)height - 0.5f;

@@ -7,6 +7,7 @@
 
 class CommandButton;
 class GameWindow;
+class Image;
 class Object;
 class SpecialPowerTemplate;
 class UnicodeString;
@@ -25,6 +26,7 @@ void UAHud_drawLabels();
 const Image *UAHud_sideImage( const Image *image, const Object *owner = nullptr );
 Int UAHud_side( const class Player *p );				///< Rubizh map: 1 = West, 2 = East, 0 = no sides here
 Int UAHud_sideOfObject( const Object *obj );		///< the same for the owner of an object, creeps too
+Bool UAHud_isElite( const Object *obj );				///< the black guard of the airfield
 void UAHud_hint( const IRegion2D& r, const UnicodeString& t );	///< name to show when the mouse is over this place
 void UAHud_worldClick( const ICoord2D& mouse );			///< a click on the map: the airfield shows its prizes
 Int UAHud_chatTop();									///< upper edge of the line where the player writes
@@ -33,6 +35,9 @@ void UAHud_drawPower( GameWindow *window );
 void UAHud_drawPortrait( GameWindow *window );
 void UAHud_panelDraw( GameWindow *window, class WinInstanceData *instData );
 void UAHud_placePopup( GameWindow *popup, GameWindow *button );
+void UAHud_tip( GameWindow *popup, GameWindow *button, const UnicodeString& name, const UnicodeString& cost, const UnicodeString& words );
+const Image *UAHud_square( const Image *image, Int w, Int h );		///< the middle of a wide picture for a square place
+void UAHud_squareWindow( GameWindow *window, const Image *image );
 Bool UAHud_topBar( Int cx );				///< draws the plate of the match bar at the top
 void UAHud_topRect( const struct UAHudRect& r, IRegion2D *out );
 

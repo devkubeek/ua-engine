@@ -834,9 +834,9 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 		case GUI_COMMAND_SPECIAL_POWER_FROM_SHORTCUT:
 		{
 			const SpecialPowerTemplate *spTemplate = commandButton->getSpecialPowerTemplate();
-			SpecialPowerType spType = spTemplate->getSpecialPowerType();
 
-			Object* obj = ThePlayerList->getLocalPlayer()->findMostReadyShortcutSpecialPowerOfType( spType );
+			// UA build: the powers of the Rubizh beacon are for scripts only, the stock search does not see them
+			Object* obj = UAShortcut_findObject( commandButton );
 			if( !obj )
 				break;
 

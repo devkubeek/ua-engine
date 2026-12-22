@@ -41,6 +41,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "GameLogic/Object.h"
+#include "GameClient/UAHud.h"
 #include "GameLogic/GameLogic.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/ParticleSys.h"
@@ -673,8 +674,11 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 		tintColor			 = draw->getTintColor();
 		selectionColor = draw->getSelectionColor();
 
-		if ( tintColor || selectionColor )
+		// UA build: the guard of the airfield is painted black: only a small part of the light comes back
+		const Bool uaBlack = obj && UAHud_isElite( obj );
+		if ( tintColor || selectionColor || uaBlack )
 		{
+			const Vector3 paint = uaBlack ? Vector3( 0.27f, 0.28f, 0.31f ) : Vector3( 1.0f, 1.0f, 1.0f );
 			Vector3 sumTint, temp, restore;
 
 			sumTint.Set(0,0,0);
@@ -689,6 +693,7 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 				sceneLights[globalLightIndex]->Get_Diffuse( &temp );
 				restore = temp;
 
+				temp.Set( temp.X * paint.X, temp.Y * paint.Y, temp.Z * paint.Z );
 				Vector3::Add(temp, sumTint, &temp);
 
 				sceneLights[globalLightIndex]->Set_Diffuse( temp );
@@ -698,6 +703,8 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 			}
 
 			temp = lightEnv.Get_Equivalent_Ambient();
+			if (uaBlack)
+				temp.Set( temp.X * paint.X, temp.Y * paint.Y, temp.Z * paint.Z );
 			Vector3::Add(sumTint, temp, &temp );
 
 			lightEnv.Set_Output_Ambient( temp );

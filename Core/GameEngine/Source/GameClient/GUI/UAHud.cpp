@@ -44,26 +44,32 @@
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UABlackout.h"
 #include "GameLogic/Weapon.h"
 
 namespace
 {
-	enum { SHOP_ITEMS = 8, AF_ROWS = 6 };
-	const Real SHOP_LIFT = 74.0f;	// the shop panel stands above the money block
+	enum { SHOP_ITEMS = 8, AF_ROWS = 6, AF_TILES = 4, AF_COLUMNS = 3 };
+	const Real SHOP_LIFT = 72.0f;	// the shop panel stands above the money block
 	const char *SHOP_OBJECT = "UA_RubizhHoldBeacon";
 	const char *SHOP_SET = "UA_ShopPanelCommandSet";
 	const char *GLYPH_BUTTON = "Command_UAHudHoldLine";
 	const char *PRIZE_BUTTON = "Command_UAPanelSuperReset";
+	const char *NIGHT_BUTTON = "Command_UAHudBlackout";
 
 	enum { TXT_GLYPH, TXT_HEALTH, TXT_DAMAGE, TXT_ARMOR, TXT_NAME, TXT_POWER, TXT_SHOP, TXT_SHOP_TITLE, TXT_SHOP_HEAD, TXT_LABEL,
 		TXT_ITEM, TXT_PRICE = TXT_ITEM + SHOP_ITEMS, TXT_AF_TAG = TXT_PRICE + SHOP_ITEMS, TXT_AF_TAG2, TXT_AF_TITLE, TXT_AF_STATE,
-		TXT_AF_HEAD1, TXT_AF_HEAD2, TXT_AF_NOTE, TXT_PRIZE, TXT_AF_PRIZE, TXT_AF_GUARD = TXT_AF_PRIZE + AF_ROWS, TXT_COUNT = TXT_AF_GUARD + AF_ROWS };
+		TXT_AF_HEAD1, TXT_AF_HEAD2, TXT_AF_NOTE, TXT_AF_HP, TXT_AF_HIT, TXT_PRIZE, TXT_NIGHT, TXT_TIP_NAME, TXT_TIP_KEY, TXT_TIP_COST, TXT_AF_PRIZE, TXT_AF_GUARD = TXT_AF_PRIZE + AF_TILES,
+		TXT_COUNT = TXT_AF_GUARD + AF_ROWS * AF_COLUMNS };
 
 	DisplayString *s_text[TXT_COUNT] = {};
 	GameWindow *s_master = nullptr, *s_glyph = nullptr, *s_shopButton = nullptr, *s_shop = nullptr, *s_shopClose = nullptr;
 	GameWindow *s_items[SHOP_ITEMS] = {};
 	const CommandButton *s_itemCommand[SHOP_ITEMS] = {};
 	Int s_masterY = 0;
+	GameWindow *s_night = nullptr;
+	DisplayString *s_tipText = nullptr;		///< the long part of a description
+	UnicodeString s_tipName, s_tipKey, s_tipCost;
 	// the airfield: sign over the island, panel, slot of the prize
 	GameWindow *s_fieldTag = nullptr, *s_field = nullptr, *s_fieldClose = nullptr, *s_prize = nullptr, *s_prizeButton = nullptr;
 	UnsignedInt s_prizeSince = 0;
@@ -191,7 +197,7 @@ namespace
 	{
 		const Image *image = picture(name);
 		if (image)
-			TheDisplay->drawImage(image, r.lo.x, r.lo.y, r.hi.x, r.hi.y);
+			TheDisplay->drawImage(UAHud_square(image, r.hi.x - r.lo.x, r.hi.y - r.lo.y), r.lo.x, r.lo.y, r.hi.x, r.hi.y);
 	}
 
 	/// a gauge of short segments with a light upper edge
@@ -340,6 +346,8 @@ namespace
 	/// frames until the power is ready, 0 = ready, -1 = nobody has it
 	Int waitFor( const CommandButton *command )
 	{
+		if (UABlackout_isPower(command->getSpecialPowerTemplate()))
+			return UABlackout_state(ThePlayerList->getLocalPlayer()) == UABLACKOUT_READY ? 0 : -1;
 		if (UASuperReset_isPower(command->getSpecialPowerTemplate()) && UASuperReset_count(ThePlayerList->getLocalPlayer()) == 0)
 			return -1;	// a prize that the player has not won yet
 		Object *obj = UAShortcut_findObject(command);
@@ -359,6 +367,8 @@ namespace
 		if (!s_shop || open == shopOpen())
 			return;
 		s_shop->winHide(!open);
+		if (open && s_field)
+			s_field->winHide(TRUE);	// both stand at the right edge
 		if (open)
 			s_shop->winBringToTop();
 	}
@@ -415,7 +425,7 @@ namespace
 	{
 		drawPicture("UA_HudShopPanel", area(UAR_ArtShop, FALSE, SHOP_LIFT));
 		centred(TXT_SHOP_TITLE, area(UAR_ShopTitle, FALSE, SHOP_LIFT), 18, TRUE, UnicodeString(L"\u041c\u0410\u0413\u0410\u0417\u0418\u041d"), AMBER);
-		UAHudRect head = { UAR_Item[0].x0, UAR_ShopTitle.y1 + 15.0f, UAR_Item[1].x1, UAR_Item[0].y0 - 3.0f };
+		UAHudRect head = { UAR_Item[0].x0, UAR_ShopTitle.y1 + 15.0f, UAR_Item[3].x1, UAR_Item[0].y0 - 3.0f };
 		centred(TXT_SHOP_HEAD, area(head, FALSE, SHOP_LIFT), 13, TRUE, UnicodeString(L"\u0414\u0440\u043e\u043d\u0438"), LIGHT);
 
 		Player *p = ThePlayerList->getLocalPlayer();
@@ -444,28 +454,43 @@ namespace
 		}
 	}
 
-	// the item buttons draw their picture, the name goes over it
+	// goods of the shop: only the picture; name, price and description come under the mouse
 	void itemDraw( GameWindow *window, WinInstanceData *instData )
 	{
 		TheWindowManager->getPushButtonImageDrawFunc()(window, instData);
-		for (Int i = 0; i < SHOP_ITEMS; ++i)
+		Int x, y, w, h;
+		window->winGetScreenPosition(&x, &y);
+		window->winGetSize(&w, &h);
+		IRegion2D r;
+		r.lo.x = x; r.lo.y = y; r.hi.x = x + w; r.hi.y = y + h;
+		if (BitIsSet(window->winGetStatus(), WIN_STATUS_ENABLED) && mouseIn(r))
+			glow(r);
+	}
+
+	/// night camouflage: bright when it can be used, a countdown while the base is dark
+	void nightDraw( GameWindow *window, WinInstanceData *instData )
+	{
+		const IRegion2D r = area(UAR_Night);
+		const Player *me = ThePlayerList->getLocalPlayer();
+		const UABlackoutState state = UABlackout_state(me);
+		const Image *image = picture("UA_NightCameo");
+		const Int w = r.hi.x - r.lo.x, h = r.hi.y - r.lo.y;
+		if (image)
+			TheDisplay->drawImage(UAHud_square(image, w, h), r.lo.x, r.lo.y, r.hi.x, r.hi.y,
+				state == UABLACKOUT_READY || state == UABLACKOUT_ON ? 0xffffffff : 0xff707070, state == UABLACKOUT_READY || state == UABLACKOUT_ON ? Display::DRAW_IMAGE_ALPHA : Display::DRAW_IMAGE_GRAYSCALE);
+		if (state == UABLACKOUT_ON)
 		{
-			if (s_items[i] != window || !s_itemCommand[i])
-				continue;
-			IRegion2D r = area(UAR_Item[i], FALSE, SHOP_LIFT);
-			if (BitIsSet(window->winGetStatus(), WIN_STATUS_ENABLED) && mouseIn(r))
+			TheDisplay->drawFillRect(r.lo.x, r.lo.y, w, h, GameMakeColor(4, 8, 20, 150));
+			UnicodeString t;
+			t.format(L"%d", (UABlackout_framesLeft(me) + LOGICFRAMES_PER_SECOND - 1) / LOGICFRAMES_PER_SECOND);
+			centred(TXT_NIGHT, r, 24, TRUE, t, GameMakeColor(190, 220, 255, 255));
+		}
+		else if (state == UABLACKOUT_READY)
+		{
+			const Real wave = 0.5f + 0.5f * sinf((timeGetTime() % 100000u) * 0.004f);
+			TheDisplay->drawOpenRect(r.lo.x, r.lo.y, w, h, UAHud_scale() > 1.5f ? 2.0f : 1.0f, GameMakeColor(150, 190, 255, (Int)(110 + 140 * wave)));
+			if (mouseIn(r))
 				glow(r);
-			// "Name ($150)" -> "Name"
-			UnicodeString full = TheGameText->fetch(s_itemCommand[i]->getTextLabel()), t;
-			const WideChar *s = full.str();
-			Int n = 0;
-			while (s[n] && !(s[n] == L' ' && s[n + 1] == L'('))
-				++n;
-			t.format(L"%.*ls", n, s);
-			r.lo.y = r.hi.y - (r.hi.y - r.lo.y) * 30 / 100;
-			TheDisplay->drawFillRect(r.lo.x, r.lo.y, r.hi.x - r.lo.x, r.hi.y - r.lo.y, GameMakeColor(8, 11, 6, 190));
-			centred(TXT_ITEM + i, r, 12, TRUE, t, LIGHT);
-			return;
 		}
 	}
 
@@ -592,7 +617,7 @@ Object *UAShortcut_findObject( const CommandButton *command )
 	const SpecialPowerTemplate *power = command ? command->getSpecialPowerTemplate() : nullptr;
 	if (!p || !power)
 		return nullptr;
-	if (UAShop_powerCost(power) > 0 || UASuperReset_isPower(power))
+	if (UAShop_powerCost(power) > 0 || UASuperReset_isPower(power) || UABlackout_isPower(power))
 		return shopObject();
 	return p->findMostReadyShortcutSpecialPowerOfType(power->getSpecialPowerType());
 }
@@ -660,13 +685,13 @@ namespace
 	UnicodeString airfieldText( Int state )
 	{
 		if (state == AF_GUARDED)
-			return UnicodeString(L"\u041e\u0445\u043e\u0440\u043e\u043d\u0430 \u043d\u0430 \u043c\u0456\u0441\u0446\u0456");
+			return UnicodeString(L"\u0417\u0430\u0445\u043e\u043f\u0438\u043b\u0438 \u0441\u0435\u043f\u0430\u0440\u0430\u0442\u0438\u0441\u0442\u0438");
 		if (state == AF_CRATES)
 			return UnicodeString(L"\u041f\u0440\u0438\u0437\u0438 \u043b\u0435\u0436\u0430\u0442\u044c \u043d\u0430 \u043f\u0435\u0440\u043e\u043d\u0456!");
 		UnicodeString t;
 		// the guard comes with wave 5; one wave a minute, RzA5Next counts down to the next one
 		const Int left = state == AF_WAITING ? counter("RzAfTimer") : max(0, 4 - counter("RubizhWave")) * 60 * LOGICFRAMES_PER_SECOND + counter("RzA5Next");
-		t.format(L"\u041e\u0445\u043e\u0440\u043e\u043d\u0430 \u0431\u0443\u0434\u0435 \u0447\u0435\u0440\u0435\u0437 %ls", clockText(max(0, left)).str());
+		t.format(L"\u0421\u0435\u043f\u0430\u0440\u0430\u0442\u0438\u0441\u0442\u0438 \u0447\u0435\u0440\u0435\u0437 %ls", clockText(max(0, left)).str());
 		return t;
 	}
 
@@ -675,6 +700,8 @@ namespace
 		if (!s_field || open == !s_field->winIsHidden())
 			return;
 		s_field->winHide(!open);
+		if (open)
+			openShop(FALSE);
 		if (open)
 			s_field->winBringToTop();
 	}
@@ -726,48 +753,55 @@ namespace
 		b->draw(icon.hi.x + pad, r.lo.y + (Int)(22 * k), state == AF_CRATES ? GREEN : LIGHT, SHADE);
 	}
 
-	/// lines "picture|words" of a text of the map; returns the y under the last one
-	Int listDraw( const AsciiString& label, Int slot, Int x, Int y, Int right, Color colour )
+	/// one line "a|b|c" of a text of the map, cut into parts; FALSE when there are no more lines
+	Bool nextRow( const WideChar *& s, UnicodeString *part, Int parts )
 	{
-		const Real k = UAHud_scale();
-		const Int iw = (Int)(54 * k), ih = (Int)(43 * k), step = (Int)(49 * k);
-		const UnicodeString all = TheGameText->fetch(label);
-		const WideChar *s = all.str();
-		for (Int n = 0; n < AF_ROWS && *s; ++n)
+		if (!*s)
+			return FALSE;
+		for (Int i = 0; i < parts; ++i)
 		{
-			char name[64];
-			Int i = 0;
-			while (*s && *s != L'|' && i < 63)
-				name[i++] = (char)*s++;
-			name[i] = 0;
+			const WideChar *from = s;
+			while (*s && *s != L'|' && *s != L'\n')
+				++s;
+			part[i].format(L"%.*ls", (Int)(s - from), from);
 			if (*s == L'|')
 				++s;
-			const WideChar *from = s;
-			while (*s && *s != L'\n')
-				++s;
-			UnicodeString words;
-			words.format(L"%.*ls", (Int)(s - from), from);
-			if (*s)
-				++s;
-			TheDisplay->drawFillRect(x, y, iw, ih, GameMakeColor(6, 8, 4, 255));
-			if (const Image *image = picture(name))
-				TheDisplay->drawImage(image, x + 1, y + 1, x + iw - 1, y + ih - 1);
-			DisplayString *d = text(slot + n, font(14, FALSE), words);
-			Int w, h;
-			d->getSize(&w, &h);
-			d->draw(x + iw + (Int)(10 * k), y + (ih - h) / 2, colour, SHADE);
-			y += step;
 		}
-		return y;
+		while (*s && *s != L'\n')
+			++s;
+		if (*s)
+			++s;
+		return TRUE;
 	}
 
-	Int lines( const AsciiString& label )
+	Int rows( const AsciiString& label )
 	{
 		const UnicodeString all = TheGameText->fetch(label);
-		Int n = 1;
-		for (const WideChar *s = all.str(); *s; ++s)
-			n += *s == L'\n' && s[1] ? 1 : 0;
-		return min(n, (Int)AF_ROWS);
+		const WideChar *s = all.str();
+		UnicodeString one;
+		Int n = 0;
+		while (nextRow(s, &one, 1))
+			++n;
+		return n;
+	}
+
+	void tile( const UnicodeString& name, Int x, Int y, Int side )
+	{
+		AsciiString ascii;
+		ascii.translate(name);
+		TheDisplay->drawFillRect(x - 1, y - 1, side + 2, side + 2, GameMakeColor(6, 8, 4, 255));
+		if (const Image *image = picture(ascii.str()))
+			TheDisplay->drawImage(UAHud_square(image, side, side), x, y, x + side, y + side);
+		TheDisplay->drawOpenRect(x - 1, y - 1, side + 2, side + 2, 1.0f, GameMakeColor(120, 124, 92, 255));
+	}
+
+	const Real AF_WIDTH = 392.0f, AF_TOP = 72.0f, AF_TILE = 80.0f, AF_ROW = 56.0f;
+
+	Int airfieldHeight( Int round )
+	{
+		AsciiString guard;
+		guard.format("RUBIZH:AfPanelGuard%d", round);
+		return (Int)((AF_TOP + 26 + AF_TILE + 24 + 18 + 26 + AF_ROW * min(rows(guard), (Int)AF_ROWS) + 34) * UAHud_scale());
 	}
 
 	void airfieldDraw( GameWindow *window, WinInstanceData *instData )
@@ -775,21 +809,84 @@ namespace
 		UAHud_panelDraw(window, instData);
 		const Real k = UAHud_scale();
 		const IRegion2D r = placeOf(window);
-		const Int state = airfieldState(), round = airfieldRound(state), x = r.lo.x + (Int)(18 * k);
+		const Int state = airfieldState(), round = airfieldRound(state), pad = (Int)(18 * k), left = r.lo.x + pad, right = r.hi.x - pad;
 		AsciiString guard, prize;
-		guard.format("RUBIZH:AfGuard%d", round); prize.format("RUBIZH:AfPrize%d", round);
-		IRegion2D head = r; head.lo.y += (Int)(10 * k); head.hi.y = head.lo.y + (Int)(26 * k);
+		guard.format("RUBIZH:AfPanelGuard%d", round); prize.format("RUBIZH:AfPanelPrize%d", round);
+		IRegion2D head = r; head.lo.y += (Int)(11 * k); head.hi.y = head.lo.y + (Int)(26 * k);
 		centred(TXT_AF_TITLE, head, 18, TRUE, UnicodeString(L"\u0410\u0415\u0420\u041e\u0414\u0420\u041e\u041c"), AMBER);
 		head.lo.y = head.hi.y; head.hi.y += (Int)(20 * k);
 		centred(TXT_AF_STATE, head, 13, FALSE, airfieldText(state), state == AF_CRATES ? GREEN : LIGHT);
-		Int y = head.hi.y + (Int)(8 * k);
-		text(TXT_AF_HEAD1, font(13, TRUE), UnicodeString(L"\u041f\u0420\u0418\u0417\u0418 \u0417\u0410 \u041f\u0415\u0420\u0415\u041c\u041e\u0413\u0423"))->draw(x, y, AMBER, SHADE);
-		y = listDraw(prize, TXT_AF_PRIZE, x, y + (Int)(21 * k), r.hi.x, GameMakeColor(255, 226, 150, 255)) + (Int)(6 * k);
-		text(TXT_AF_HEAD2, font(13, TRUE), UnicodeString(L"\u041e\u0425\u041e\u0420\u041e\u041d\u0410"))->draw(x, y, AMBER, SHADE);
-		y = listDraw(guard, TXT_AF_GUARD, x, y + (Int)(21 * k), r.hi.x, LIGHT);
-		text(TXT_AF_NOTE, font(12, FALSE), UnicodeString(round < 3 ? L"\u0429\u043e\u0440\u0430\u0437\u0443 \u043e\u0445\u043e\u0440\u043e\u043d\u0430 \u0441\u0438\u043b\u044c\u043d\u0456\u0448\u0430, \u0430 \u043f\u0440\u0438\u0437\u0438 \u043a\u0440\u0430\u0449\u0456" : L"\u041d\u0430\u0439\u0441\u0438\u043b\u044c\u043d\u0456\u0448\u0430 \u043e\u0445\u043e\u0440\u043e\u043d\u0430 \u0456 \u043d\u0430\u0439\u043a\u0440\u0430\u0449\u0456 \u043f\u0440\u0438\u0437\u0438"))->draw(x, y + (Int)(2 * k), DIM, SHADE);
-		const IRegion2D c = placeOf(s_fieldClose);
-		drawPicture(mouseIn(c) ? "UA_Icon_closeHi" : "UA_Icon_close", c);
+		const Color line = GameMakeColor(120, 124, 92, 110);
+
+		// prizes: square pictures in a row, what each gives is under the mouse
+		Int y = r.lo.y + (Int)(AF_TOP * k);
+		TheDisplay->drawFillRect(left, y - (Int)(6 * k), right - left, 1, line);
+		text(TXT_AF_HEAD1, font(13, TRUE), UnicodeString(L"\u041f\u0420\u0418\u0417\u0418 \u0417\u0410 \u041f\u0415\u0420\u0415\u041c\u041e\u0413\u0423"))->draw(left, y, AMBER, SHADE);
+		y += (Int)(26 * k);
+		const Int side = (Int)(AF_TILE * k), gap = (right - left - AF_TILES * side) / (AF_TILES - 1);
+		{
+			const UnicodeString all = TheGameText->fetch(prize);
+			const WideChar *s = all.str();
+			UnicodeString part[3];
+			for (Int n = 0; n < AF_TILES && nextRow(s, part, 3); ++n)
+			{
+				const Int x = left + n * (side + gap);
+				tile(part[0], x, y, side);
+				IRegion2D c;
+				c.lo.x = x - gap / 2; c.hi.x = x + side + gap / 2; c.lo.y = y + side + (Int)(3 * k); c.hi.y = c.lo.y + (Int)(19 * k);
+				centred(TXT_AF_PRIZE + n, c, 13, TRUE, part[1], GameMakeColor(255, 226, 150, 255));
+				c.lo.x = x; c.hi.x = x + side; c.lo.y = y; c.hi.y = y + side;
+				if (mouseIn(c))
+				{
+					glow(c);
+					UAHud_hint(c, part[2]);
+				}
+			}
+		}
+		y += side + (Int)(24 * k) + (Int)(18 * k);
+
+		// the guard: picture, name and number, health and damage of one in columns
+		const Int hitX = right - (Int)(62 * k), hpX = hitX - (Int)(66 * k), icon = (Int)(48 * k);
+		TheDisplay->drawFillRect(left, y - (Int)(6 * k), right - left, 1, line);
+		text(TXT_AF_HEAD2, font(13, TRUE), UnicodeString(L"\u0412\u041e\u0420\u041e\u0413\u0418"))->draw(left, y, AMBER, SHADE);
+		IRegion2D c;
+		c.lo.y = y - (Int)(2 * k); c.hi.y = y + (Int)(18 * k);
+		c.lo.x = hpX; c.hi.x = hitX;
+		centred(TXT_AF_HP, c, 12, TRUE, UnicodeString(L"\u0425\u041f"), DIM);
+		c.lo.x = hitX; c.hi.x = right;
+		centred(TXT_AF_HIT, c, 12, TRUE, UnicodeString(L"\u0423\u0420\u041e\u041d"), DIM);
+		y += (Int)(26 * k);
+		{
+			const UnicodeString all = TheGameText->fetch(guard);
+			const WideChar *s = all.str();
+			UnicodeString part[6];
+			for (Int n = 0; n < AF_ROWS && nextRow(s, part, 6); ++n)
+			{
+				tile(part[0], left, y, icon);
+				UnicodeString name;
+				name.format(L"%ls x%ls", part[1].str(), part[2].str());
+				DisplayString *d = text(TXT_AF_GUARD + n * AF_COLUMNS, font(14, TRUE), name);
+				Int w, h;
+				d->getSize(&w, &h);
+				d->draw(left + icon + (Int)(11 * k), y + (icon - h) / 2, LIGHT, SHADE);
+				c.lo.y = y; c.hi.y = y + icon;
+				c.lo.x = hpX; c.hi.x = hitX;
+				centred(TXT_AF_GUARD + n * AF_COLUMNS + 1, c, 15, TRUE, part[3], GREEN);
+				c.lo.x = hitX; c.hi.x = right;
+				centred(TXT_AF_GUARD + n * AF_COLUMNS + 2, c, 15, TRUE, part[4], GameMakeColor(240, 132, 96, 255));
+				c.lo.x = left; c.hi.x = right;
+				if (mouseIn(c))
+				{
+					TheDisplay->drawFillRect(left, y, right - left, icon, GameMakeColor(255, 206, 110, 26));
+					UAHud_hint(c, part[5]);
+				}
+				y += (Int)(AF_ROW * k);
+			}
+		}
+		head.lo.y = y; head.hi.y = y + (Int)(22 * k);
+		centred(TXT_AF_NOTE, head, 12, FALSE, UnicodeString(round < 3 ? L"\u0429\u043e\u0440\u0430\u0437\u0443 \u0432\u043e\u043d\u0438 \u0441\u0438\u043b\u044c\u043d\u0456\u0448\u0456, \u0430 \u043f\u0440\u0438\u0437\u0438 \u043a\u0440\u0430\u0449\u0456" : L"\u041d\u0430\u0439\u0441\u0438\u043b\u044c\u043d\u0456\u0448\u0438\u0439 \u0437\u0430\u0433\u0456\u043d \u0456 \u043d\u0430\u0439\u043a\u0440\u0430\u0449\u0456 \u043f\u0440\u0438\u0437\u0438"), DIM);
+		const IRegion2D x = placeOf(s_fieldClose);
+		drawPicture(mouseIn(x) ? "UA_Icon_closeHi" : "UA_Icon_close", x);
 	}
 
 	/// the slot of the prize; it lights up when the prize has just come
@@ -818,10 +915,7 @@ namespace
 		const IRegion2D r = placeOf(window);
 		drawPicture("UA_ResetCameo", r);
 		if (mouseIn(r))
-		{
-			glow(r);
-			UAHud_hint(r, UnicodeString(L"\u041e\u0414\u041d\u041e\u0420\u0410\u0417\u041e\u0412\u0418\u0419 \u041f\u0420\u0418\u0417: \u043f\u0435\u0440\u0435\u0437\u0430\u0440\u044f\u0434\u043a\u0430 \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u0457\n\u0423\u0441\u044f \u0442\u0432\u043e\u044f \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u044f, \u0449\u043e \u0437\u0430\u0440\u044f\u0434\u0436\u0430\u0454\u0442\u044c\u0441\u044f, \u043e\u0434\u0440\u0430\u0437\u0443 \u0433\u043e\u0442\u043e\u0432\u0430.\n\u041d\u0430\u0442\u0438\u0441\u043d\u0443\u0432, \u0456 \u043f\u0440\u0438\u0437 \u0437\u043d\u0438\u043a\u0430\u0454."));
-		}
+			glow(r);	// what it does is said by the usual description of a button
 	}
 
 	GameWindow *plain( GameWindow *parent, GameWinInputFunc input, GameWinDrawFunc draw )
@@ -884,9 +978,7 @@ namespace
 			else
 			{
 				const Int round = airfieldRound(airfieldState());
-				AsciiString guard, prize;
-				guard.format("RUBIZH:AfGuard%d", round); prize.format("RUBIZH:AfPrize%d", round);
-				const Int w = (Int)(330 * k), h = (Int)((64 + 21 + 6 + 21 + 26 + 49 * (lines(guard) + lines(prize))) * k), c = (Int)(24 * k);
+				const Int w = (Int)(AF_WIDTH * k), h = airfieldHeight(round), c = (Int)(24 * k);
 				put(s_field, (Int)TheDisplay->getWidth() - w - (Int)(14 * k), (Int)(76 * k), w, h);
 				if (s_fieldClose)
 					put(s_fieldClose, w - c - (Int)(9 * k), (Int)(9 * k), c, c);
@@ -897,10 +989,10 @@ namespace
 			const Bool show = usable && shopObject() && UASuperReset_count(ThePlayerList->getLocalPlayer()) > 0;
 			if (show)
 			{
-				const Int w = (Int)(112 * k), h = (Int)(108 * k), pad = (Int)(7 * k);
+				const Int w = (Int)(98 * k), h = (Int)(112 * k), pad = (Int)(8 * k);
 				put(s_prize, (hudX(UAR_ArtCentre.x1) + hudX(UAR_ArtRight.x0) - w) / 2, hudY(1046.0f) - h, w, h);
 				if (s_prizeButton)
-					put(s_prizeButton, pad, pad, w - 2 * pad, (w - 2 * pad) * 4 / 5);
+					put(s_prizeButton, pad, pad, w - 2 * pad, w - 2 * pad);
 			}
 			if (show == s_prize->winIsHidden())
 			{
@@ -945,7 +1037,7 @@ void UAHud_forget()
 	forgetField();
 	if (s_shop && TheWindowManager)
 		TheWindowManager->winDestroy(s_shop);
-	s_shop = s_shopClose = s_master = s_glyph = s_shopButton = nullptr;
+	s_shop = s_shopClose = s_master = s_glyph = s_night = s_shopButton = nullptr;
 	for (Int i = 0; i < SHOP_ITEMS; ++i)
 	{
 		s_items[i] = nullptr;
@@ -982,7 +1074,7 @@ void ControlBar::uaHudLayout()
 	s_master->winSetSize(TheDisplay->getWidth(), TheDisplay->getHeight() - s_masterY);
 
 	// clicks go to the world everywhere but on the three plates
-	const UAHudRect plateLeft = { 0, 742, 456, 1080 }, plateCentre = { 500, 864, 1420, 1080 }, plateRight = { 1548, 798, 1920, 1080 };
+	const UAHudRect plateLeft = { 0, 742, 456, 1080 }, plateCentre = { 576, 850, 1344, 1080 }, plateRight = { 1548, 780, 1920, 1080 };
 	GameWindow *centre = named("CenterBackground");
 	place(centre, area(plateCentre));
 	Int block = 0;
@@ -1071,6 +1163,14 @@ void ControlBar::uaHudLayout()
 				s_glyph->winSetDrawFunc(glyphDraw);
 		}
 	place(s_glyph, area(UAR_Glyph));
+	if (!s_night)
+		if (const CommandButton *c = findCommandButton(NIGHT_BUTTON))
+		{
+			s_night = makeButton(s_master, c);
+			if (s_night)
+				s_night->winSetDrawFunc(nightDraw);
+		}
+	place(s_night, area(UAR_Night));
 	if (!s_shopButton)
 	{
 		s_shopButton = TheWindowManager->winCreate(s_master, WIN_STATUS_ENABLED | WIN_STATUS_NO_FOCUS, 0, 0, 10, 10, nullptr, nullptr);
@@ -1147,6 +1247,8 @@ void UAHud_update()
 			openShop(FALSE);
 	}
 
+	if (s_night)
+		s_night->winEnable(shopObject() && UABlackout_state(ThePlayerList->getLocalPlayer()) == UABLACKOUT_READY);
 	if (s_glyph)
 	{
 		const CommandButton *c = (const CommandButton *)GadgetButtonGetData(s_glyph);
@@ -1162,8 +1264,8 @@ void UAHud_drawBack()
 	if (beam)
 	{
 		const Int y0 = hudY(1054.0f) + dy, y1 = hudY(1080.0f) + dy;
-		TheDisplay->drawImage(beam, hudX(440.0f), y0, hudX(512.0f), y1);
-		TheDisplay->drawImage(beam, hudX(1408.0f), y0, hudX(1560.0f), y1);
+		TheDisplay->drawImage(beam, hudX(440.0f), y0, hudX(588.0f), y1);
+		TheDisplay->drawImage(beam, hudX(1332.0f), y0, hudX(1560.0f), y1);
 	}
 	drawPicture("UA_HudLeft", area(UAR_ArtLeft));
 	drawPicture("UA_HudCentre", area(UAR_ArtCentre));
@@ -1301,6 +1403,13 @@ Int UAHud_sideOfObject( const Object *obj )
 		side = strstr(team, "CW") ? 1 : strstr(team, "CE") ? 2 : 0;
 	}
 	return side;
+}
+
+Bool UAHud_isElite( const Object *obj )
+{
+	if (!obj || !obj->getTeam() || strcmp(obj->getTeam()->getName().str(), "teamCAF") != 0)
+		return FALSE;
+	return !obj->isKindOf(KINDOF_STRUCTURE) || strcmp(obj->getTemplate()->getName().str(), "UA_AfPillbox") == 0;
 }
 
 const Image *UAHud_sideImage( const Image *image, const Object *owner )
@@ -1441,7 +1550,7 @@ void UAHud_drawPortrait( GameWindow *window )
 	if (!image)
 		return;
 	const IRegion2D r = area(UAR_Portrait);
-	TheDisplay->drawImage(image, r.lo.x, r.lo.y, r.hi.x, r.hi.y);
+	TheDisplay->drawImage(UAHud_square(image, r.hi.x - r.lo.x, r.hi.y - r.lo.y), r.lo.x, r.lo.y, r.hi.x, r.hi.y);
 }
 
 void UAHud_panelDraw( GameWindow *window, WinInstanceData *instData )
@@ -1452,6 +1561,159 @@ void UAHud_panelDraw( GameWindow *window, WinInstanceData *instData )
 	TheDisplay->drawFillRect(x, y, w, h, GameMakeColor(14, 18, 11, 238));
 	UAStyle_frame(x, y, x + w, y + h);
 	UAStyle_frame(x + 3, y + 3, x + w - 3, y + h - 3);
+}
+
+/// the middle of a wide picture for a square place, so nothing is squeezed
+const Image *UAHud_square( const Image *image, Int w, Int h )
+{
+	if (!image || w <= 0 || h <= 0 || !UAHud_on())
+		return image;
+	const Int iw = image->getImageWidth(), ih = image->getImageHeight();
+	const Real place = (Real)w / h, own = ih > 0 ? (Real)iw / ih : 1.0f;
+	if (place < 0.9f || place > 1.1f || own < 1.1f || own > 1.7f)
+		return image;
+	static std::map<const Image *, Image *> s_cut;
+	Image *&cut = s_cut[image];
+	if (!cut)
+	{
+		cut = newInstance(Image);
+		cut->setName(image->getName());
+		cut->setFilename(image->getFilename());
+		cut->setTextureWidth(image->getTextureSize()->x);
+		cut->setTextureHeight(image->getTextureSize()->y);
+		cut->setStatus(image->getStatus());
+		cut->setRawTextureData(const_cast<void *>(image->getRawTextureData()));
+		Region2D uv = *image->getUV();
+		const Real spare = (1.0f - 1.0f / own) * 0.5f;
+		// a picture that lies on its side in the texture is wide along v
+		if (BitIsSet(image->getStatus(), IMAGE_STATUS_ROTATED_90_CLOCKWISE))
+		{
+			const Real d = (uv.hi.y - uv.lo.y) * spare;
+			uv.lo.y += d; uv.hi.y -= d;
+		}
+		else
+		{
+			const Real d = (uv.hi.x - uv.lo.x) * spare;
+			uv.lo.x += d; uv.hi.x -= d;
+		}
+		cut->setUV(&uv);
+		ICoord2D size;
+		size.x = size.y = ih;
+		cut->setImageSize(&size);
+	}
+	return cut;
+}
+
+/// order buttons outside our plates (superweapons at the side, skills of the general) become square too
+void UAHud_squareWindow( GameWindow *window, const Image *image )
+{
+	if (!UAHud_on() || !image || !window || !TheGameLogic || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame())
+		return;
+	const Real own = image->getImageHeight() > 0 ? (Real)image->getImageWidth() / image->getImageHeight() : 1.0f;
+	Int x, y, w, h;
+	window->winGetPosition(&x, &y);
+	window->winGetSize(&w, &h);
+	if (own < 1.1f || own > 1.7f || h < 12 || w * 10 < h * 11 || w * 10 > h * 17)
+		return;
+	window->winSetPosition(x + (w - h) / 2, y);
+	window->winSetSize(h, h);
+}
+
+namespace
+{
+	const Real TIP_WIDTH = 344.0f;
+
+	void tipDraw( GameWindow *window, WinInstanceData *instData )
+	{
+		UAHud_panelDraw(window, instData);
+		const IRegion2D r = placeOf(window);
+		const Real k = UAHud_scale();
+		const Int pad = (Int)(15 * k);
+		Int y = r.lo.y + (Int)(12 * k), w, h, right = r.hi.x - pad;
+		if (!s_tipCost.isEmpty())
+		{
+			DisplayString *d = text(TXT_TIP_COST, font(16, TRUE), s_tipCost);
+			d->getSize(&w, &h);
+			d->draw(right - w, y, GameMakeColor(255, 206, 96, 255), SHADE);
+			right -= w + (Int)(10 * k);
+		}
+		if (!s_tipKey.isEmpty())
+		{
+			DisplayString *d = text(TXT_TIP_KEY, font(13, TRUE), s_tipKey);
+			d->getSize(&w, &h);
+			const Int box = max(w, h) + (Int)(6 * k);
+			TheDisplay->drawOpenRect(right - box, y, box, h + (Int)(4 * k), 1.0f, DIM);
+			d->draw(right - (box + w) / 2, y + (Int)(2 * k), DIM, SHADE);
+			right -= box + (Int)(8 * k);
+		}
+		DisplayString *d = text(TXT_TIP_NAME, font(16, TRUE), s_tipName);
+		d->setWordWrap(right - r.lo.x - pad);
+		d->getSize(&w, &h);
+		d->draw(r.lo.x + pad, y, GameMakeColor(255, 236, 190, 255), SHADE);
+		if (s_tipText && s_tipText->getTextLength() > 0)
+		{
+			y += h + (Int)(7 * k);
+			TheDisplay->drawFillRect(r.lo.x + pad, y, r.hi.x - r.lo.x - 2 * pad, 1, GameMakeColor(150, 150, 110, 120));
+			s_tipText->draw(r.lo.x + pad, y + (Int)(8 * k), LIGHT, SHADE);
+		}
+	}
+}
+
+/// the description of a button: name and key on the left, price on the right, the words under a line
+void UAHud_tip( GameWindow *popup, GameWindow *button, const UnicodeString& name, const UnicodeString& cost, const UnicodeString& words )
+{
+	if (!popup)
+		return;
+	for (GameWindow *c = popup->winGetChild(); c; c = c->winGetNext())
+		c->winHide(TRUE);
+	popup->winSetDrawFunc(tipDraw);
+
+	// "Name (&K)", "&Name" and "Name ($150)" -> the name and the key
+	UnicodeString clean;
+	s_tipKey.clear();
+	const WideChar *s = name.str();
+	for (Int i = 0; s[i]; ++i)
+	{
+		if (s[i] == L'(' && s[i + 1] == L'&' && s[i + 2] && s[i + 3] == L')')
+		{
+			s_tipKey.format(L"%lc", s[i + 2]);
+			i += 3;
+			continue;
+		}
+		if (s[i] == L'&' && s[i + 1])
+		{
+			s_tipKey.format(L"%lc", s[i + 1]);
+			continue;
+		}
+		if (s[i] == L' ' && s[i + 1] == L'(' && s[i + 2] == L'$')
+			break;
+		clean.concat(s[i]);
+	}
+	clean.trim();
+	s_tipName = clean;
+	s_tipCost = cost;
+
+	const Real k = UAHud_scale();
+	const Int w = (Int)(TIP_WIDTH * k), pad = (Int)(15 * k);
+	if (!s_tipText)
+		s_tipText = TheDisplayStringManager->newDisplayString();
+	s_tipText->setFont(font(14, FALSE));
+	s_tipText->setWordWrap(w - 2 * pad);
+	UnicodeString body = words;
+	body.trim();
+	s_tipText->setText(body);
+
+	// the name may need two lines when the price is long
+	Int nw, nh, bw = 0, bh = 0, cw = 0, ch;
+	if (!s_tipCost.isEmpty())
+		text(TXT_TIP_COST, font(16, TRUE), s_tipCost)->getSize(&cw, &ch);
+	DisplayString *d = text(TXT_TIP_NAME, font(16, TRUE), s_tipName);
+	d->setWordWrap(w - 2 * pad - (cw > 0 ? cw + (Int)(10 * k) : 0) - (s_tipKey.isEmpty() ? 0 : (Int)(32 * k)));
+	d->getSize(&nw, &nh);
+	if (!body.isEmpty())
+		s_tipText->getSize(&bw, &bh);
+	popup->winSetSize(w, (Int)(12 * k) + nh + (body.isEmpty() ? 0 : (Int)(15 * k) + bh) + (Int)(13 * k));
+	UAHud_placePopup(popup, button);
 }
 
 /// the description of a button: above the plate it is on, or to the left of the shop

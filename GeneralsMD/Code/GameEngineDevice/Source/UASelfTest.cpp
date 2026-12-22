@@ -1,0 +1,213 @@
+// UA build: the game tests itself. With UA_SELFTEST=<file> it starts without showing a window, plays our map with bots
+// and carries out the lines of the file: look at places, switch night and rain, press things, save pictures, quit.
+// Used by tools/gfx/selftest.sh on the developer's Mac before a new build goes out. Without the variable nothing here runs.
+
+#include "Precompiled/PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+
+#include "Common/FramePacer.h"
+#include "Common/GameEngine.h"
+#include "Common/NameKeyGenerator.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "GameClient/Display.h"
+#include "GameClient/GameWindow.h"
+#include "GameClient/GameWindowManager.h"
+#include "GameClient/GameClient.h"
+#include "GameClient/InGameUI.h"
+#include "GameClient/Shell.h"
+#include "GameClient/UASelfTest.h"
+#include "GameClient/UAWeather.h"
+#include "GameClient/View.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/PartitionManager.h"
+#include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UASuperReset.h"
+
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+extern void reallyDoStart();
+extern SDL_Window *TheSDL3Window;
+
+namespace
+{
+	std::vector<std::string> s_lines;
+	size_t s_next = 0;
+	Int s_wait = 0, s_drawn = 0;
+	UnsignedInt s_until = 0, s_speedFrame = 0;
+	Uint64 s_speedFrom = 0;
+	Bool s_read = FALSE, s_starting = FALSE;
+	std::string s_window;
+	Int s_patience = 0, s_shots = 0;
+
+	void mouse( Real x, Real y, Uint32 type )
+	{
+		int w = 0, h = 0;
+		SDL_GetWindowSize(TheSDL3Window, &w, &h);
+		SDL_Event e;
+		SDL_zero(e);
+		e.type = type;
+		if (type == SDL_EVENT_MOUSE_MOTION)
+		{
+			e.motion.windowID = SDL_GetWindowID(TheSDL3Window);
+			e.motion.x = x * w;
+			e.motion.y = y * h;
+		}
+		else
+		{
+			e.button.windowID = SDL_GetWindowID(TheSDL3Window);
+			e.button.button = SDL_BUTTON_LEFT;
+			e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+			e.button.clicks = 1;
+			e.button.x = x * w;
+			e.button.y = y * h;
+		}
+		SDL_PushEvent(&e);
+	}
+}
+
+Bool UASelfTest_on()
+{
+	static const char *s_file = getenv("UA_SELFTEST");
+	return s_file && *s_file;
+}
+
+void UASelfTest_update()
+{
+	if (!UASelfTest_on() || !TheGameLogic || !TheShell || !TheFramePacer)
+		return;
+	if (!s_read)
+	{
+		s_read = TRUE;
+		std::ifstream in(getenv("UA_SELFTEST"));
+		for (std::string line; std::getline(in, line);)
+			if (!line.empty() && line[0] != '#')
+				s_lines.push_back(line);
+		fprintf(stderr, "[SELFTEST] %d lines\n", (Int)s_lines.size());
+	}
+	++s_drawn;
+	if (s_wait > 0)
+	{
+		--s_wait;
+		return;
+	}
+	if (s_starting)
+	{
+		// the match has really begun
+		if (!TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->getFrame() < 20 || TheGameLogic->getFrame() > 600)
+			return;
+		s_starting = FALSE;
+	}
+	if (!s_window.empty())
+	{
+		if (!TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey(AsciiString(s_window.c_str()))))
+		{
+			if (++s_patience < 3000)
+				return;
+			fprintf(stderr, "[SELFTEST] no window %s\n", s_window.c_str());
+			s_next = s_lines.size();
+		}
+		s_window.clear();
+		s_patience = 0;
+		s_wait = 30;
+		return;
+	}
+	if (s_until > 0 && TheGameLogic->getFrame() < s_until)
+		return;
+	s_until = 0;
+	if (s_next >= s_lines.size())
+	{
+		if (!TheGameEngine->getQuitting())
+			fprintf(stderr, "[SELFTEST] done\n");
+		TheGameEngine->setQuitting(TRUE);
+		return;
+	}
+
+	std::istringstream line(s_lines[s_next++]);
+	std::string what;
+	line >> what;
+	fprintf(stderr, "[SELFTEST] frame %u: %s\n", TheGameLogic->getFrame(), s_lines[s_next - 1].c_str());
+	Real x = 0.0f, y = 0.0f, z = 0.0f;
+	if (what == "wait")					// drawn frames
+		line >> s_wait;
+	else if (what == "window")			// wait until this window is there
+		line >> s_window;
+	else if (what == "until")			// frame of the game
+		line >> s_until;
+	else if (what == "menu")
+	{
+		std::string name;
+		line >> name;
+		TheShell->push(AsciiString(name.c_str()));
+	}
+	else if (what == "start")
+	{
+		reallyDoStart();
+		s_starting = TRUE;
+	}
+	else if (what == "fast")			// speed of the game, 30 = normal
+	{
+		Int fps = 30;
+		line >> fps;
+		TheFramePacer->setFramesPerSecondLimit(fps > 60 ? 1000 : 60);
+		TheFramePacer->setLogicTimeScaleFps(fps);
+		TheFramePacer->enableLogicTimeScale(TRUE);
+	}
+	else if (what == "reveal")
+		ThePartitionManager->revealMapForPlayerPermanently(ThePlayerList->getLocalPlayer()->getPlayerIndex());
+	else if (what == "look")			// world x y, zoom
+	{
+		line >> x >> y >> z;
+		Coord3D at;
+		at.set(x, y, 0.0f);
+		TheTacticalView->lookAt(&at);
+		if (z > 0.0f)
+			TheTacticalView->setZoom(z);
+	}
+	else if (what == "night" || what == "rain")
+	{
+		line >> x;
+		UAWeather_force(what == "night", x);
+	}
+	else if (what == "hour")			// place of the sun or the moon, 0..1
+	{
+		line >> x;
+		UAWeather_forceHour(x);
+	}
+	else if (what == "prize")
+		UASuperReset_give(ThePlayerList->getLocalPlayer());
+	else if (what == "mouse")			// parts of the window
+	{
+		line >> x >> y;
+		mouse(x, y, SDL_EVENT_MOUSE_MOTION);
+		s_wait = 3;
+	}
+	else if (what == "click")
+	{
+		line >> x >> y;
+		mouse(x, y, SDL_EVENT_MOUSE_MOTION);
+		mouse(x, y, SDL_EVENT_MOUSE_BUTTON_DOWN);
+		mouse(x, y, SDL_EVENT_MOUSE_BUTTON_UP);
+		s_wait = 6;
+	}
+	else if (what == "shot")
+	{
+		UASelfTest_shot = -(++s_shots);
+		s_wait = 3;
+	}
+	else if (what == "speed")			// first call starts the clock, the next one prints
+	{
+		const Uint64 now = SDL_GetTicksNS();
+		if (s_speedFrom)
+			fprintf(stderr, "[SELFTEST] SPEED %.2f ms a frame\n", (now - s_speedFrom) / 1e6 / max(1, s_drawn));
+		s_speedFrom = now;
+		s_drawn = 0;
+	}
+	else if (what == "quit")
+		s_next = s_lines.size();
+}

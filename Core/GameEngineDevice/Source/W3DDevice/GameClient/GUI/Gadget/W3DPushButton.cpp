@@ -48,6 +48,7 @@
 #include <stdlib.h>
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
+#include "GameClient/UAHud.h"
 #include "GameClient/Gadget.h"
 #include "GameClient/GameWindowGlobal.h"
 #include "GameClient/GameWindowManager.h"
@@ -373,9 +374,10 @@ void W3DGadgetPushButtonImageDrawOne( GameWindow *window,
 	{
 
 		// get window position
+		UAHud_squareWindow( window, image );
 		window->winGetScreenPosition( &start.x, &start.y );
 		window->winGetSize( &size.x, &size.y );
-
+		image = UAHud_square( image, size.x, size.y );
 
 		// offset position by image offset
 		start.x += instData->m_imageOffset.x;

@@ -389,26 +389,6 @@ void W3DInGameUI::reset()
 //-------------------------------------------------------------------------------------------------
 /** Draw member for the W3D implementation of the game user interface */
 //-------------------------------------------------------------------------------------------------
-// UA build: real light around the lamps near the camera. A light lives for one frame and is taken from the pool of the
-// scene again, so nothing is left behind when the match ends.
-static void uaLampLights()
-{
-	UALamp lamps[12];
-	const Int n = W3DDisplay::m_3DScene ? UAWeather_lamps(lamps, ARRAY_SIZE(lamps)) : 0;
-	for (Int i = 0; i < n; ++i)
-	{
-		W3DDynamicLight *light = W3DDisplay::m_3DScene->getADynamicLight();
-		light->setEnabled(true);
-		const Real p = lamps[i].power;
-		light->Set_Ambient(Vector3(0.30f * p, 0.22f * p, 0.11f * p));
-		light->Set_Diffuse(Vector3(0.95f * p, 0.72f * p, 0.40f * p));
-		light->Set_Position(Vector3(lamps[i].pos.x, lamps[i].pos.y, lamps[i].pos.z));
-		light->Set_Far_Attenuation_Range(22.0f, 105.0f);
-		light->Set_Flag(LightClass::FAR_ATTENUATION, true);
-		light->setFrameFade(0, 2);
-	}
-}
-
 void W3DInGameUI::draw()
 {
 	TheDisplay->beginBatch();
@@ -455,7 +435,6 @@ void W3DInGameUI::draw()
 #endif
 
 	UAWeather_drawWorld();
-	uaLampLights();
 
 	postDraw();
 

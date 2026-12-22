@@ -69,6 +69,7 @@
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/Weapon.h"
+#include "GameLogic/UABlackout.h"
 #include "GameLogic/WeaponTiming.h"
 
 #include "GameLogic/Module/AIUpdate.h"
@@ -914,6 +915,9 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 
 		if ( TheGameLogic->getFrame() < firingWeapon->getSuspendFXFrame() )
 			fx = nullptr;
+		// UA build: the guns of a base that has put out its lights do not flash for the enemy
+		if ( fx && !isProjectileDetonation && UABlackout_hidesFlash( sourceObj ) )
+			fx = nullptr;
 
 		Bool handled;
 
@@ -1003,6 +1007,17 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 		projectileDestination.z = TheTerrainLogic->getLayerHeight( projectileDestination.x, projectileDestination.y, targetLayer );
 	}
 
+	// UA build: a base without light is hard to hit
+	Bool uaMiss = FALSE;
+	if( !isProjectileDetonation && UABlackout_misses( sourceObj, victimObj, &scatterRadius ) )
+	{
+		uaMiss = TRUE;
+		const Real angle = GameLogicRandomValueReal( 0, 2*PI );
+		projectileDestination.x = victimPos->x + scatterRadius * Cos( angle );
+		projectileDestination.y = victimPos->y + scatterRadius * Sin( angle );
+		projectileDestination.z = TheTerrainLogic->getGroundHeight( projectileDestination.x, projectileDestination.y );
+	}
+
 	if (getProjectileTemplate() == nullptr || isProjectileDetonation)
 	{
 		// see if we need to be called back at a later point to deal the damage.
@@ -1013,7 +1028,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 		// don't round the result; we WANT a fractional-frame-delay in this case.
 		Real delayInFrames = WWMath::Div_Safe(v.length(), getWeaponSpeed());
 
-		ObjectID damageID = getDamageDealtAtSelfPosition() ? INVALID_ID : victimID;
+		ObjectID damageID = getDamageDealtAtSelfPosition() || uaMiss ? INVALID_ID : victimID;
 
 		if( firingWeapon->isLaser() )
 		{
@@ -1040,7 +1055,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 			return TheGameLogic->getFrame();
 		}
 
-		const Coord3D* damagePos = getDamageDealtAtSelfPosition() ? sourcePos : victimPos;
+		const Coord3D* damagePos = getDamageDealtAtSelfPosition() ? sourcePos : uaMiss ? &projectileDestination : victimPos;
 		if (delayInFrames < 1.0f)
 		{
 			// go ahead and do it now

@@ -28,6 +28,9 @@
 #ifndef _WIN32
 #include <thread>
 #include <filesystem>
+#include "GameClient/UASelfTest.h"
+
+Int UASelfTest_shot = 0;
 #endif
 
 struct ScreenshotThreadData
@@ -184,6 +187,8 @@ void W3D_TakeCompressedScreenshot(ScreenshotFormat format, Int jpegQuality)
 	GetLocalTime(&st);
 	sprintf(leafname, "sshot_%04d%02d%02d_%02d%02d%02d_%03d.%s",
 		st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, extension);
+	if (UASelfTest_shot > 0)
+		sprintf(leafname, "test%02d.%s", UASelfTest_shot, extension);
 
 	// TheSuperHackers @bugfix xezon 21/05/2025 Get the back buffer and create a copy of the surface.
 	// Originally this code took the front buffer and tried to lock it. This does not work when the

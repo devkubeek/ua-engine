@@ -200,6 +200,7 @@ else()
     # SDL3 windowing/input (Linux, macOS, WebGPU, and SDL3-enabled Windows builds)
     list(APPEND GAMEENGINEDEVICE_SRC
         Source/SDL3GameEngine.cpp
+        Source/UASelfTest.cpp
         Source/SDL3Device/GameClient/SDL3Mouse.cpp
         Source/SDL3Device/GameClient/SDL3Keyboard.cpp
     )

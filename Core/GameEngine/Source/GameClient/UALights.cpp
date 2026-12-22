@@ -1,0 +1,265 @@
+// UA build, Rubizh map: everything that shines at night: street lamps, trenches and dugouts, the bases, windows of the town,
+// headlights. The light itself is made by the shaders (W3DPostProcess::drawLamps), so a hundred lamps cost little.
+
+#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+
+#include "Common/GlobalData.h"
+#include "Common/MapObject.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include "Common/ThingTemplate.h"
+#include "GameClient/Display.h"
+#include "GameClient/Drawable.h"
+#include "GameClient/UAHud.h"
+#include "GameClient/UALights.h"
+#include "GameClient/View.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"
+#include "GameLogic/PartitionManager.h"
+#include "GameLogic/TerrainLogic.h"
+#include "GameLogic/UABlackout.h"
+
+namespace
+{
+	enum Kind { STEADY, FIRE, BLINK, WINDOW };	// only the kitchen fire, the radio mast and one street lamp are not quite still
+
+	/// a thing that shines: where the lamp hangs on it (forward, left, up), how far it reaches, colour
+	struct Spec { const char *name; Real fwd, left, up, radius, r, g, b, halo; Kind kind; };
+	const Spec SPECS[] =
+	{
+		{ "UA_RzLamp", 0.0f, 0.0f, 25.0f, 135.0f, 1.00f, 0.72f, 0.36f, 8.0f, STEADY },
+		{ "UA_BdLight", 0.0f, 0.0f, 31.0f, 170.0f, 1.00f, 0.78f, 0.46f, 9.0f, STEADY },
+		{ "SoccerStadiumLight", 0.0f, 0.0f, 44.0f, 210.0f, 1.00f, 0.84f, 0.56f, 11.0f, STEADY },
+		// the lanes: a lantern at every trench, dugout and checkpoint
+		{ "UA_RubizhFort", 0.0f, 0.0f, 24.0f, 115.0f, 0.95f, 0.62f, 0.28f, 4.0f, STEADY },
+		{ "UA_RubizhPost", 0.0f, 0.0f, 22.0f, 110.0f, 0.95f, 0.62f, 0.28f, 4.0f, STEADY },
+		{ "UA_RubizhOkop", 0.0f, 0.0f, 20.0f, 85.0f, 0.90f, 0.58f, 0.26f, 3.0f, STEADY },
+		{ "UA_RubizhGateFort", 0.0f, 0.0f, 40.0f, 200.0f, 0.95f, 0.72f, 0.40f, 0.0f, STEADY },
+		{ "UA_RubizhGateFortB", 0.0f, 0.0f, 40.0f, 200.0f, 0.95f, 0.72f, 0.40f, 0.0f, STEADY },
+		// the bases
+		{ "UA_RubizhHQ",				0.0f, 0.0f, 85.0f, 250.0f, 0.42f, 0.33f, 0.20f, 0.0f, STEADY },
+		{ "UA_BdTents", 10.0f, 0.0f, 14.0f, 90.0f, 0.80f, 0.54f, 0.25f, 0.0f, STEADY },
+		{ "UA_BdTentsE", 10.0f, 0.0f, 14.0f, 90.0f, 0.80f, 0.54f, 0.25f, 0.0f, STEADY },
+		{ "UA_BdKitchen", 0.0f, 0.0f, 12.0f, 100.0f, 0.95f, 0.50f, 0.18f, 5.0f, FIRE },
+		{ "UA_BdRadio", 0.0f, 0.0f, 46.0f, 60.0f, 0.60f, 0.10f, 0.07f, 5.0f, BLINK },
+		{ "UA_BdMotorPool", 0.0f, 0.0f, 28.0f, 120.0f, 0.90f, 0.72f, 0.44f, 0.0f, STEADY },
+		{ "UA_BdSupplies", 0.0f, 0.0f, 22.0f, 90.0f, 0.85f, 0.62f, 0.34f, 0.0f, STEADY },
+		{ "UA_BdNest", 0.0f, 0.0f, 16.0f, 70.0f, 0.85f, 0.54f, 0.25f, 3.0f, STEADY },
+		{ "UA_BdAA", 0.0f, 0.0f, 16.0f, 70.0f, 0.80f, 0.50f, 0.24f, 0.0f, STEADY },
+		// the airfield
+		{ "UA_AfPillbox", 0.0f, 0.0f, 22.0f, 95.0f, 0.90f, 0.42f, 0.18f, 4.0f, STEADY },
+		{ "UA_AfHangar", 40.0f, 0.0f, 34.0f, 150.0f, 0.95f, 0.78f, 0.50f, 0.0f, STEADY },
+		{ "UA_AfMedTower", 0.0f, 0.0f, 40.0f, 120.0f, 0.40f, 0.80f, 0.42f, 0.0f, STEADY },
+		{ "GuardTower", 0.0f, 0.0f, 40.0f, 130.0f, 0.95f, 0.78f, 0.48f, 6.0f, STEADY },
+	};
+
+	/// houses that have people in them
+	const char *HOUSES[] = { "StanApartment02", "GermanTownHouse1", "AsianApartmentSingle01", "GermanTownHouse2", "StanApartment01", "AsianRetailStore01",
+		"ConvienceStore", "AsianOffice01", "SovietBuilding", "GasStation", "FarmHouse", "RiverHouse01", "RiverHouse02" };
+
+	struct Source
+	{
+		Coord3D pos;
+		ObjectID owner;			///< INVALID_ID = a part of the map
+		Real fwd, up;			///< headlights: before the vehicle
+		Real radius, r, g, b, halo;
+		Kind kind;
+		Int base;				///< side whose base it stands in
+		Bool moves, secret;		///< secret = shown only where the player sees right now
+		UnsignedInt seed;
+	};
+	std::vector<Source> s_sources;
+	UnsignedInt s_when = 0;
+
+	const Spec *specOf( const char *name )
+	{
+		for (const Spec& s : SPECS)
+			if (strcmp(s.name, name) == 0)
+				return &s;
+		return nullptr;
+	}
+
+	Bool isHouse( const char *name )
+	{
+		for (const char *h : HOUSES)
+			if (strcmp(h, name) == 0)
+				return TRUE;
+		return FALSE;
+	}
+
+	void put( const Spec& s, const Coord3D& at, Real angle, ObjectID owner, Bool secret )
+	{
+		Source q;
+		const Real c = Cos(angle), n = Sin(angle);
+		q.pos.x = at.x + s.fwd * c - s.left * n;
+		q.pos.y = at.y + s.fwd * n + s.left * c;
+		q.pos.z = at.z + s.up;
+		q.owner = owner; q.fwd = q.up = 0.0f;
+		q.radius = s.radius; q.r = s.r; q.g = s.g; q.b = s.b; q.halo = s.halo; q.kind = s.kind;
+		q.base = UABlackout_baseAt(&q.pos);
+		q.moves = FALSE; q.secret = secret;
+		q.seed = (UnsignedInt)(at.x * 7.0f) * 73856093u ^ (UnsignedInt)(at.y * 7.0f) * 19349663u;
+		q.seed ^= q.seed >> 15;
+		s_sources.push_back(q);
+	}
+
+	void look()
+	{
+		s_sources.clear();
+		// lamps and decorations that the game keeps as pictures, not as things: they are known only from the map
+		std::vector<const Object *> buildings;
+		for (const Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+			if (obj->isKindOf(KINDOF_STRUCTURE) && !obj->isEffectivelyDead())
+				buildings.push_back(obj);
+		for (MapObject *m = MapObject::getFirstMapObject(); m; m = m->getNext())
+		{
+			const ThingTemplate *t = m->getThingTemplate();
+			if (!t || !(t->isKindOf(KINDOF_CLEARED_BY_BUILD) || t->isKindOf(KINDOF_PROP)))
+				continue;
+			const Spec *s = specOf(t->getName().str());
+			if (!s)
+				continue;
+			Coord3D at = *m->getLocation();
+			// somebody has built over it
+			Bool gone = FALSE;
+			for (const Object *b : buildings)
+			{
+				const Real dx = b->getPosition()->x - at.x, dy = b->getPosition()->y - at.y, r = b->getGeometryInfo().getMajorRadius();
+				if (UAHud_sideOfObject(b) != 0 && dx * dx + dy * dy < r * r) { gone = TRUE; break; }
+			}
+			if (gone)
+				continue;
+			at.z += TheTerrainLogic->getGroundHeight(at.x, at.y);
+			put(*s, at, m->getAngle(), INVALID_ID, FALSE);
+		}
+
+		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		{
+			if (obj->isEffectivelyDead() || !obj->getTemplate() || obj->getStatusBits().test(OBJECT_STATUS_UNDER_CONSTRUCTION))
+				continue;
+			const char *name = obj->getTemplate()->getName().str();
+			const Int side = UAHud_sideOfObject(obj);
+			if (const Spec *s = specOf(name))
+			{
+				put(*s, *obj->getPosition(), obj->getOrientation(), obj->getID(), side != 0);
+				continue;
+			}
+			const Real size = obj->getGeometryInfo().getMajorRadius();
+			if (isHouse(name))
+			{
+				// light falls out of the windows on two sides; some people sleep, some watch television
+				const UnsignedInt h = obj->getID() * 2654435761u;
+				const Bool tv = (h >> 13) % 9 == 0;
+				Spec s = { name, size * 0.95f, size * 0.25f, 17.0f, size * 0.9f + 62.0f, tv ? 0.40f : 0.88f, tv ? 0.50f : 0.60f, tv ? 0.66f : 0.30f, 0.0f, WINDOW };
+				if ((h >> 8) % 100 < 88)
+					put(s, *obj->getPosition(), obj->getOrientation(), obj->getID(), FALSE);
+				s.fwd = -s.fwd; s.left = -s.left; s.r = 0.84f; s.g = 0.56f; s.b = 0.27f;
+				if ((h >> 18) % 100 < 72)
+					put(s, *obj->getPosition(), obj->getOrientation(), obj->getID(), FALSE);
+				continue;
+			}
+			if (side == 0)
+				continue;
+			if (obj->isKindOf(KINDOF_STRUCTURE))
+			{
+				if (size < 12.0f)
+					continue;
+				// buildings of the players: a lamp over the entrance
+				const Bool shop = obj->isKindOf(KINDOF_FS_WARFACTORY) || obj->isKindOf(KINDOF_FS_AIRFIELD) || obj->isKindOf(KINDOF_FS_POWER);
+				const Spec s = { name, size * 0.95f, 0.0f, 26.0f, size * 1.1f + 62.0f, 0.92f, shop ? 0.72f : 0.65f, shop ? 0.46f : 0.34f, 0.0f, STEADY };
+				put(s, *obj->getPosition(), obj->getOrientation(), obj->getID(), TRUE);
+			}
+			else if (obj->isKindOf(KINDOF_VEHICLE) && !obj->isKindOf(KINDOF_AIRCRAFT) && !obj->isKindOf(KINDOF_DRONE))
+			{
+				const Spec s = { name, 0.0f, 0.0f, 8.0f, 52.0f, 0.70f, 0.60f, 0.40f, 0.0f, STEADY };
+				put(s, *obj->getPosition(), 0.0f, obj->getID(), TRUE);
+				s_sources.back().moves = TRUE;
+				s_sources.back().fwd = size + 26.0f;
+				s_sources.back().up = 9.0f;
+			}
+		}
+	}
+}
+
+void UALights_forget()
+{
+	s_sources.clear();
+	s_when = 0;
+}
+
+Int UALights_collect( Real night, UALight *out, Int most )
+{
+	// lamps go on when it is getting dark
+	const Real power = min(1.0f, max(0.0f, (night - 0.35f) * 2.2f));
+	if (power <= 0.0f || !TheTacticalView || !ThePlayerList || !ThePartitionManager || !TheTerrainLogic || !TheGameLogic)
+		return 0;
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (s_when == 0 || frame + 1 < s_when || frame >= s_when + LOGICFRAMES_PER_SECOND)
+	{
+		s_when = frame + 1;
+		look();
+	}
+	const Int me = ThePlayerList->getLocalPlayer()->getPlayerIndex(), w = TheDisplay->getWidth(), h = TheDisplay->getHeight();
+	const Real t = (timeGetTime() % 3600000u) / 1000.0f;
+	Int n = 0;
+	for (const Source& s : s_sources)
+	{
+		if (n >= most)
+			break;
+		if (UABlackout_isDark(s.base))
+			continue;
+		Coord3D at = s.pos;
+		if (s.owner != INVALID_ID)
+		{
+			const Object *obj = TheGameLogic->findObjectByID(s.owner);
+			if (!obj || obj->isEffectivelyDead())
+				continue;
+			if (s.moves)
+			{
+				const Drawable *d = obj->getDrawable();
+				if (!d || d->isDrawableEffectivelyHidden() || obj->getContainedBy())
+					continue;
+				const Coord3D *p = d->getPosition();
+				const Real a = d->getOrientation();
+				at.x = p->x + s.fwd * Cos(a); at.y = p->y + s.fwd * Sin(a); at.z = p->z + s.up;
+				if (UABlackout_isDark(UABlackout_baseAt(&at)))
+					continue;
+			}
+		}
+		ICoord2D c;
+		if (TheTacticalView->worldToScreenTriReturn(&at, &c) == View::WTS_INVALID || c.x < -w / 5 || c.x > w + w / 5 || c.y < -h / 5 || c.y > h + h / 3)
+			continue;
+		Coord3D ground = at;
+		const CellShroudStatus seen = ThePartitionManager->getShroudStatusForPlayer(me, &ground);
+		if (seen == CELLSHROUD_SHROUDED || (s.secret && seen != CELLSHROUD_CLEAR))
+			continue;
+
+		Real p = power;
+		const Real shift = (Real)(s.seed % 1000u) * 0.0173f;
+		if (s.kind == FIRE)
+			p *= 0.91f + 0.05f * Sin(t * 5.1f + shift) + 0.04f * Sin(t * 8.7f + shift * 2.3f);
+		else if (s.kind == BLINK)
+		{
+			const Real beat = t * 0.6f + shift, part = beat - floorf(beat);
+			p *= part < 0.45f ? Sin(part / 0.45f * PI) : 0.0f;
+		}
+		else if (s.kind == WINDOW && s.b > s.r)
+			p *= 0.90f + 0.10f * Sin(t * 1.3f + shift) * Sin(t * 3.1f + shift);
+		else if (s.halo > 0.0f && s.owner == INVALID_ID && s.seed % 23u == 7u)
+		{
+			// a tired lamp: it shines quietly and winks for a moment every ten seconds or so
+			const Real beat = t * 0.09f + shift, part = beat - floorf(beat);
+			if (part > 0.94f)
+				p *= Sin(part * 900.0f) > 0.1f ? 1.0f : 0.25f;
+		}
+		if (p <= 0.01f)
+			continue;
+		UALight& o = out[n++];
+		o.pos = at;
+		o.radius = s.radius;
+		// the tone of all lamps: deep amber, as from an old bulb
+		o.r = s.r * p; o.g = s.g * 0.87f * p; o.b = s.b * 0.58f * p;
+		o.halo = s.halo;
+	}
+	return n;
+}

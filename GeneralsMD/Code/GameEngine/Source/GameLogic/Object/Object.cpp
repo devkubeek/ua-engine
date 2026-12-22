@@ -60,6 +60,7 @@
 #include "GameClient/Eva.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/UAFeed.h"
+#include "GameClient/UAHud.h"
 #include "GameClient/InGameUI.h"
 
 #include "GameClient/UAWeather.h"
@@ -1708,6 +1709,9 @@ void Object::removeCustomIndicatorColor()
 //=============================================================================
 Color Object::getIndicatorColor() const
 {
+	// UA build: black machines of the airfield guard with golden marks
+	if (UAHud_isElite(this))
+		return GameMakeColor(214, 156, 40, 255);
 	if (m_indicatorColor == 0)
 	{
 		const Team *myTeam = getTeam();
@@ -1732,6 +1736,8 @@ Color Object::getIndicatorColor() const
 //=============================================================================
 Color Object::getNightIndicatorColor() const
 {
+	if (UAHud_isElite(this))
+		return GameMakeColor(214, 156, 40, 255);
 	if (m_indicatorColor == 0)
 	{
 		const Team *myTeam = getTeam();

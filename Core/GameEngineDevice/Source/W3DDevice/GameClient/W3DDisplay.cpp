@@ -82,6 +82,7 @@ static void drawFramerateBar();
 #include "Common/ModelState.h"
 #include "Lib/BaseType.h"
 #include "W3DDevice/Common/W3DConvert.h"
+#include "W3DDevice/GameClient/W3DShadow.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DGameClient.h"
 #include "W3DDevice/GameClient/W3DFileSystem.h"
@@ -96,6 +97,9 @@ static void drawFramerateBar();
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/W3DPostProcess.h"
 #include "W3DDevice/GameClient/UARain.h"
+#include "GameClient/UASelfTest.h"
+#include "GameClient/UALights.h"
+#include "GameClient/UASelfTest.h"
 #include "GameClient/UAWeather.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -903,8 +907,9 @@ void W3DDisplay::setup2DRenderState(TextureClass *tex, DrawImageMode mode, Bool 
 				m_2DRender->Enable_Grayscale(TRUE);
 				break;
 			case DRAW_IMAGE_ADDITIVE:
-				m_2DRender->Enable_Additive(TRUE);
+				// UA build: alpha first, it sets both blend functions and would undo the additive ones
 				m_2DRender->Enable_Alpha(FALSE);
+				m_2DRender->Enable_Additive(TRUE);
 				m_2DRender->Enable_Grayscale(grayscale);
 				break;
 			case DRAW_IMAGE_SOLID:
@@ -1069,7 +1074,8 @@ void W3DDisplay::init()
 		extern SDL_Window* TheSDL3Window;
 		if (TheSDL3Window) {
 			fprintf(stderr, "DEBUG: Showing SDL3 window after WW3D init...\n");
-			SDL_ShowWindow(TheSDL3Window);
+			if (!UASelfTest_on())
+				SDL_ShowWindow(TheSDL3Window);
 		}
 		gx::SDL3SplashScreen::dismiss();
 		#endif
@@ -2226,6 +2232,28 @@ static void uaDrawRain()
 	ShaderClass::Invalidate();
 }
 
+/// UA build: what shines at night is lit up by the shaders
+static void uaSetLamps( CameraClass *camera )
+{
+	Real night = 0.0f, rain = 0.0f;
+	UAWeather_look(&night, &rain);
+	static UALight lights[160];
+	static W3DPostProcess::Lamp lamps[160];
+	const Int n = night > 0.0f ? UALights_collect(night, lights, ARRAY_SIZE(lights)) : 0;
+	Matrix3D eye;
+	camera->Get_View_Matrix(&eye);
+	for (Int i = 0; i < n; ++i)
+	{
+		const UALight& l = lights[i];
+		Vector3 v;
+		Matrix3D::Transform_Vector(eye, Vector3(l.pos.x, l.pos.y, l.pos.z), &v);
+		W3DPostProcess::Lamp& o = lamps[i];
+		o.x = v.X; o.y = v.Y; o.z = -v.Z;
+		o.radius = l.radius; o.r = l.r; o.g = l.g; o.b = l.b;
+	}
+	TheW3DPostProcess->setLamps(lamps, n);
+}
+
 // W3DDisplay::draw ===========================================================
 /** Draw the entire W3D Display */
 //=============================================================================
@@ -2460,6 +2488,7 @@ AGAIN:
 							for (Int j = 0; j < 4; ++j)
 								p[i * 4 + j] = proj[j][i];
 						TheW3DPostProcess->setCamera(p, vmin.X, vmin.Y, vmax.X, vmax.Y);
+						uaSetLamps(view->get3DCamera());
 					}
 					TheW3DPostProcess->endSceneAndApply();
 				}
@@ -2557,6 +2586,13 @@ AGAIN:
 					m_profilerFrameCapture->Capture(getWidth(), getHeight());
 				}
 #endif
+				// UA build, self-test: a hidden window has a picture only until it is sent to the screen
+				if (UASelfTest_shot < 0)
+				{
+					UASelfTest_shot = -UASelfTest_shot;
+					takeScreenShot(SCREENSHOT_PNG, 90);
+					UASelfTest_shot = 0;
+				}
 				// render is all done!
 				WW3D::End_Render();
 			}
@@ -2760,6 +2796,13 @@ void W3DDisplay::setTimeOfDay( TimeOfDay tod )
 	if(TheTerrainRenderObject) {
 		TheTerrainRenderObject->setTimeOfDay(tod);
 		TheTacticalView->forceRedraw();
+	}
+	// UA build: the shadows follow the sun
+	UnsignedInt shadow = 0;
+	if (TheW3DShadowManager && UAWeather_shadowColor(&shadow))
+	{
+		TheW3DShadowManager->setTimeOfDay(tod);
+		TheW3DShadowManager->setShadowColor(shadow);
 	}
 }
 

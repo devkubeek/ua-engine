@@ -57,11 +57,16 @@ public:
 	/// UA build: the projection of the world (as Direct3D has it) and the part of the screen it fills, 0..1
 	void setCamera(const float *projection, float left, float top, float right, float bottom);
 
-	enum { PS_AO, PS_AO_BLUR, PS_DOWN, PS_BRIGHT, PS_BLUR, PS_FINAL, PS_EDGES, PS_COUNT };
+	enum { PS_AO, PS_AO_BLUR, PS_DOWN, PS_BRIGHT, PS_BLUR, PS_FINAL, PS_EDGES, PS_LIGHT, PS_COUNT };
+
+	/// UA build: a lamp seen from the camera: to the right, up, away from the eye; colour 0..1
+	struct Lamp { float x, y, z, radius, r, g, b; };
+	void setLamps(const Lamp *lamps, int count);	///< for the next picture only
 
 private:
 	bool initShaders();
-	enum { RT_SCENE, RT_FINAL, RT_AO, RT_AO_TMP, RT_SOFT, RT_TMP, RT_GLOW, RT_WIDE, RT_WIDE_TMP, RT_COUNT };
+	enum { RT_SCENE, RT_FINAL, RT_AO, RT_AO_TMP, RT_SOFT, RT_TMP, RT_GLOW, RT_WIDE, RT_WIDE_TMP, RT_LIGHT, RT_COUNT };
+	enum { MAX_LAMPS = 160 };
 	struct Target { IDirect3DTexture8 *texture; IDirect3DSurface8 *surface; int width, height; };
 
 	void constant(int reg, const float *v);
@@ -69,7 +74,9 @@ private:
 	void fill(Target &to, DWORD colour);
 	void blur(Target &what, Target &tmp, float spread);
 	void pass(Target &to, int shader, IDirect3DTexture8 *t0, bool smooth, IDirect3DTexture8 *t1 = nullptr, IDirect3DTexture8 *t2 = nullptr,
-	          IDirect3DTexture8 *t3 = nullptr, IDirect3DTexture8 *t4 = nullptr);
+	          IDirect3DTexture8 *t3 = nullptr, IDirect3DTexture8 *t4 = nullptr, IDirect3DTexture8 *t5 = nullptr);
+	void drawLamps();
+	void quadStates();
 	void quad(int shader, int width, int height, IDirect3DTexture8 **textures, int count, bool smooth);
 
 	bool m_initialized;
@@ -89,6 +96,8 @@ private:
 	D3DVIEWPORT8 m_savedViewport;
 
 	DWORD m_ps[PS_COUNT];
+	Lamp m_lamps[MAX_LAMPS];
+	int m_lampCount;
 };
 
 extern W3DPostProcess *TheW3DPostProcess;

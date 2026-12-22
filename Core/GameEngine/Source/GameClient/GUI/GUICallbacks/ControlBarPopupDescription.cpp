@@ -142,7 +142,7 @@ void ControlBar::showBuildTooltipLayout( GameWindow *cmdButton )
 	if(prevWindow == cmdButton)
 	{
 		m_showBuildToolTipLayout = TRUE;
-		if(!isInitialized &&  beginWaitTime + cmdButton->getTooltipDelay() < timeGetTime())
+		if(!isInitialized &&  beginWaitTime + (UAHud_on() ? 90 : cmdButton->getTooltipDelay()) < timeGetTime())
 		{
 			//DEBUG_LOG(("%d beginwaittime, %d tooltipdelay, %dtimegettime", beginWaitTime, cmdButton->getTooltipDelay(), timeGetTime()));
 			passedWaitTime = TRUE;
@@ -617,6 +617,18 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
 			return;
 		}
 
+	}
+	// UA build: our own neat plate with the same words
+	if (UAHud_on())
+	{
+		const UnsignedInt goods = commandButton ? UAShop_powerCost(commandButton->getSpecialPowerTemplate()) : 0;
+		if (goods > 0 || (costToBuild > 0 && !(commandButton && commandButton->getCommandType() == GUI_COMMAND_PURCHASE_SCIENCE)))
+			cost.format(L"$ %d", (Int)(goods > 0 ? goods : costToBuild));
+		else if (costToBuild == 0)
+			cost.clear();
+		UAHud_tip(m_buildToolTipLayout->getFirstWindow(), prevWindow, name, cost, descrip);
+		m_buildToolTipLayout->hide(FALSE);
+		return;
 	}
 	GameWindow *win = TheWindowManager->winGetWindowFromId(m_buildToolTipLayout->getFirstWindow(), TheNameKeyGenerator->nameToKey("ControlBarPopupDescription.wnd:StaticTextName"));
 	if(win)

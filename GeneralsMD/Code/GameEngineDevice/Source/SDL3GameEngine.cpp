@@ -35,6 +35,7 @@
 #include "Common/GameAudio.h"
 #include "SDL3Device/GameClient/SDL3Mouse.h"
 #include "SDL3Device/GameClient/SDL3Keyboard.h"
+#include "GameClient/UASelfTest.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/Keyboard.h"
 #include "GameClient/GameWindow.h"
@@ -447,6 +448,7 @@ void SDL3GameEngine::update(void)
 {
 	pollSDL3Events();
 	GameEngine::update();
+	UASelfTest_update();
 }
 
 /**

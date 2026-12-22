@@ -90,6 +90,8 @@ void UASuperReset_use( Player *player )
 	UnicodeString t;
 	t.format(L"%ls: \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u044f \u0433\u043e\u0442\u043e\u0432\u0430 \u0434\u043e \u043f\u043e\u0441\u0442\u0440\u0456\u043b\u0443!", player->getPlayerDisplayName().str());
 	UAFeed_say(side == 0 || mine == 0 ? UAFEED_NOTE : side == mine ? UAFEED_GOOD : UAFEED_BAD, TRUE, t);
+	if (side == mine)
+		UAFeed_voice("UA_Rz_reset");
 }
 
 void UASuperReset_logicUpdate()
