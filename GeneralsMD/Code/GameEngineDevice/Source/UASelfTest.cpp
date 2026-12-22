@@ -320,6 +320,15 @@ void UASelfTest_update()
 		if (TheSkirmishGameInfo->getSlot(slot))
 			TheSkirmishGameInfo->getSlot(slot)->setState((SlotState)state);
 	}
+	else if (what == "destroy")			// name given by the map: that thing is gone
+	{
+		std::string name;
+		line >> name;
+		if (Object *o = TheScriptEngine->getUnitNamed(AsciiString(name.c_str())))
+			o->kill();
+		else
+			fprintf(stderr, "[SELFTEST] no %s\n", name.c_str());
+	}
 	else if (what == "find")			// beginning of a name: look at the first such thing
 	{
 		std::string name;

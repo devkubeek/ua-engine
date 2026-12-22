@@ -44,6 +44,7 @@
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
 
+#include "GameClient/UAFeed.h"
 #include "GameClient/MessageBox.h"
 #include "GameClient/Shell.h"
 #include "GameClient/View.h"
@@ -5726,6 +5727,8 @@ void ScriptEngine::startQuickEndGameTimer()
 void ScriptEngine::startEndGameTimer()
 {
 	m_endGameTimer = framesToShowWinLoseMessage();
+	if (UAFeed_isFinale())
+		m_endGameTimer = logicFramesFromBaseFrames(330);	// UA build: the words and the music of the winner last 11 s
 }
 
 //-------------------------------------------------------------------------------------------------

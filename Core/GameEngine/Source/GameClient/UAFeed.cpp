@@ -4,6 +4,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/AudioEventRTS.h"
+#include "Common/AudioHandleSpecialValues.h"
 #include "Common/GameAudio.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -121,6 +122,7 @@ namespace
 		}
 	}
 
+	Bool s_finale = FALSE;
 	Bool onOurMap() { return UAHud_on() && TheGameLogic && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame(); }
 }
 
@@ -197,8 +199,26 @@ void UAFeed_say( UAFeedKind kind, Bool important, const UnicodeString& text )
 	TheInGameUI->messageNoFormat(text);
 }
 
+// The last word of the match on our map: the side that won, with its music. Nothing speaks or plays over it,
+// and the game waits for its end before the score.
+Bool UAFeed_finale( const AsciiString& speech )
+{
+	if (!onOurMap() || !starts(speech.str(), "UA_Rz_hqlost"))
+		return FALSE;
+	s_finale = TRUE;
+	TheAudio->removeAudioEvent(AHSV_StopTheMusicFade);
+	return TRUE;
+}
+
+Bool UAFeed_isFinale()
+{
+	return s_finale && onOurMap();
+}
+
 void UAFeed_voice( const char *speech )
 {
+	if (s_finale)
+		return;
 	if (!onOurMap() || !TheAudio || !ThePlayerList)
 		return;
 	AudioEventRTS event((AsciiString(speech)));
@@ -328,6 +348,7 @@ void UAFeed_draw()
 
 void UAFeed_reset()
 {
+	s_finale = FALSE;
 	for (Line& l : s_lines)
 		drop(l);
 	for (Line& l : s_chat)

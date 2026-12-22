@@ -46,6 +46,7 @@
 #include "Common/Team.h"
 #include "Common/Upgrade.h"
 
+#include "GameClient/UAFeed.h"
 #include "GameClient/Anim2D.h"
 #include "GameClient/CampaignManager.h"
 #include "GameClient/CommandXlat.h"
@@ -2823,6 +2824,11 @@ enum
 };
 void ScriptActions::doSpeechPlay(const AsciiString& speechName, Bool allowOverlap)
 {
+	// UA build: on our map the winner is announced once, and the stock words about victory and defeat stay out of it
+	if (UAFeed_finale(speechName))
+		allowOverlap = FALSE;
+	else if (UAFeed_isFinale())
+		return;
 	AudioEventRTS speech(speechName);
 	speech.setIsLogicalAudio(true);
 	speech.setPlayerIndex(ThePlayerList->getLocalPlayer()->getPlayerIndex());

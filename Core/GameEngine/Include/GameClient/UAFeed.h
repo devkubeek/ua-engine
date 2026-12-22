@@ -15,6 +15,8 @@ void UAFeed_label( const AsciiString& label );							///< the next message has t
 void UAFeed_add( const UnicodeString& text, Color colour );				///< every message of the game comes here; colour 0 = as its kind
 void UAFeed_say( UAFeedKind kind, Bool important, const UnicodeString& text );
 void UAFeed_voice( const char *speech );									///< the announcer says it, on our map only
+Bool UAFeed_finale( const AsciiString& speech );							///< is it the announcement of the winner? Then the finale begins
+Bool UAFeed_isFinale();
 void UAFeed_crate( const Object *crate, const Player *who, UnsignedInt money );	///< somebody took a crate
 void UAFeed_destroyed( const Object *victim );							///< a building of a lane may have fallen
 void UAFeed_bought( const Player *who );								///< a friend used the shop
