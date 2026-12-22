@@ -741,8 +741,12 @@ namespace
 	{
 		const Real r = plan->getTemplateGeometryInfo().getMajorRadius();
 		for (const Plot& q : s_plots)
-			if ((q.owner != owner || q.plan != plan) && gap(q.at, at) < q.reach + r)
+		{
+			if (q.owner == owner && q.plan == plan)
+				continue;
+			if (gap(q.at, at) < q.reach + r)
 				return TRUE;
+		}
 		return FALSE;
 	}
 
@@ -759,7 +763,7 @@ namespace
 		if (frame > 60 * SECOND)
 			return;				// a loaded game: the bases stand already
 		// the largest one first
-		static const char *const KEEP[] = { "UA_Flamingo", "Ukraine_NewsTent", "Ukraine_DonationBin" };
+		static const char *const KEEP[] = { "UA_Flamingo", "Ukraine_Warehouse", "Ukraine_NewsTent", "Ukraine_DonationBin" };
 		for (const char *name : KEEP)
 			for (Int k = 0; k < ThePlayerList->getPlayerCount(); ++k)
 			{
@@ -784,7 +788,7 @@ namespace
 							q.plan = plan;
 							q.owner = k;
 							q.angle = plan->getPlacementViewAngle() + (turn ? PI / 2 : 0.0f);
-							q.reach = plan->getTemplateGeometryInfo().getMajorRadius() + 14.0f;
+							q.reach = plan->getTemplateGeometryInfo().getMajorRadius() + 30.0f;
 							q.at.x = home->getPosition()->x + dx;
 							q.at.y = home->getPosition()->y + dy;
 							const Real front = west ? q.at.x : 4600.0f - q.at.x;
@@ -820,10 +824,19 @@ LegalBuildCode UAOtaman::legal( AIPlayer& ai, const Coord3D *at, const ThingTemp
 	if (ourMap())
 	{
 		choosePlots();
-		if (onPlot(*at, plan, p->getPlayerIndex()))
+		// a bot with more money than it can use has no room for what it wants: then the kept places count no more
+		if (p->getMoney()->countMoney() < 9000 && onPlot(*at, plan, p->getPlayerIndex()))
 			return LBC_OBJECTS_IN_THE_WAY;
+		options &= ~(UnsignedInt)BuildAssistant::CLEAR_PATH;		// a tractor that cannot get there is set down there anyway (AIPlayer.cpp)
 	}
-	return TheBuildAssistant->isLocationLegalToBuild(at, plan, angle, options, builder, p);
+	const LegalBuildCode code = TheBuildAssistant->isLocationLegalToBuild(at, plan, angle, options, builder, p);
+	if (code != LBC_OBJECTS_IN_THE_WAY || !ourMap())
+		return code;
+	// bots keep an extra yard round every building; on this small base the large ones do without it
+	Bool large = p->getMoney()->countMoney() >= 9000;
+	for (const Plot& q : s_plots)
+		large = large || q.plan == plan;
+	return large ? TheBuildAssistant->isLocationLegalToBuild(at, plan, angle, options, builder, nullptr) : code;
 }
 
 void UAOtaman::ownPlot( AIPlayer& ai, const ThingTemplate *plan, Coord3D *at, Real *angle )
@@ -926,7 +939,7 @@ Bool UAOtaman::savesForSuper( AIPlayer& ai )
 		return FALSE;
 	const UnsignedInt minute = TheGameLogic->getFrame() / (60 * SECOND);
 	const UnsignedInt from = leads(ai) ? 10 : ai.getAIDifficulty() == DIFFICULTY_EASY ? 18 : ai.getAIDifficulty() == DIFFICULTY_NORMAL ? 13 : 10;
-	if (minute < from || (minute - from) % 9 >= 5)
+	if (minute < from || (minute - from) % 10 >= 7)
 		return FALSE;
 	const ThingTemplate *plan = TheThingFactory->findTemplate("UA_Flamingo");
 	if (p->getMoney()->countMoney() > 9000)
@@ -966,7 +979,7 @@ Bool UAOtaman::maySpend( AIPlayer& ai, Int cost )
 	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 		if (obj->getControllingPlayer() == ai.m_player && obj->isKindOf(KINDOF_CAN_ATTACK) && !obj->isKindOf(KINDOF_STRUCTURE) && !obj->isContained() && !obj->isEffectivelyDead())
 			++army;
-	return army < 8;
+	return army < 4;
 }
 
 Bool UAOtaman::mayTrain( AIPlayer& ai, const ThingTemplate *what )
@@ -1113,7 +1126,7 @@ void UAOtaman::train( AIPlayer& ai )
 	Int saving = 0;			// for the next building of the core, once there is a little army
 	if (p->getPlayerTemplate() && p->getPlayerTemplate()->getName() == "FactionGLAToxinGeneral" && army + inside >= 6 + 2 * minutes)
 		saving = factories == 0 ? 2100 : !exportStands ? 2900 : 0;
-	saving = max(saving, army >= 8 ? reserve(ai) : 0);
+	saving = max(saving, army >= 4 ? reserve(ai) : 0);
 	if (army >= 50)
 		return;
 	for (Object *shop : shops)
@@ -1250,13 +1263,24 @@ void UAOtaman::print( AIPlayer& ai )
 	std::string all;
 	for (const auto& a : army)
 		all += " " + a.first + "x" + std::to_string(a.second);
-	fprintf(stderr, "[SELFTEST]   side %d otaman %d lane %d step %d strength %.0f %s ready %d timer %d delay %d army:%s\n", UAHud_side(p), (Int)leads(ai), bot.lane, bot.step, bot.strength,
-		bot.does ? bot.does : "", (Int)ai.m_readyToBuildStructure, ai.m_structureTimer, ai.m_buildDelay, all.c_str());
+	fprintf(stderr, "[SELFTEST]   side %d otaman %d lane %d step %d strength %.0f %s ready %d timer %d delay %d saves %d army:%s\n", UAHud_side(p), (Int)leads(ai), bot.lane, bot.step, bot.strength,
+		bot.does ? bot.does : "", (Int)ai.m_readyToBuildStructure, ai.m_structureTimer, ai.m_buildDelay, reserve(ai), all.c_str());
 	std::string list;
 	for (BuildListInfo *b = p->getBuildList(); b; b = b->getNext())
 		if (!TheGameLogic->findObjectByID(b->getObjectID()) && (b->isPriorityBuild() || b->isAutomaticBuild()))
 			list += std::string(" ") + b->getTemplateName().str() + (b->isPriorityBuild() ? "!" : "") + (b->isBuildable() ? "" : "-") + "@" + std::to_string(b->getObjectTimestamp());
 	fprintf(stderr, "[SELFTEST]   waiting:%s\n", list.c_str());
+	for (const Plot& q : s_plots)
+		if (q.owner == p->getPlayerIndex())
+		{
+			std::string there;
+			for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+				if (gap(*o->getPosition(), q.at) < q.reach && !o->isMobile())
+					there += std::string(" ") + o->getTemplate()->getName().str();
+			fprintf(stderr, "[SELFTEST]   plot %s at %.0f %.0f code %d:%s\n", q.plan->getName().str(), q.at.x, q.at.y,
+				(Int)TheBuildAssistant->isLocationLegalToBuild(&q.at, q.plan, q.angle, BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP, nullptr, nullptr), there.c_str());
+		}
+	TheTerrainVisual->removeAllBibs();
 	const Object *home = UAOtaman::home(p);
 	Object *dozer = home ? ai.findDozer(home->getPosition()) : nullptr;
 	for (const char *name : { "Ukraine_NewsTent", "Ukraine_Warehouse", "Ukraine_DonationBin" })

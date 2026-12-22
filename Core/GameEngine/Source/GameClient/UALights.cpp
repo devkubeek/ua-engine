@@ -168,10 +168,10 @@ namespace
 
 		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 		{
-			if (obj->isEffectivelyDead() || !obj->getTemplate() || obj->getStatusBits().test(OBJECT_STATUS_UNDER_CONSTRUCTION))
+			if (!obj->getTemplate())
 				continue;
 			const char *name = obj->getTemplate()->getName().str();
-			const Int side = UAHud_sideOfObject(obj);
+			// a crate has no health: the game counts it as dead from the start
 			if (strncmp(name, "UA_Drop", 7) == 0 || strncmp(name, "UA_AfCrate", 10) == 0)
 			{
 				put(CRATE_SPEC, *obj->getPosition(), 0.0f, obj->getID(), FALSE);
@@ -181,6 +181,9 @@ namespace
 				s_bulbs = TRUE;
 				continue;
 			}
+			if (obj->isEffectivelyDead() || obj->getStatusBits().test(OBJECT_STATUS_UNDER_CONSTRUCTION))
+				continue;
+			const Int side = UAHud_sideOfObject(obj);
 			if (const Spec *s = specOf(name))
 			{
 				put(*s, *obj->getPosition(), obj->getOrientation(), obj->getID(), side != 0);
@@ -263,7 +266,7 @@ Int UALights_collect( Real night, UALight *out, Int most )
 		if (s.owner != INVALID_ID)
 		{
 			const Object *obj = TheGameLogic->findObjectByID(s.owner);
-			if (!obj || obj->isEffectivelyDead())
+			if (!obj || (obj->isEffectivelyDead() && !obj->isKindOf(KINDOF_CRATE)))
 				continue;
 			if (s.moves)
 			{

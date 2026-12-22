@@ -30,7 +30,9 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Weapon.h"
+#include "Common/SpecialPower.h"
 #include "Common/Upgrade.h"
+#include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameClient/Drawable.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/PartitionManager.h"
@@ -331,6 +333,23 @@ void UASelfTest_update()
 					TheTacticalView->setZoom(z);
 				break;
 			}
+	}
+	else if (what == "power")			// object, special power, x y: his first such object uses it there
+	{
+		std::string name, power;
+		line >> name >> power >> x >> y;
+		const SpecialPowerTemplate *t = TheSpecialPowerStore->findSpecialPowerTemplate(AsciiString(power.c_str()));
+		for (Object *o = TheGameLogic->getFirstObject(); o && t; o = o->getNextObject())
+			if (o->getControllingPlayer() == ThePlayerList->getLocalPlayer() && o->getTemplate()->getName() == name.c_str())
+				if (SpecialPowerModuleInterface *m = o->getSpecialPowerModule(t))
+				{
+					Coord3D at;
+					at.set(x, y, TheTerrainLogic->getGroundHeight(x, y));
+					m->setReadyFrame(TheGameLogic->getFrame());
+					m->doSpecialPowerAtLocation(&at, 0.0f, 0);
+					fprintf(stderr, "[SELFTEST] power used\n");
+					break;
+				}
 	}
 	else if (what == "follow")			// zoom: the camera goes with the bots «Отаман», 0 = stop
 		line >> s_follow;
