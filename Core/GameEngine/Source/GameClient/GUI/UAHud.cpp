@@ -34,6 +34,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/UAHud.h"
+#include "GameLogic/UASuperReset.h"
 #include "GameClient/UAHudLayout.h"
 #include "GameClient/UAStyle.h"
 #include "GameLogic/GameLogic.h"
@@ -332,6 +333,8 @@ namespace
 	/// frames until the power is ready, 0 = ready, -1 = nobody has it
 	Int waitFor( const CommandButton *command )
 	{
+		if (UASuperReset_isPower(command->getSpecialPowerTemplate()) && UASuperReset_count(ThePlayerList->getLocalPlayer()) == 0)
+			return -1;	// a prize that the player has not won yet
 		Object *obj = UAShortcut_findObject(command);
 		SpecialPowerModuleInterface *m = obj ? obj->getSpecialPowerModule(command->getSpecialPowerTemplate()) : nullptr;
 		if (!m)
@@ -419,7 +422,18 @@ namespace
 			const UnsignedInt cost = UAShop_powerCost(c->getSpecialPowerTemplate());
 			UnicodeString t;
 			Color color = AMBER;
-			if (wait > 0)
+			if (UASuperReset_isPower(c->getSpecialPowerTemplate()))
+			{
+				const Int have = UASuperReset_count(p);
+				if (have > 0)
+					t.format(L"\u043c\u0430\u0454\u0448: %d", have);
+				else
+				{
+					t = UnicodeString(L"\u043f\u0440\u0438\u0437 \u0430\u0435\u0440\u043e\u0434\u0440\u043e\u043c\u0443");
+					color = DIM;
+				}
+			}
+			else if (wait > 0)
 			{
 				t = clockText(wait);
 				color = LIGHT;
@@ -582,7 +596,7 @@ Object *UAShortcut_findObject( const CommandButton *command )
 	const SpecialPowerTemplate *power = command ? command->getSpecialPowerTemplate() : nullptr;
 	if (!p || !power)
 		return nullptr;
-	if (UAShop_powerCost(power) > 0)
+	if (UAShop_powerCost(power) > 0 || UASuperReset_isPower(power))
 		return shopObject();
 	return p->findMostReadyShortcutSpecialPowerOfType(power->getSpecialPowerType());
 }

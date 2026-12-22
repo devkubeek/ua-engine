@@ -45,6 +45,7 @@
 #include "GameClient/UAFeed.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/UAHud.h"
+#include "GameLogic/UASuperReset.h"
 
 // UA build: drones from the Rubizh shop are bought like Dota wards: the power costs money when it is used
 UnsignedInt UAShop_powerCost( const SpecialPowerTemplate *t )
@@ -173,6 +174,12 @@ void OCLSpecialPower::doSpecialPowerAtLocation( const Coord3D *loc, Real angle, 
 	if( loc == nullptr )
 		return;
 
+	if (UASuperReset_isPower( getSpecialPowerTemplate() ))
+	{
+		UASuperReset_use( getObject()->getControllingPlayer() );
+		return;
+	}
+
 	// get the module data
 	const OCLSpecialPowerModuleData *modData = getOCLSpecialPowerModuleData();
 
@@ -278,6 +285,12 @@ void OCLSpecialPower::doSpecialPower( UnsignedInt commandOptions )
 {
 	if (!canDoSpecialPower())
 		return;
+
+	if (UASuperReset_isPower( getSpecialPowerTemplate() ))
+	{
+		UASuperReset_use( getObject()->getControllingPlayer() );
+		return;
+	}
 
 	Coord3D creationCoord;
 	creationCoord.set( *getObject()->getPosition() );

@@ -26,6 +26,7 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UASuperReset.h"
 
 namespace
 {
@@ -66,6 +67,7 @@ namespace
 //-------------------------------------------------------------------------------------------------
 void UAWeather_logicUpdate()
 {
+	UASuperReset_logicUpdate();
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	s_on = TheScriptEngine && TheScriptEngine->getCounter("RzA6Clock") != nullptr;
 	s_night = s_on && nightAt(frame);

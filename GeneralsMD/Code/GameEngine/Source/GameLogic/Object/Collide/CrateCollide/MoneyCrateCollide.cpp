@@ -32,8 +32,10 @@
 #include "Common/AudioEventRTS.h"
 #include "Common/MiscAudio.h"
 #include "Common/Player.h"
+#include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
 #include "GameClient/UAFeed.h"
+#include "GameLogic/UASuperReset.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/MoneyCrateCollide.h"
 
@@ -54,6 +56,16 @@ MoneyCrateCollide::~MoneyCrateCollide()
 //-------------------------------------------------------------------------------------------------
 Bool MoneyCrateCollide::executeCrateBehavior( Object *other )
 {
+	// UA build: this crate holds a prize instead of money
+	if (getObject()->getTemplate()->getName() == "UA_AfCrateReset")
+	{
+		UASuperReset_give( other->getControllingPlayer() );
+		AudioEventRTS prize = TheAudio->getMiscAudio()->m_crateMoney;
+		prize.setObjectID( other->getID() );
+		TheAudio->addAudioEvent(&prize);
+		return TRUE;
+	}
+
 	UnsignedInt money = getMoneyCrateCollideModuleData()->m_moneyProvided;
 
 	money += getUpgradedSupplyBoost(other);

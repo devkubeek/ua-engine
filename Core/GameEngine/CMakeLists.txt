@@ -571,6 +571,7 @@ set(GAMEENGINE_SRC
     Include/GameClient/UAHudLayout.h
     Include/GameClient/UAStyle.h
     Include/GameClient/UAFeed.h
+    Include/GameLogic/UASuperReset.h
     Include/GameClient/UAWeather.h
     Include/GameNetwork/UARelay.h
     Include/GameNetwork/udp.h
@@ -1181,6 +1182,7 @@ set(GAMEENGINE_SRC
     Source/GameClient/GUI/UAHud.cpp
     Source/GameClient/GUI/UAStyle.cpp
     Source/GameClient/UAFeed.cpp
+    Source/GameLogic/System/UASuperReset.cpp
     Source/GameClient/UAWeather.cpp
     Source/GameNetwork/UARelay.cpp
     Source/GameNetwork/udp.cpp
