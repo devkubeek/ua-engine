@@ -1186,6 +1186,8 @@ set(GAMEENGINE_SRC
     Source/GameClient/UAFeed.cpp
     Source/GameLogic/System/UASuperReset.cpp
     Source/GameLogic/System/UAAirfield.cpp
+    Source/GameLogic/System/UADroneExport.cpp
+    Source/GameLogic/System/UAOtaman.cpp
     Source/GameLogic/System/UABlackout.cpp
     Source/GameClient/UALights.cpp
     Source/GameClient/UAWeather.cpp

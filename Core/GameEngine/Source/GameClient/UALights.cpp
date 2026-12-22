@@ -25,6 +25,30 @@ namespace
 
 	/// a thing that shines: where the lamp hangs on it (forward, left, up), how far it reaches, colour
 	struct Spec { const char *name; Real fwd, left, up, radius, r, g, b, halo; Kind kind; };
+	/// signal bulbs of the drone export (tools/hangar/hangar.py has the same places): they blink by day too and light up nothing
+	struct Bulb { Real fwd, left, up, r, g, b, halo, every, share, phase; };	///< period in seconds, share of it that is bright, start
+	const Real HK = 1.30f, HX = -3.0f;
+	const Bulb EXPORT_BULBS[] =
+	{
+		{ -31.0f, -26.0f, 41.4f, 1.0f, 0.16f, 0.10f, 6.0f, 1.8f, 0.45f, 0.0f },			// mast
+		{ 22.6f, -13.5f, 24.5f, 1.0f, 0.62f, 0.12f, 6.0f, 1.0f, 0.40f, 0.0f },			// over the gate, by turns
+		{ 22.6f, 13.5f, 24.5f, 1.0f, 0.62f, 0.12f, 6.0f, 1.0f, 0.40f, 0.5f },
+		{ -33.0f, 0.0f, 26.6f, 0.70f, 0.88f, 1.0f, 4.5f, 1.6f, 0.24f, 0.00f },			// a light that runs along the roof
+		{ -20.4f, 0.0f, 26.6f, 0.70f, 0.88f, 1.0f, 4.5f, 1.6f, 0.24f, 0.12f },
+		{ -7.8f, 0.0f, 26.6f, 0.70f, 0.88f, 1.0f, 4.5f, 1.6f, 0.24f, 0.24f },
+		{ 4.8f, 0.0f, 26.6f, 0.70f, 0.88f, 1.0f, 4.5f, 1.6f, 0.24f, 0.36f },
+		{ 17.4f, 0.0f, 26.6f, 0.70f, 0.88f, 1.0f, 4.5f, 1.6f, 0.24f, 0.48f },
+		{ 29.6f, -27.4f, 3.0f, 0.35f, 1.0f, 0.45f, 3.5f, 2.0f, 0.35f, 0.00f },			// round the pads
+		{ 46.4f, -27.4f, 3.0f, 0.35f, 1.0f, 0.45f, 3.5f, 2.0f, 0.35f, 0.25f },
+		{ 46.4f, -10.6f, 3.0f, 0.35f, 1.0f, 0.45f, 3.5f, 2.0f, 0.35f, 0.50f },
+		{ 29.6f, -10.6f, 3.0f, 0.35f, 1.0f, 0.45f, 3.5f, 2.0f, 0.35f, 0.75f },
+		{ 29.6f, 10.6f, 3.0f, 0.35f, 1.0f, 0.45f, 3.5f, 2.0f, 0.35f, 0.00f },
+		{ 46.4f, 10.6f, 3.0f, 0.35f, 1.0f, 0.45f, 3.5f, 2.0f, 0.35f, 0.25f },
+		{ 46.4f, 27.4f, 3.0f, 0.35f, 1.0f, 0.45f, 3.5f, 2.0f, 0.35f, 0.50f },
+		{ 29.6f, 27.4f, 3.0f, 0.35f, 1.0f, 0.45f, 3.5f, 2.0f, 0.35f, 0.75f },
+	};
+	const char *EXPORT_NAME = "Ukraine_NewsTent";
+
 	const Spec SPECS[] =
 	{
 		{ "UA_RzLamp", 0.0f, 0.0f, 25.0f, 135.0f, 1.00f, 0.72f, 0.36f, 8.0f, STEADY },
@@ -46,6 +70,8 @@ namespace
 		{ "UA_BdSupplies", 0.0f, 0.0f, 22.0f, 90.0f, 0.85f, 0.62f, 0.34f, 0.0f, STEADY },
 		{ "UA_BdNest", 0.0f, 0.0f, 16.0f, 70.0f, 0.85f, 0.54f, 0.25f, 3.0f, STEADY },
 		{ "UA_BdAA", 0.0f, 0.0f, 16.0f, 70.0f, 0.80f, 0.50f, 0.24f, 0.0f, STEADY },
+		// light falls out of the gate of the drone export
+		{ "Ukraine_NewsTent", 38.0f, 0.0f, 20.0f, 135.0f, 0.95f, 0.76f, 0.46f, 0.0f, STEADY },
 		// the airfield
 		{ "UA_AfPillbox", 0.0f, 0.0f, 22.0f, 95.0f, 0.90f, 0.42f, 0.18f, 4.0f, STEADY },
 		{ "UA_AfHangar", 40.0f, 0.0f, 34.0f, 150.0f, 0.95f, 0.78f, 0.50f, 0.0f, STEADY },
@@ -67,7 +93,9 @@ namespace
 		Int base;				///< side whose base it stands in
 		Bool moves, secret;		///< secret = shown only where the player sees right now
 		UnsignedInt seed;
+		const Bulb *bulb;		///< a signal bulb, else null
 	};
+	Bool s_bulbs = FALSE;		///< there are signal bulbs: collect by day too
 	std::vector<Source> s_sources;
 	UnsignedInt s_when = 0;
 
@@ -97,7 +125,7 @@ namespace
 		q.owner = owner; q.fwd = q.up = 0.0f;
 		q.radius = s.radius; q.r = s.r; q.g = s.g; q.b = s.b; q.halo = s.halo; q.kind = s.kind;
 		q.base = UABlackout_baseAt(&q.pos);
-		q.moves = FALSE; q.secret = secret;
+		q.moves = FALSE; q.secret = secret; q.bulb = nullptr;
 		q.seed = (UnsignedInt)(at.x * 7.0f) * 73856093u ^ (UnsignedInt)(at.y * 7.0f) * 19349663u;
 		q.seed ^= q.seed >> 15;
 		s_sources.push_back(q);
@@ -106,6 +134,7 @@ namespace
 	void look()
 	{
 		s_sources.clear();
+		s_bulbs = FALSE;
 		// lamps and decorations that the game keeps as pictures, not as things: they are known only from the map
 		std::vector<const Object *> buildings;
 		for (const Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
@@ -142,6 +171,14 @@ namespace
 			if (const Spec *s = specOf(name))
 			{
 				put(*s, *obj->getPosition(), obj->getOrientation(), obj->getID(), side != 0);
+				if (strcmp(name, EXPORT_NAME) == 0)
+					for (const Bulb& u : EXPORT_BULBS)
+					{
+						const Spec one = { name, (u.fwd + HX) * HK, u.left * HK, u.up * HK, 0.0f, u.r, u.g, u.b, u.halo, BLINK };
+						put(one, *obj->getPosition(), obj->getOrientation(), obj->getID(), TRUE);
+						s_sources.back().bulb = &u;
+						s_bulbs = TRUE;
+					}
 				continue;
 			}
 			const Real size = obj->getGeometryInfo().getMajorRadius();
@@ -191,7 +228,8 @@ Int UALights_collect( Real night, UALight *out, Int most )
 {
 	// lamps go on when it is getting dark
 	const Real power = min(1.0f, max(0.0f, (night - 0.35f) * 2.2f));
-	if (power <= 0.0f || !TheTacticalView || !ThePlayerList || !ThePartitionManager || !TheTerrainLogic || !TheGameLogic)
+	const Bool day = power <= 0.0f;
+	if (!TheTacticalView || !ThePlayerList || !ThePartitionManager || !TheTerrainLogic || !TheGameLogic)
 		return 0;
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	if (s_when == 0 || frame + 1 < s_when || frame >= s_when + LOGICFRAMES_PER_SECOND)
@@ -206,7 +244,7 @@ Int UALights_collect( Real night, UALight *out, Int most )
 	{
 		if (n >= most)
 			break;
-		if (UABlackout_isDark(s.base))
+		if (UABlackout_isDark(s.base) || (day && !s.bulb))
 			continue;
 		Coord3D at = s.pos;
 		if (s.owner != INVALID_ID)
@@ -234,6 +272,19 @@ Int UALights_collect( Real night, UALight *out, Int most )
 		if (seen == CELLSHROUD_SHROUDED || (s.secret && seen != CELLSHROUD_CLEAR))
 			continue;
 
+		if (s.bulb)
+		{
+			const Real beat = t / s.bulb->every + 1.0f - s.bulb->phase, part = beat - floorf(beat);
+			if (part >= s.bulb->share)
+				continue;
+			const Real p = Sin(part / s.bulb->share * PI) * (0.75f + 0.25f * power);
+			UALight& o = out[n++];
+			o.pos = at;
+			o.radius = 0.0f;
+			o.r = s.r * p; o.g = s.g * p; o.b = s.b * p;
+			o.halo = s.halo;
+			continue;
+		}
 		Real p = power;
 		const Real shift = (Real)(s.seed % 1000u) * 0.0173f;
 		if (s.kind == FIRE)

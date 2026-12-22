@@ -32,6 +32,8 @@
 #include "Common/Snapshot.h"
 #include "GeneralsX/AI/IAIStrategy.h"
 
+class UAOtaman;
+
 namespace GeneralsX
 {
 namespace AI
@@ -164,6 +166,7 @@ public:
 	AIPlayer( Player *p );							///< constructor
 
 	friend class GeneralsX::AI::MaverickAIStrategy;
+	friend class ::UAOtaman;	// UA build
 
 	virtual Bool computeSuperweaponTarget(const SpecialPowerTemplate *power, Coord3D *pos, Int playerNdx, Real weaponRadius); ///< Calculates best pos for weapon given radius.
 

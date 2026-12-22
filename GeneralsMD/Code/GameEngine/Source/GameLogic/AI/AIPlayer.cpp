@@ -49,6 +49,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/AIPlayer.h"
+#include "GameLogic/UAOtaman.h"
 #include "GeneralsX/AI/AIStrategyFactory.h"
 #include "GeneralsX/AI/AIStrategyRegistry.h"
 #include "GameLogic/TeamRecruitment.h"
@@ -599,7 +600,7 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 			// UA build: on the Rubizh map a spot far from the own base may be next to the enemy; go straight to the search around
 			// the own command center then
 			if (lookElsewhere && TheScriptEngine->getCounter("RzA6Clock") != nullptr) {
-				const Object *home = m_player->findNaturalCommandCenter();
+				const Object *home = UAOtaman::home(m_player);
 				if (home) {
 					const Real hx = home->getPosition()->x - pos.x, hy = home->getPosition()->y - pos.y;
 					if (hx*hx + hy*hy > 600.0f*600.0f) limit = 0.0f;
@@ -656,17 +657,21 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 			// list spot and its surroundings are all forbidden, look for a legal spot around the AI's own command
 			// center instead of sending the dozer to a place where it can never build (it would stand idle forever).
 			if (!valid && isSkirmishAI()) {
-				Object *cc = m_player->findNaturalCommandCenter();
+				Object *cc = UAOtaman::home(m_player);
 				if (cc) {
 					const Coord3D center = *cc->getPosition();
 					// square rings around the command center, no trig, so every peer picks the same spot
 					const Real step = 4*PATHFIND_CELL_SIZE_F;
+					// the second time turned by a quarter: a long building may fit then
+					const Real asGiven = angle;
+					for (Int turn = 0; turn < 2 && !valid; ++turn) {
+					angle = turn == 0 ? asGiven : asGiven + PI/2;
 					for (Int ring = 2; !valid && ring <= 24; ++ring) {
 						const Real r = ring*step;
 						for (Int side = 0; side < 4 && !valid; ++side) {
 							for (Real t = -r; t < r && !valid; t += step) {
-								newPos.x = center.x + (side == 0 ? t : side == 1 ? r : side == 2 ? -t : -r);
-								newPos.y = center.y + (side == 0 ? -r : side == 1 ? t : side == 2 ? r : -t);
+								newPos.x = center.x + turn*step/2 + (side == 0 ? t : side == 1 ? r : side == 2 ? -t : -r);
+								newPos.y = center.y + turn*step/2 + (side == 0 ? -r : side == 1 ? t : side == 2 ? r : -t);
 								newPos.z = TheTerrainLogic->getGroundHeight(newPos.x, newPos.y);
 								valid = TheBuildAssistant->isLocationLegalToBuild( &newPos, bldgPlan, angle,
 																										 BuildAssistant::CLEAR_PATH |
@@ -676,10 +681,12 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 							}
 						}
 					}
+					}
 					if (valid) {
 						pos = newPos;
 						Coord3D listPos = newPos;
 						listPos.z = 0;                 // build list spots are stored without the ground height
+						info->setAngle(angle);
 						info->setLocation(listPos);    // remember it, so a rebuild goes straight there
 					}
 				}
@@ -1794,6 +1801,9 @@ Bool AIPlayer::selectTeamToReinforce( Int minPriority )
 // ------------------------------------------------------------------------------------------------
 Bool AIPlayer::selectTeamToBuild()
 {
+	if (UAOtaman::leads(*this))
+		return false;	// UA build: this bot trains and leads its army by itself (UAOtaman.cpp)
+
 
 	// find the highest priority of all teams
 	Player::PlayerTeamList::const_iterator t;

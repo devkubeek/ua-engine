@@ -29,6 +29,7 @@
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/UABlackout.h"
 #include "GameLogic/UAAirfield.h"
+#include "GameLogic/UADroneExport.h"
 #include "GameLogic/UASuperReset.h"
 
 namespace
@@ -72,6 +73,7 @@ void UAWeather_logicUpdate()
 {
 	UASuperReset_logicUpdate();
 	UAAirfield_logicUpdate();
+	UADroneExport_logicUpdate();
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	s_on = TheScriptEngine && TheScriptEngine->getCounter("RzA6Clock") != nullptr;
 	s_night = s_on && nightAt(frame);
@@ -329,7 +331,7 @@ void UAWeather_drawWorld()
 		TheDisplay->drawFillRect(0, 0, w, h, GameMakeColor(70, 80, 92, (Int)(34 * rain)));
 
 	// the shine around the lamps themselves; what they light up is made by the shaders
-	const Image *glow = d > 0.0f ? picture("UA_LampGlow") : nullptr;
+	const Image *glow = picture("UA_LampGlow");
 	if (glow)
 	{
 		static UALight lights[160];

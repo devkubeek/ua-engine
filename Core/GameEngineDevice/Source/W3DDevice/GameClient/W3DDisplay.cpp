@@ -2239,15 +2239,18 @@ static void uaSetLamps( CameraClass *camera )
 	UAWeather_look(&night, &rain);
 	static UALight lights[160];
 	static W3DPostProcess::Lamp lamps[160];
-	const Int n = night > 0.0f ? UALights_collect(night, lights, ARRAY_SIZE(lights)) : 0;
+	const Int all = night > 0.0f ? UALights_collect(night, lights, ARRAY_SIZE(lights)) : 0;
+	Int n = 0;
 	Matrix3D eye;
 	camera->Get_View_Matrix(&eye);
-	for (Int i = 0; i < n; ++i)
+	for (Int i = 0; i < all; ++i)
 	{
 		const UALight& l = lights[i];
+		if (l.radius <= 0.0f)
+			continue;		// a signal bulb: only a shine
 		Vector3 v;
 		Matrix3D::Transform_Vector(eye, Vector3(l.pos.x, l.pos.y, l.pos.z), &v);
-		W3DPostProcess::Lamp& o = lamps[i];
+		W3DPostProcess::Lamp& o = lamps[n++];
 		o.x = v.X; o.y = v.Y; o.z = -v.Z;
 		o.radius = l.radius; o.r = l.r; o.g = l.g; o.b = l.b;
 	}

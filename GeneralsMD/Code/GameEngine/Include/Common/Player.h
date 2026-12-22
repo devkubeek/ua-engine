@@ -454,6 +454,7 @@ public:
 	Bool isSkirmishAIPlayer();
 
 	/// Is this player a cooperative Maverick Army AI player?
+	AIPlayer *uaGetAI() const { return m_ai; }		///< UA build: for the self-test
 	Bool isMaverickAIPlayer() const;
 
 	// GeneralsX @feature fbraz3 12/05/2026 Enable or disable Maverick AI on this player's AI controller

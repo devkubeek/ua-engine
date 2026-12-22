@@ -63,6 +63,7 @@
 #include "GameLogic/Module/AutoDepositUpdate.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/UADroneExport.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/Color.h"
@@ -206,6 +207,11 @@ Int AutoDepositUpdate::getUpgradedSupplyBoost() const
 {
 	Player *player = getObject()->getControllingPlayer();
 	if (!player) return 0;
+
+	// UA build: the drone export earns more with every kind of drones bought in it
+	const Int drones = UADroneExport_boost( getObject() );
+	if (drones >= 0)
+		return drones;
 
 	// Loop through the upgrade pairs and see if an upgrade is present that adds supply boost
 	std::list<upgradePair>::const_iterator it = getAutoDepositUpdateModuleData()->m_upgradeBoost.begin();

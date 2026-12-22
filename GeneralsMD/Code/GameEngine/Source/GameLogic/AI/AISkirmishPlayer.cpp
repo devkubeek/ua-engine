@@ -45,6 +45,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/AISkirmishPlayer.h"
+#include "GameLogic/UAOtaman.h"
 #include "GeneralsX/AI/AIStrategyFactory.h"
 #include "GameLogic/SidesList.h"
 #include "GameLogic/AI.h"
@@ -200,6 +201,11 @@ void AISkirmishPlayer::processBaseBuilding()
 			// Make sure it is safe to build here.
 			// UA build: on the Rubizh map the spot is only a first guess, the real one is always in the own base
 			if (TheScriptEngine->getCounter("RzA6Clock") == nullptr && !isLocationSafe(info->getLocation(), curPlan)) {
+				continue;
+			}
+			// UA build: the second one of a building that may stand only once (the Ukrainian power plant) was ordered by the scripts,
+			// could never be built and stopped the whole base for the rest of the match
+			if (TheScriptEngine->getCounter("RzA6Clock") != nullptr && (!m_player->canBuildMoreOfType(curPlan) || !UAOtaman::roomFor(*this, curPlan))) {
 				continue;
 			}
 			if (info->isPriorityBuild()) {

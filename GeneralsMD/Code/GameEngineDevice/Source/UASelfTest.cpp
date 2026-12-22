@@ -25,9 +25,13 @@
 #include "Common/ThingFactory.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/AI.h"
+#include "GameLogic/AIPlayer.h"
+#include "GameLogic/UAOtaman.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Weapon.h"
+#include "Common/Upgrade.h"
+#include "GameClient/Drawable.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/ScriptEngine.h"
@@ -37,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -233,6 +238,24 @@ void UASelfTest_update()
 				o->getAIUpdateInterface()->aiAttackObject(best, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
 		}
 	}
+	else if (what == "upgrade")			// object, upgrade: at once and for nothing
+	{
+		std::string name, up;
+		line >> name >> up;
+		const UpgradeTemplate *u = TheUpgradeCenter->findUpgrade(up.c_str());
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+			if (u && o->getControllingPlayer() == ThePlayerList->getLocalPlayer() && o->getTemplate()->getName() == name.c_str())
+				o->giveUpgrade(u);
+	}
+	else if (what == "select")
+	{
+		std::string name;
+		line >> name;
+		TheInGameUI->deselectAllDrawables();
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+			if (o->getControllingPlayer() == ThePlayerList->getLocalPlayer() && o->getTemplate()->getName() == name.c_str() && o->getDrawable())
+				TheInGameUI->selectDrawable(o->getDrawable());
+	}
 	else if (what == "who")				// where are they, how are they
 	{
 		std::string name;
@@ -252,12 +275,46 @@ void UASelfTest_update()
 		{
 			Player *p = ThePlayerList->getNthPlayer(i);
 			std::string all;
+			std::map<std::string, Int> own;
 			for (Object *o = TheGameLogic->getFirstObject(); p->getPlayerTemplate() && p->getPlayerTemplate()->isPlayableSide() && o; o = o->getNextObject())
 				if (o->getControllingPlayer() == p && (o->isKindOf(KINDOF_STRUCTURE) || o->isKindOf(KINDOF_DOZER)) && !o->isEffectivelyDead())
-					all += std::string(" ") + o->getTemplate()->getName().str() + (o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) ? "(building)" : "");
+					++own[std::string(o->getTemplate()->getName().str()) + (o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) ? "(building)" : "")];
+			for (const auto& a : own)
+				all += " " + a.first + "x" + std::to_string(a.second);
 			if (!all.empty())
 				fprintf(stderr, "[SELFTEST] player %d %s $%u:%s\n", i, p->getPlayerTemplate()->getName().str(), p->getMoney()->countMoney(), all.c_str());
+			if (!all.empty() && p->uaGetAI())
+				UAOtaman::print(*p->uaGetAI());
 		}
+		std::map<std::string, Int> stands;
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+			if (o->isKindOf(KINDOF_STRUCTURE) && !o->isEffectivelyDead() && strncmp(o->getName().str(), "Rz", 2) == 0 && strncmp(o->getTemplate()->getName().str(), "UA_Rubizh", 9) == 0 && o->getBodyModule())
+				stands[o->getName().str()] = (Int)(100.0f * o->getBodyModule()->getHealth() / o->getBodyModule()->getMaxHealth());
+		std::string all;
+		for (const auto& a : stands)
+			all += " " + a.first.substr(2) + "=" + std::to_string(a.second);
+		fprintf(stderr, "[SELFTEST] stands%s\n", all.c_str());
+	}
+	else if (what == "level")			// slot, state (2 easy, 3 normal, 4 hard, 6 Otaman), before start
+	{
+		Int slot = 0, state = 0;
+		line >> slot >> state;
+		if (TheSkirmishGameInfo->getSlot(slot))
+			TheSkirmishGameInfo->getSlot(slot)->setState((SlotState)state);
+	}
+	else if (what == "slots")
+	{
+		for (Int k = 0; k < MAX_SLOTS; ++k)
+			if (const GameSlot *g = TheSkirmishGameInfo->getSlot(k))
+				fprintf(stderr, "[SELFTEST] slot %d state %d team %d start %d\n", k, (Int)g->getState(), g->getTeamNumber(), g->getStartPos());
+	}
+	else if (what == "cash")
+	{
+		Int n = 0;
+		line >> n;
+		Money m;
+		m.setStartingCash(n);
+		TheSkirmishGameInfo->setStartingCash(m);
 	}
 	else if (what == "prize")
 		UASuperReset_give(ThePlayerList->getLocalPlayer());

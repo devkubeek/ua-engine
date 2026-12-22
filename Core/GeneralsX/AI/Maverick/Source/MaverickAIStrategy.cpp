@@ -66,6 +66,7 @@
 #include "GameLogic/Weapon.h"
 #include "GameNetwork/GameInfo.h"
 #include "GeneralsX/AI/Maverick/MaverickAIStrategy.h"
+#include "GameLogic/UAOtaman.h"
 
 namespace GeneralsX
 {
@@ -231,6 +232,14 @@ MaverickAIStrategy::MaverickAIStrategy() :
 
 void MaverickAIStrategy::onUpdate( AIPlayer &aiPlayer )
 {
+	// UA build: on the Rubizh map the bot is led by UAOtaman.cpp, only the derricks stay with Maverick
+	if( UAOtaman::update( aiPlayer, m_capturerID ) )
+	{
+		if( aiPlayer.m_player->isPlayableSide() && ( !m_influence.isBuilt() || TheGameLogic->getFrame() - m_influence.getBuiltFrame() >= (UnsignedInt)(3 * LOGICFRAMES_PER_SECOND) ) )
+			rebuildInfluence( aiPlayer );
+		doCapture( aiPlayer );
+		return;
+	}
 	doScouting( aiPlayer );
 	doAdaptiveEconomy( aiPlayer );
 	doTactics( aiPlayer );
@@ -241,6 +250,8 @@ void MaverickAIStrategy::onUpdate( AIPlayer &aiPlayer )
 
 void MaverickAIStrategy::onSkirmishUpdate( AISkirmishPlayer &skirmish )
 {
+	if( UAOtaman::leads( skirmish ) )
+		return;		// UA build: on the Rubizh map only the fall of the HQ ends the game
 	doSurrender( skirmish );
 }
 
@@ -3559,8 +3570,8 @@ const AIStrategyDescriptor &getMaverickDescriptor()
 	static const AIStrategyDescriptor kDescriptor = {
 		AIStrategyType::Maverick,
 		"maverick",
-		L"Maverick Army",
-		L"Maverick",
+		L"\u041e\u0442\u0430\u043c\u0430\u043d",	// UA build: Otaman
+		L"\u041e\u0442\u0430\u043c\u0430\u043d",
 		SLOT_MAVERICK_AI,
 		'X',
 		TRUE,
