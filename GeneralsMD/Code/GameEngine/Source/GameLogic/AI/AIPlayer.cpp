@@ -579,8 +579,10 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 		return nullptr;
 	}
 
+	UAOtaman::ownPlot(*this, bldgPlan, &pos, &angle);	// UA build: the place kept for this building since the start of the match
+
 	// validate the the position to build at is valid
-	if( TheBuildAssistant->isLocationLegalToBuild( &pos, bldgPlan, angle,
+	if( UAOtaman::legal( *this, &pos, bldgPlan, angle,
 																								 BuildAssistant::CLEAR_PATH |
 																								 BuildAssistant::TERRAIN_RESTRICTIONS |
 																								 BuildAssistant::NO_OBJECT_OVERLAP,
@@ -618,14 +620,14 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 					if (isSkirmishAI()) xPos += PATHFIND_CELL_SIZE_F;
 					newPos.x = xPos;
 					newPos.y = yPos;
-					valid = TheBuildAssistant->isLocationLegalToBuild( &newPos, bldgPlan, angle,
+					valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
 																							 BuildAssistant::CLEAR_PATH |
 																							 BuildAssistant::TERRAIN_RESTRICTIONS |
 																							 BuildAssistant::NO_OBJECT_OVERLAP,
 																							 dozer, m_player ) == LBC_OK;
 					if (valid) break;
 					newPos.y = yPos+posOffset;
-					valid = TheBuildAssistant->isLocationLegalToBuild( &newPos, bldgPlan, angle,
+					valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
 																							 BuildAssistant::CLEAR_PATH |
 																							 BuildAssistant::TERRAIN_RESTRICTIONS |
 																							 BuildAssistant::NO_OBJECT_OVERLAP,
@@ -637,14 +639,14 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 					if (isSkirmishAI()) yPos += PATHFIND_CELL_SIZE_F;
 					newPos.x = xPos;
 					newPos.y = yPos;
-					valid = TheBuildAssistant->isLocationLegalToBuild( &newPos, bldgPlan, angle,
+					valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
 																							 BuildAssistant::CLEAR_PATH |
 																							 BuildAssistant::TERRAIN_RESTRICTIONS |
 																							 BuildAssistant::NO_OBJECT_OVERLAP,
 																							 dozer, m_player ) == LBC_OK;
 					if (valid) break;
 					newPos.x = xPos+posOffset;
-					valid = TheBuildAssistant->isLocationLegalToBuild( &newPos, bldgPlan, angle,
+					valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
 																							 BuildAssistant::CLEAR_PATH |
 																							 BuildAssistant::TERRAIN_RESTRICTIONS |
 																							 BuildAssistant::NO_OBJECT_OVERLAP,
@@ -672,7 +674,7 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 								newPos.x = center.x + (turn/2)*step/2 + (side == 0 ? t : side == 1 ? r : side == 2 ? -t : -r);
 								newPos.y = center.y + (turn/2)*step/2 + (side == 0 ? -r : side == 1 ? t : side == 2 ? r : -t);
 								newPos.z = TheTerrainLogic->getGroundHeight(newPos.x, newPos.y);
-								valid = TheBuildAssistant->isLocationLegalToBuild( &newPos, bldgPlan, angle,
+								valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
 																										 BuildAssistant::CLEAR_PATH |
 																										 BuildAssistant::TERRAIN_RESTRICTIONS |
 																										 BuildAssistant::NO_OBJECT_OVERLAP,

@@ -4,6 +4,8 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
 #include "Common/Radar.h"
 #include "Common/RandomValue.h"
 #include "Common/ThingTemplate.h"
@@ -15,6 +17,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/PartitionManager.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/UAAirfield.h"
 #include "GameLogic/Weapon.h"
@@ -49,7 +52,8 @@ namespace
 //-------------------------------------------------------------------------------------------------
 namespace
 {
-	struct Drop { ObjectID id; UnsignedInt until; };
+	struct Drop { ObjectID id; UnsignedInt until; Real x, y; PlayerMaskType eyes; };
+	const Real DROP_SIGHT = 230.0f;			///< everybody sees the place while the crate lies there
 	std::vector<Drop> s_drops;
 
 	void drops( UnsignedInt frame )
@@ -100,6 +104,13 @@ namespace
 			Drop d;
 			d.id = obj->getID();
 			d.until = frame + DROP_LIFE;
+			d.x = obj->getPosition()->x;
+			d.y = obj->getPosition()->y;
+			d.eyes = PLAYERMASK_NONE;
+			for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+				if (UAHud_side(ThePlayerList->getNthPlayer(i)) != 0)
+					d.eyes |= ThePlayerList->getNthPlayer(i)->getPlayerMask();
+			ThePartitionManager->doShroudReveal(d.x, d.y, DROP_SIGHT, d.eyes);
 			s_drops.push_back(d);
 			if (UASelfTest_on())
 				fprintf(stderr, "[OTAMAN] %4u s drop %s at %.0f %.0f %.0f\n", frame / LOGICFRAMES_PER_SECOND, obj->getTemplate()->getName().str(), obj->getPosition()->x, obj->getPosition()->y, obj->getPosition()->z);
@@ -116,6 +127,7 @@ namespace
 				fprintf(stderr, "[OTAMAN] %4u s drop %s\n", frame / LOGICFRAMES_PER_SECOND, obj ? "nobody took it" : "taken");
 			if (obj)
 				TheGameLogic->destroyObject(obj);
+			ThePartitionManager->undoShroudReveal(s_drops[i].x, s_drops[i].y, DROP_SIGHT, s_drops[i].eyes);
 			s_drops.erase(s_drops.begin() + i);
 		}
 	}

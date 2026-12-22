@@ -1074,7 +1074,7 @@ void W3DDisplay::init()
 		extern SDL_Window* TheSDL3Window;
 		if (TheSDL3Window) {
 			fprintf(stderr, "DEBUG: Showing SDL3 window after WW3D init...\n");
-			if (!UASelfTest_on())
+			if (!UASelfTest_on() || getenv("UA_SELFTEST_SHOW"))
 				SDL_ShowWindow(TheSDL3Window);
 		}
 		gx::SDL3SplashScreen::dismiss();

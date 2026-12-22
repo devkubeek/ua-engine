@@ -721,6 +721,135 @@ namespace
 	}
 }
 
+namespace
+{
+	struct Plot { const ThingTemplate *plan; Int owner; Coord3D at; Real angle, reach; };
+	std::vector<Plot> s_plots;
+	UnsignedInt s_plotsSeen = 0;
+
+	Bool onPlot( const Coord3D& at, const ThingTemplate *plan, Int owner )
+	{
+		const Real r = plan->getTemplateGeometryInfo().getMajorRadius();
+		for (const Plot& q : s_plots)
+			if ((q.owner != owner || q.plan != plan) && gap(q.at, at) < q.reach + r)
+				return TRUE;
+		return FALSE;
+	}
+
+	void choosePlots()
+	{
+		const UnsignedInt frame = TheGameLogic->getFrame();
+		if (s_plotsSeen > 0 && frame + 1 >= s_plotsSeen)
+		{
+			s_plotsSeen = frame + 1;
+			return;
+		}
+		s_plotsSeen = frame + 1;
+		s_plots.clear();
+		if (frame > 60 * SECOND)
+			return;				// a loaded game: the bases stand already
+		// the largest one first, far from the middle of the base; the others where they fit
+		static const char *const KEEP[] = { "UA_Flamingo", "Ukraine_NewsTent", "Ukraine_DonationBin" };
+		for (const char *name : KEEP)
+			for (Int k = 0; k < ThePlayerList->getPlayerCount(); ++k)
+			{
+				Player *p = ThePlayerList->getNthPlayer(k);
+				if (!p || p->getPlayerType() != PLAYER_COMPUTER || !p->getPlayerTemplate() || p->getPlayerTemplate()->getName() != "FactionGLAToxinGeneral")
+					continue;
+				const ThingTemplate *plan = TheThingFactory->findTemplate(name);
+				const Object *home = UAOtaman::home(p);
+				if (!plan || !home)
+					continue;
+				const Bool large = name == KEEP[0];
+				const Real step = 30.0f;
+				Bool found = FALSE;
+				for (Int n = 0; n < 18 && !found; ++n)
+				{
+					const Int ring = large ? 20 - n : 4 + n;
+					const Real r = ring * step;
+					for (Int turn = 0; turn < 2 && !found; ++turn)
+						for (Int side = 0; side < 4 && !found; ++side)
+							for (Real t = -r; t < r && !found; t += step)
+							{
+								Plot q;
+								q.plan = plan;
+								q.owner = k;
+								q.angle = plan->getPlacementViewAngle() + (turn ? PI / 2 : 0.0f);
+								q.reach = plan->getTemplateGeometryInfo().getMajorRadius() + 14.0f;
+								q.at.x = home->getPosition()->x + (side == 0 ? t : side == 1 ? r : side == 2 ? -t : -r);
+								q.at.y = home->getPosition()->y + (side == 0 ? -r : side == 1 ? t : side == 2 ? r : -t);
+								q.at.z = TheTerrainLogic->getGroundHeight(q.at.x, q.at.y);
+								if (onPlot(q.at, plan, k) || TheBuildAssistant->isLocationLegalToBuild(&q.at, plan, q.angle,
+										BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP, nullptr, p) != LBC_OK)
+									continue;
+								s_plots.push_back(q);
+								found = TRUE;
+							}
+				}
+				if (UASelfTest_on())
+					fprintf(stderr, "[OTAMAN]    0 s player %d keeps a place for %s: %d at %.0f %.0f\n", k, name, (Int)found, found ? s_plots.back().at.x : 0.0f, found ? s_plots.back().at.y : 0.0f);
+			}
+		TheTerrainVisual->removeAllBibs();
+	}
+}
+
+LegalBuildCode UAOtaman::legal( AIPlayer& ai, const Coord3D *at, const ThingTemplate *plan, Real angle, UnsignedInt options, const Object *builder, Player *p )
+{
+	if (ourMap())
+	{
+		choosePlots();
+		if (onPlot(*at, plan, p->getPlayerIndex()))
+			return LBC_OBJECTS_IN_THE_WAY;
+	}
+	return TheBuildAssistant->isLocationLegalToBuild(at, plan, angle, options, builder, p);
+}
+
+void UAOtaman::ownPlot( AIPlayer& ai, const ThingTemplate *plan, Coord3D *at, Real *angle )
+{
+	if (!ourMap())
+		return;
+	choosePlots();
+	for (const Plot& q : s_plots)
+		if (q.owner == ai.m_player->getPlayerIndex() && q.plan == plan)
+		{
+			*at = q.at;
+			*angle = q.angle;
+		}
+}
+
+Bool UAOtaman::camera( Coord3D *at )
+{
+	// the bot that storms, else the one that goes, else anybody
+	Int best = -1, most = -1;
+	for (Int k = 0; k < MAX_PLAYER_COUNT; ++k)
+		if (s_bots[k].lane != NO_LANE && s_bots[k].does)
+		{
+			const Int v = strcmp(s_bots[k].does, "airfield") == 0 ? 4 : strcmp(s_bots[k].does, "storms") == 0 ? 3 : s_bots[k].push ? 2 : 1;
+			if (v > most)
+			{
+				most = v;
+				best = k;
+			}
+		}
+	if (best < 0)
+		return FALSE;
+	Real x = 0.0f, y = 0.0f;
+	Int n = 0;
+	const Bool all = s_bots[best].front.empty();
+	for (const auto& o : s_bots[best].orders)
+		if (const Object *obj = TheGameLogic->findObjectByID(o.first))
+			if (all || s_bots[best].front.count(o.first))
+			{
+				x += obj->getPosition()->x;
+				y += obj->getPosition()->y;
+				++n;
+			}
+	if (n == 0)
+		return FALSE;
+	at->set(x / n, y / n, 0.0f);
+	return TRUE;
+}
+
 //-------------------------------------------------------------------------------------------------
 Bool UAOtaman::leads( AIPlayer& ai )
 {
@@ -776,6 +905,8 @@ Bool UAOtaman::savesForSuper( AIPlayer& ai )
 	if (minute < from || (minute - from) % 9 >= 5)
 		return FALSE;
 	const ThingTemplate *plan = TheThingFactory->findTemplate("UA_Flamingo");
+	if (p->getMoney()->countMoney() > 9000)
+		return FALSE;			// money enough, it is the place that is missing: do not hold the army back
 	if (!plan || !p->canBuild(plan))
 		return FALSE;			// it stands, is forbidden in this match or the hangar is missing
 	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
@@ -787,7 +918,8 @@ Bool UAOtaman::savesForSuper( AIPlayer& ai )
 /// the other bots: TRUE = no new teams now
 Bool UAOtaman::savingBot( AIPlayer& ai )
 {
-	if (!savesForSuper(ai))
+	const Bool saves = savesForSuper(ai);
+	if (!saves && (!ourMap() || ai.m_player->getMoney()->countMoney() <= 9000 || TheGameLogic->getFrame() < 600 * SECOND))
 		return FALSE;
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	UnsignedInt& next = s_bots[ai.m_player->getPlayerIndex()].superNext;
@@ -798,7 +930,7 @@ Bool UAOtaman::savingBot( AIPlayer& ai )
 		next = frame + 15 * SECOND;
 		buildOne(ai, "UA_Flamingo");
 	}
-	return TRUE;
+	return saves;
 }
 
 Bool UAOtaman::buildOne( AIPlayer& ai, const char *name )

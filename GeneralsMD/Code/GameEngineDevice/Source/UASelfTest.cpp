@@ -59,6 +59,7 @@ namespace
 	Bool s_read = FALSE, s_starting = FALSE;
 	std::string s_window;
 	Int s_patience = 0, s_shots = 0;
+	Real s_follow = 0.0f;
 
 	void mouse( Real x, Real y, Uint32 type )
 	{
@@ -106,6 +107,21 @@ void UASelfTest_update()
 		fprintf(stderr, "[SELFTEST] %d lines\n", (Int)s_lines.size());
 	}
 	++s_drawn;
+	if (s_follow && s_drawn % 3 == 0)
+	{
+		// the camera glides after the bots
+		static Coord3D s_at = { 0.0f, 0.0f, 0.0f };
+		Coord3D to;
+		if (UAOtaman::camera(&to))
+		{
+			if (s_at.x == 0.0f)
+				s_at = to;
+			s_at.x += (to.x - s_at.x) * 0.06f;
+			s_at.y += (to.y - s_at.y) * 0.06f;
+			TheTacticalView->lookAt(&s_at);
+			TheTacticalView->setZoom(s_follow);
+		}
+	}
 	if (s_wait > 0)
 	{
 		--s_wait;
@@ -316,6 +332,8 @@ void UASelfTest_update()
 				break;
 			}
 	}
+	else if (what == "follow")			// zoom: the camera goes with the bots «Отаман», 0 = stop
+		line >> s_follow;
 	else if (what == "slots")
 	{
 		for (Int k = 0; k < MAX_SLOTS; ++k)

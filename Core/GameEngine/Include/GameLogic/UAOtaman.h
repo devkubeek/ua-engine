@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Common/GameType.h"
+#include "Common/BuildAssistant.h"
 
 class AIPlayer;
 class Object;
@@ -19,6 +20,10 @@ public:
 	/// the bases of this map are small: trenches must leave room for the buildings that bring money and vehicles (all bots)
 	static Bool roomFor( AIPlayer& ai, const ThingTemplate *plan );
 	static Bool savingBot( AIPlayer& ai );									///< other bots of this map: they save for the superweapon now
+	/// places for the large buildings are chosen while the base is still empty, no bot builds anything else there
+	static LegalBuildCode legal( AIPlayer& ai, const Coord3D *at, const ThingTemplate *plan, Real angle, UnsignedInt options, const Object *builder, Player *p );
+	static void ownPlot( AIPlayer& ai, const ThingTemplate *plan, Coord3D *at, Real *angle );
+	static Bool camera( Coord3D *at );										///< self-test: where the action is
 private:
 	static Bool savesForSuper( AIPlayer& ai );
 	static void build( AIPlayer& ai );

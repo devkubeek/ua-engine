@@ -49,6 +49,10 @@ namespace
 	};
 	const char *EXPORT_NAME = "Ukraine_NewsTent";
 
+	/// prize crates: a golden beat over the box, by day too, and light on the ground around it at night
+	const Bulb CRATE_BULB = { 0.0f, 0.0f, 20.0f, 1.0f, 0.78f, 0.25f, 15.0f, 1.3f, 0.92f, 0.0f };
+	const Spec CRATE_SPEC = { "", 0.0f, 0.0f, 26.0f, 170.0f, 1.00f, 0.80f, 0.40f, 0.0f, STEADY };
+
 	const Spec SPECS[] =
 	{
 		{ "UA_RzLamp", 0.0f, 0.0f, 25.0f, 135.0f, 1.00f, 0.72f, 0.36f, 8.0f, STEADY },
@@ -168,6 +172,15 @@ namespace
 				continue;
 			const char *name = obj->getTemplate()->getName().str();
 			const Int side = UAHud_sideOfObject(obj);
+			if (strncmp(name, "UA_Drop", 7) == 0 || strncmp(name, "UA_AfCrate", 10) == 0)
+			{
+				put(CRATE_SPEC, *obj->getPosition(), 0.0f, obj->getID(), FALSE);
+				const Spec beat = { name, 0.0f, 0.0f, CRATE_BULB.up, 0.0f, CRATE_BULB.r, CRATE_BULB.g, CRATE_BULB.b, CRATE_BULB.halo, BLINK };
+				put(beat, *obj->getPosition(), 0.0f, obj->getID(), FALSE);
+				s_sources.back().bulb = &CRATE_BULB;
+				s_bulbs = TRUE;
+				continue;
+			}
 			if (const Spec *s = specOf(name))
 			{
 				put(*s, *obj->getPosition(), obj->getOrientation(), obj->getID(), side != 0);
