@@ -44,7 +44,10 @@ namespace
 	Real s_rowH = 0.0f, s_headH = 0.0f, s_panelH = 0.0f, s_foot = 0.0f;
 	std::set<GameWindow *> s_keep;
 	std::map<std::string, DisplayString *> s_texts;
-	GameInfo *s_game = nullptr;
+	// what the drawing needs of the game: it may be gone while the screen still fades
+	struct Seen { Bool taken, person, ready, seated; UnicodeString name; };
+	Seen s_seen[MAX_SLOTS];
+	Int s_me = -1;
 	UALobbyParts s_parts;
 
 	Color rgb( Int hex, Int alpha = 255 ) { return GameMakeColor((hex >> 16) & 255, (hex >> 8) & 255, hex & 255, alpha); }
@@ -179,7 +182,7 @@ namespace
 	void drawCombo( GameWindow *edit, WinInstanceData * )
 	{
 		GameWindow *combo = edit->winGetParent();
-		if (!combo || !s_game)
+		if (!combo)
 			return;
 		Int x = 0, y = 0, w = 0, h = 0, unused = 0;
 		combo->winGetScreenPosition(&x, &y);
@@ -187,12 +190,12 @@ namespace
 		edit->winGetSize(&unused, &h);
 		const Int who = slotOf(s_parts.player, combo), army = slotOf(s_parts.army, combo), slot = who >= 0 ? who : army;
 		const Int seat = slot >= 0 ? s_shown[slot] : -1;
-		if (who >= 0 && who == s_game->getLocalSlotNum())
+		if (who >= 0 && who == s_me)
 		{
-			plate(combo, w, h, s_game->getConstSlot(who)->getName());
+			plate(combo, w, h, s_seen[who].name);
 			return;
 		}
-		const Bool taken = slot < 0 || s_game->getConstSlot(slot)->isOccupied(), usable = BitIsSet(combo->winGetStatus(), WIN_STATUS_ENABLED);
+		const Bool taken = slot < 0 || s_seen[slot].taken, usable = BitIsSet(combo->winGetStatus(), WIN_STATUS_ENABLED);
 		const Shades s = shades(slot < 0 ? 3 : !taken ? 2 : seat < SIDE ? 0 : 1);
 		const Bool lit = usable && (BitIsSet(edit->winGetInstanceData()->getState(), WIN_STATE_HILITED) || BitIsSet(combo->winGetInstanceData()->getState(), WIN_STATE_HILITED));
 		box(x, y, w, h, army >= 0 ? s.armyField : s.field, lit ? s.head : army >= 0 ? s.armyEdge : s.fieldEdge);
@@ -211,12 +214,12 @@ namespace
 	void drawSit( GameWindow *win, WinInstanceData *inst )
 	{
 		const Int seat = UALobby_seatOf(win);
-		if (seat < 0 || !s_game)
+		if (seat < 0)
 			return;
 		Int x = 0, y = 0, w = 0, h = 0;
 		win->winGetScreenPosition(&x, &y);
 		win->winGetSize(&w, &h);
-		const Bool taken = s_slotIn[seat] >= 0 && s_game->getConstSlot(s_slotIn[seat])->isOccupied(), lit = BitIsSet(inst->getState(), WIN_STATE_HILITED);
+		const Bool taken = s_slotIn[seat] >= 0 && s_seen[s_slotIn[seat]].taken, lit = BitIsSet(inst->getState(), WIN_STATE_HILITED);
 		const Shades s = shades(taken ? (seat < SIDE ? 0 : 1) : 2);
 		box(x, y, w, h, lit ? s.fieldEdge : s.panel, lit ? s.head : s.fieldEdge);
 		line(keyOf(win).c_str(), TheGameText->fetch("RUBIZH:LobSit"), BODY, 14.0f, x, y, w, h, 0, lit ? rgb(0xffffff) : s.head);
@@ -282,10 +285,10 @@ namespace
 		box(left() + px(x), top() + px(PANEL_Y), px(PANEL_W), px(s_panelH), s.panel, s.edge);
 		for (Int seat = side * SIDE; seat < side * SIDE + SIDE; ++seat)
 		{
-			const GameSlot *slot = s_slotIn[seat] >= 0 ? s_game->getConstSlot(s_slotIn[seat]) : nullptr;
+			const Seen *slot = s_slotIn[seat] >= 0 ? &s_seen[s_slotIn[seat]] : nullptr;
 			const Int y0 = top() + px(rowY(seat)), y1 = seat % SIDE == SIDE - 1 ? top() + px(PANEL_Y + s_panelH) - t : top() + px(rowY(seat) + s_rowH);
-			const Bool taken = slot && slot->isOccupied();
-			people += isSeated(slot);
+			const Bool taken = slot && slot->taken;
+			people += slot && slot->seated;
 			if (!taken)					// nobody here: the whole row is grey
 				TheDisplay->drawFillRect(left() + px(x) + t, y0, px(PANEL_W) - 2 * t, y1 - y0, grey.panel);
 			TheDisplay->drawFillRect(left() + px(x + 19.0f), y0, px(PANEL_W - 38.0f), t, taken ? s.line : grey.line);
@@ -294,10 +297,10 @@ namespace
 			char key[16];
 			snprintf(key, sizeof(key), "army%d", seat);
 			lineAt(key, TheGameText->fetch("RUBIZH:LobArmy"), BODY, 14.0f, x + 19.0f, rowY(seat) + (s_parts.network ? 46.0f : 82.0f), 60.0f, s_parts.network ? 30.0f : 36.0f, -1, s.dim);
-			if (s_parts.network && slot->isHuman() && s_slotIn[seat] != 0)
+			if (s_parts.network && slot->person && s_slotIn[seat] != 0)
 			{
 				snprintf(key, sizeof(key), "ready%d", seat);
-				lineAt(key, TheGameText->fetch(slot->isAccepted() ? "RUBIZH:LobReady" : "RUBIZH:LobWait"), BODY, 14.0f, x + 314.0f, rowY(seat) + 7.0f, 107.0f, 34.0f, 0, slot->isAccepted() ? rgb(0x9fd27a) : rgb(MUTED));
+				lineAt(key, TheGameText->fetch(slot->ready ? "RUBIZH:LobReady" : "RUBIZH:LobWait"), BODY, 14.0f, x + 314.0f, rowY(seat) + 7.0f, 107.0f, 34.0f, 0, slot->ready ? rgb(0x9fd27a) : rgb(MUTED));
 			}
 		}
 		lineAt(side ? "east" : "west", TheGameText->fetch(side ? "RUBIZH:LobEast" : "RUBIZH:LobWest"), TITLE, 24.0f, x + 19.0f, PANEL_Y + 3.0f, 200.0f, s_headH - 4.0f, -1, s.head);
@@ -308,7 +311,7 @@ namespace
 
 	void drawFrame( GameWindow *window, WinInstanceData * )
 	{
-		if (window != s_frame || s_rowH <= 0.0f || !s_game)
+		if (window != s_frame || s_rowH <= 0.0f)
 			return;
 		TheDisplay->drawFillRect(0, 0, TheDisplay->getWidth(), TheDisplay->getHeight(), rgb(0x0d110b));
 		lineAt("title", TheGameText->fetch(s_parts.network ? "RUBIZH:LobTitleNet" : "RUBIZH:LobTitle"), TITLE, 32.0f, 40.0f, 32.0f, 700.0f, 44.0f, -1, rgb(TEXT));
@@ -482,7 +485,7 @@ void UALobby_close()
 {
 	// the windows themselves go with their screen
 	s_frame = nullptr;
-	s_game = nullptr;
+	s_me = -1;
 	s_mine = -1;
 	s_rowH = 0.0f;
 	s_keep.clear();
@@ -537,7 +540,16 @@ Bool UALobby_update( GameInfo *game, const UALobbyParts& parts )
 	if (!UAStyle_on() || !strstr(map.str(), "ua rubizh 2"))
 		return FALSE;
 	s_parts = parts;
-	s_game = game;
+	s_me = game->getLocalSlotNum();
+	for (Int i = 0; i < MAX_SLOTS; ++i)
+	{
+		const GameSlot *slot = game->getConstSlot(i);
+		s_seen[i].taken = slot && slot->isOccupied();
+		s_seen[i].person = slot && slot->isHuman();
+		s_seen[i].ready = slot && slot->isAccepted();
+		s_seen[i].seated = isSeated(slot);
+		s_seen[i].name = slot ? const_cast<GameSlot *>(slot)->getName() : UnicodeString::TheEmptyString;
+	}
 	if (!s_frame)
 		create(parts);
 
