@@ -49,7 +49,7 @@
 
 namespace
 {
-	enum { SHOP_ITEMS = 8, AF_ROWS = 6, AF_TILES = 4, AF_COLUMNS = 3 };
+	enum { SHOP_ITEMS = 8, AF_ROWS = 7, AF_TILES = 4, AF_COLUMNS = 3 };
 	const Real SHOP_LIFT = 72.0f;	// the shop panel stands above the money block
 	const char *SHOP_OBJECT = "UA_RubizhHoldBeacon";
 	const char *SHOP_SET = "UA_ShopPanelCommandSet";
@@ -1409,7 +1409,7 @@ Bool UAHud_isElite( const Object *obj )
 {
 	if (!obj || !obj->getTeam() || strcmp(obj->getTeam()->getName().str(), "teamCAF") != 0)
 		return FALSE;
-	return !obj->isKindOf(KINDOF_STRUCTURE) || strcmp(obj->getTemplate()->getName().str(), "UA_AfPillbox") == 0;
+	return !obj->isKindOf(KINDOF_STRUCTURE) || strcmp(obj->getTemplate()->getName().str(), "UA_AfPillbox") == 0 || strcmp(obj->getTemplate()->getName().str(), "UA_AfSam") == 0;
 }
 
 const Image *UAHud_sideImage( const Image *image, const Object *owner )

@@ -3257,6 +3257,7 @@ void W3DRoadBuffer::updateLighting()
 		m_roads[curRoad].updateSegLighting();
 	}
 	m_updateBuffers = true;
+	m_lightChanged = true;
 }
 
 //=============================================================================
@@ -3322,9 +3323,11 @@ void W3DRoadBuffer::drawRoads(CameraClass * camera, TextureClass *cloudTexture, 
 
 	Bool loadBuffers = false;
 	if (m_updateBuffers) {
-		if (visibilityChanged(bounds)) {
+		// UA build: new light has to reach the roads also while the camera stands still
+		if (visibilityChanged(bounds) || m_lightChanged) {
 			loadBuffers = true;
 		}
+		m_lightChanged = false;
 	}
 	m_updateBuffers = false;
 

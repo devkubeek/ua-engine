@@ -22,6 +22,12 @@
 #include "Common/ThingTemplate.h"
 #include "GameNetwork/GameInfo.h"
 #include "GameLogic/Object.h"
+#include "Common/ThingFactory.h"
+#include "GameLogic/TerrainLogic.h"
+#include "GameLogic/AI.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/BodyModule.h"
+#include "GameLogic/Weapon.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/ScriptEngine.h"
@@ -192,6 +198,53 @@ void UASelfTest_update()
 				for (Int k = 0; k < MAX_SLOTS; ++k)
 					if (TheSkirmishGameInfo->getSlot(k) && TheSkirmishGameInfo->getSlot(k)->isAI())
 						TheSkirmishGameInfo->getSlot(k)->setPlayerTemplate(i);
+	}
+	else if (what == "spawn")			// name x y: for the player at this computer
+	{
+		std::string name;
+		line >> name >> x >> y;
+		const ThingTemplate *t = TheThingFactory->findTemplate(AsciiString(name.c_str()));
+		Object *o = t ? TheThingFactory->newObject(t, ThePlayerList->getLocalPlayer()->getDefaultTeam()) : nullptr;
+		Coord3D at;
+		at.set(x, y, TheTerrainLogic->getGroundHeight(x, y));
+		if (o)
+			o->setPosition(&at);
+	}
+	else if (what == "attack")			// name of his, name of the target: every one of his shoots at the nearest one
+	{
+		std::string mine, foe;
+		line >> mine >> foe;
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+		{
+			if (o->getControllingPlayer() != ThePlayerList->getLocalPlayer() || o->getTemplate()->getName() != mine.c_str() || !o->getAIUpdateInterface())
+				continue;
+			Object *best = nullptr;
+			Real bestGap = 1e12f;
+			for (Object *t = TheGameLogic->getFirstObject(); t; t = t->getNextObject())
+			{
+				const Real dx = t->getPosition()->x - o->getPosition()->x, dy = t->getPosition()->y - o->getPosition()->y;
+				if (t->getTemplate()->getName() == foe.c_str() && !t->isEffectivelyDead() && dx * dx + dy * dy < bestGap)
+				{
+					best = t;
+					bestGap = dx * dx + dy * dy;
+				}
+			}
+			if (best)
+				o->getAIUpdateInterface()->aiAttackObject(best, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
+		}
+	}
+	else if (what == "who")				// where are they, how are they
+	{
+		std::string name;
+		line >> name;
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+			if (o->getTemplate()->getName() == name.c_str())
+			{
+				const AIUpdateInterface *ai = o->getAIUpdateInterface();
+				const Object *v = ai ? ai->getCurrentVictim() : nullptr;
+				fprintf(stderr, "[SELFTEST] %s at %.0f %.0f %.0f health %.0f victim %s\n", name.c_str(), o->getPosition()->x, o->getPosition()->y, o->getPosition()->z,
+					o->getBodyModule()->getHealth(), v ? v->getTemplate()->getName().str() : "-");
+			}
 	}
 	else if (what == "count")			// what every player owns
 	{

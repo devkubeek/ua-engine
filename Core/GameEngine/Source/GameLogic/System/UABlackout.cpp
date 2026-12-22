@@ -8,6 +8,7 @@
 #include "Common/PlayerList.h"
 #include "Common/RandomValue.h"
 #include "Common/SpecialPower.h"
+#include "Common/ThingTemplate.h"
 #include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
 #include "GameClient/UAWeather.h"
@@ -19,13 +20,36 @@
 
 namespace
 {
-	enum { SECONDS = 10, MISS_PERCENT = 50, BOT_HURT = 3 };
+	enum { SECONDS = 20, MISS_PERCENT = 50, BOT_HURT = 3 };
 	const UnsignedInt BOT_LOOK = 2 * LOGICFRAMES_PER_SECOND, BOT_RECENT = 3 * LOGICFRAMES_PER_SECOND;
 
 	// the bases of UA Rubizh 2 (mapgen/base_layout.py), the East one is the mirror of the West one
 	const Real MAP_SIDE = 4600.0f, BASE_Y = 2234.0f, BASE_RX = 975.0f, BASE_RY = 1008.0f;
 
 	UnsignedInt s_until[3] = {};
+	struct Fort { Coord3D pos; Int side; };
+	std::vector<Fort> s_forts;				///< trenches and checkpoints of the lanes: they go dark together with the base
+	const Real FORT_REACH = 140.0f;
+	const UnsignedInt FORT_LOOK = LOGICFRAMES_PER_SECOND;
+
+	void lookForForts()
+	{
+		s_forts.clear();
+		for (const Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		{
+			if (!obj->isKindOf(KINDOF_STRUCTURE) || obj->isEffectivelyDead())
+				continue;
+			const char *name = obj->getTemplate()->getName().str();
+			if (strncmp(name, "UA_RubizhFort", 13) != 0 && strncmp(name, "UA_RubizhGateFort", 17) != 0 && strcmp(name, "UA_RubizhPost") != 0)
+				continue;
+			Fort f;
+			f.pos = *obj->getPosition();
+			f.side = UAHud_sideOfObject(obj);
+			if (f.side != 0)
+				s_forts.push_back(f);
+		}
+	}
+
 	Int s_night[3] = { -1, -1, -1 };		///< the night in which the side used it
 }
 
@@ -43,7 +67,12 @@ Int UABlackout_baseAt( const Coord3D *pos )
 {
 	const Bool west = pos->x < MAP_SIDE * 0.5f;
 	const Real x = (west ? pos->x : MAP_SIDE - pos->x) / BASE_RX, y = ((west ? pos->y : MAP_SIDE - pos->y) - BASE_Y) / BASE_RY;
-	return x * x + y * y < 1.0f ? (west ? 1 : 2) : 0;
+	if (x * x + y * y < 1.0f)
+		return west ? 1 : 2;
+	for (const Fort& f : s_forts)
+		if ((f.pos.x - pos->x) * (f.pos.x - pos->x) + (f.pos.y - pos->y) * (f.pos.y - pos->y) < FORT_REACH * FORT_REACH)
+			return f.side;
+	return 0;
 }
 
 UABlackoutState UABlackout_state( const Player *player )
@@ -76,7 +105,7 @@ void UABlackout_use( Player *player )
 	const Int mine = UAHud_side(ThePlayerList->getLocalPlayer());
 	UnicodeString t;
 	if (mine == 0 || side == mine)
-		t.format(L"%ls: \u043d\u0456\u0447\u043d\u0435 \u043c\u0430\u0441\u043a\u0443\u0432\u0430\u043d\u043d\u044f, \u0431\u0430\u0437\u0430 \u0431\u0435\u0437 \u0441\u0432\u0456\u0442\u043b\u0430 %d \u0441", player->getPlayerDisplayName().str(), (Int)SECONDS);
+		t.format(L"%ls: \u043d\u0456\u0447\u043d\u0435 \u043c\u0430\u0441\u043a\u0443\u0432\u0430\u043d\u043d\u044f, \u0431\u0430\u0437\u0430 \u0439 \u043e\u043a\u043e\u043f\u0438 \u0431\u0435\u0437 \u0441\u0432\u0456\u0442\u043b\u0430 %d \u0441", player->getPlayerDisplayName().str(), (Int)SECONDS);
 	else
 		t = UnicodeString(L"\u0412\u043e\u0440\u043e\u0436\u0430 \u0431\u0430\u0437\u0430 \u0432\u0438\u043c\u043a\u043d\u0443\u043b\u0430 \u0441\u0432\u0456\u0442\u043b\u043e: \u043f\u043e\u043b\u043e\u0432\u0438\u043d\u0430 \u043f\u043e\u0441\u0442\u0440\u0456\u043b\u0456\u0432 \u043c\u0438\u043c\u043e");
 	UAFeed_say(mine == 0 ? UAFEED_NOTE : side == mine ? UAFEED_GOOD : UAFEED_BAD, TRUE, t);
@@ -110,6 +139,7 @@ void UABlackout_logicUpdate()
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	if (frame < 5)
 	{
+		s_forts.clear();
 		for (Int i = 0; i < 3; ++i)
 		{
 			s_until[i] = 0;
@@ -117,6 +147,8 @@ void UABlackout_logicUpdate()
 		}
 		return;
 	}
+	if (frame % FORT_LOOK == 0 || s_forts.empty())
+		lookForForts();
 	if (frame % BOT_LOOK != 0 || UAWeather_night() < 0)
 		return;
 
