@@ -133,6 +133,38 @@ namespace
 		return line(key, text, kind, size, left() + px(x), top() + px(y), px(w), px(h), align, c, wrap ? px(w) : 0);
 	}
 
+	// a few lines of text, broken between the words (the word wrap of the game indents all but the first line)
+	void paragraph( const UnicodeString& text, Real size, Real x, Real y, Real w, Color c )
+	{
+		DisplayString *&d = s_texts["measure"];
+		if (!d)
+			d = TheDisplayStringManager->newDisplayString();
+		if (GameFont *f = font(BODY, size))
+			d->setFont(f);
+		UnicodeString rest = text, row, word;
+		Int number = 0;
+		while (rest.nextToken(&word) || !row.isEmpty())
+		{
+			UnicodeString longer = row;
+			if (!row.isEmpty())
+				longer.concat(L" ");
+			longer.concat(word);
+			d->setText(longer);
+			const Bool last = word.isEmpty();
+			if (last || (!row.isEmpty() && d->getWidth() > px(w)))
+			{
+				char key[16];
+				snprintf(key, sizeof(key), "row%d", number);
+				lineAt(key, row, BODY, size, x, y + number * size * 1.5f, w, 0.0f, -1, c);
+				++number;
+				row = word;
+			}
+			else
+				row = longer;
+			word.clear();
+		}
+	}
+
 	// filled box with a border and slightly cut corners
 	void box( Int x, Int y, Int w, Int h, Color fill, Color edge )
 	{
@@ -318,7 +350,7 @@ namespace
 		drawPanel(0);
 		drawPanel(1);
 		if (!s_parts.network)
-			lineAt("info", TheGameText->fetch("RUBIZH:LobInfo"), BODY, 15.0f, MAP_X, PANEL_Y + MAP_W + 14.0f, MAP_W, 0.0f, -1, rgb(MUTED), TRUE);
+			paragraph(TheGameText->fetch("RUBIZH:LobInfo"), 15.0f, MAP_X, PANEL_Y + MAP_W + 14.0f, MAP_W, rgb(MUTED));
 		const Real h = s_parts.network ? 36.0f : 44.0f;
 		lineAt("cash", TheGameText->fetch("RUBIZH:LobCash"), BODY, 15.0f, s_parts.network ? 40.0f : 275.0f, s_foot, 60.0f, h, -1, rgb(MUTED));
 		if (!s_parts.network)
@@ -574,7 +606,7 @@ Bool UALobby_update( GameInfo *game, const UALobbyParts& parts )
 			continue;
 		s_slotIn[seat] = i;
 		const Bool mine = i == game->getLocalSlotNum(), taken = slot->isOccupied(), person = slot->isHuman();
-		const Real x = (seat < SIDE ? WEST_X : EAST_X) + 19.0f, y = rowY(seat) + (net ? 7.0f : taken ? 30.0f : 52.0f), h = net ? 34.0f : 44.0f;
+		const Real x = (seat < SIDE ? WEST_X : EAST_X) + 19.0f, y = rowY(seat) + (taken ? (net ? 7.0f : 30.0f) : (net ? 25.0f : 52.0f)), h = net ? 34.0f : 44.0f;
 		GameWindow *who = parts.player[i] ? parts.player[i] : (i == 0 ? parts.name : nullptr);
 		place(who, x, y, mine && i == 0 ? 402.0f : 285.0f, h);
 		place(s_sit[seat], x + 295.0f, y, 107.0f, h, !person && mayMove);
