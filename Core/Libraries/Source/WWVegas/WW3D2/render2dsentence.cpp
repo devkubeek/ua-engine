@@ -40,6 +40,8 @@
 #include "dx8wrapper.h"
 #include "PlatformPaths.h"
 
+UAFontSource g_UAFontSource = nullptr;
+
 
 ////////////////////////////////////////////////////////////////////////////////////
 //	Local constants
@@ -1780,6 +1782,21 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 	}
 #endif
 
+	// UA build: a font that comes with the mod
+	const unsigned char *ua_data = nullptr;
+	int ua_size = 0;
+	if (g_UAFontSource != nullptr && g_UAFontSource( font_name, &ua_data, &ua_size )) {
+		static const unsigned char *registered[8] = { nullptr };
+		for (int i = 0; i < 8 && registered[i] != ua_data; ++i) {
+			if (registered[i] == nullptr) {
+				DWORD count = 0;
+				registered[i] = ua_data;
+				::AddFontMemResourceEx( (void *)ua_data, ua_size, nullptr, &count );
+				break;
+			}
+		}
+	}
+
 	//
 	//	Calculate the height of the font in logical units
 	//
@@ -2222,7 +2239,11 @@ FontCharsClass::Create_Freetype_Font (const char *font_name)
 	//
 	//	Locate the font file using Fontconfig
 	//
-	const char *font_path = Locate_Font_FontConfig( font_name );
+	// UA build: a font that comes with the mod is read from memory
+	const unsigned char *ua_data = nullptr;
+	int ua_size = 0;
+	const bool from_mod = g_UAFontSource != nullptr && g_UAFontSource( font_name, &ua_data, &ua_size );
+	const char *font_path = from_mod ? font_name : Locate_Font_FontConfig( font_name );
 	if ( font_path == nullptr ) {
 		FT_Done_FreeType( FTLibrary );
 		FTLibrary = nullptr;
@@ -2232,7 +2253,10 @@ FontCharsClass::Create_Freetype_Font (const char *font_name)
 	//
 	//	Load the font face
 	//
-	error = FT_New_Face( FTLibrary, font_path, 0, &FTFace );
+	if ( from_mod )
+		error = FT_New_Memory_Face( FTLibrary, ua_data, ua_size, 0, &FTFace );
+	else
+		error = FT_New_Face( FTLibrary, font_path, 0, &FTFace );
 	if ( error != 0 ) {
 		FT_Done_FreeType( FTLibrary );
 		FTLibrary = nullptr;

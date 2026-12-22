@@ -97,6 +97,10 @@ public:
 };
 
 
+// UA build: gives the file of a font that comes with the mod; the data stays in memory
+typedef bool (*UAFontSource)( const char *name, const unsigned char **data, int *size );
+extern UAFontSource g_UAFontSource;
+
 class FontCharsClass : public RefCountClass
 {
 	W3DMPO_CODE(FontCharsClass)

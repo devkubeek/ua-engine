@@ -55,6 +55,10 @@
 #include "WW3D2/assetmgr.h"
 #include "WW3D2/render2dsentence.h"
 #include "GameClient/GlobalLanguage.h"
+#include "Common/FileSystem.h"
+#include "Common/file.h"
+#include <map>
+#include <string>
 
 namespace
 {
@@ -183,6 +187,30 @@ FontCharsClass *LoadBrandFallbackFont(Int size, Bool bold, const char *base_name
 // PRIVATE FUNCTIONS //////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 
+// UA build: fonts of the mod, Data/Fonts/UA*.ttf. Read once, they stay in memory
+static bool uaFontFile( const char *name, const unsigned char **data, int *size )
+{
+	static std::map<std::string, std::pair<const unsigned char *, int> > s_fonts;
+	if (strncmp(name, "UA", 2) != 0 || !TheFileSystem)
+		return false;
+	std::map<std::string, std::pair<const unsigned char *, int> >::iterator it = s_fonts.find(name);
+	if (it == s_fonts.end())
+	{
+		std::pair<const unsigned char *, int> font(nullptr, 0);
+		AsciiString path;
+		path.format("Data\\Fonts\\%s.ttf", name);
+		if (File *file = TheFileSystem->openFile(path.str(), File::READ | File::BINARY))
+		{
+			font.second = file->size();
+			font.first = (const unsigned char *)file->readEntireAndClose();
+		}
+		it = s_fonts.insert(std::make_pair(std::string(name), font)).first;
+	}
+	*data = it->second.first;
+	*size = it->second.second;
+	return *data != nullptr && *size > 0;
+}
+
 // W3DFontLibrary::loadFontData ===============================================
 /** Load a font */
 //=============================================================================
@@ -195,6 +223,8 @@ Bool W3DFontLibrary::loadFontData( GameFont *font )
 	const char* name = font->nameString.str();
 	const Int size = font->pointSize;
 	const Bool bold = font->bold;
+
+	g_UAFontSource = uaFontFile;		// UA build
 
 	// get the font data from the asset manager
 	FontCharsClass *fontChar = WW3DAssetManager::Get_Instance()->Get_FontChars( name, size, bold );
