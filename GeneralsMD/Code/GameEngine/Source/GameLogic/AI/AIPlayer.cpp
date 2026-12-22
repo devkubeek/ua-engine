@@ -1912,6 +1912,9 @@ void AIPlayer::buildSpecificAIBuilding(const AsciiString &thingName)
 // ------------------------------------------------------------------------------------------------
 Bool AIPlayer::buildUpgrade(const AsciiString &upgrade)
 {
+	if (!UAOtaman::maySpend(*this, 1500))
+		return false;	// UA build: saves for something larger
+
 	const UpgradeTemplate *curUpgrade = TheUpgradeCenter->findUpgrade(upgrade);
 	if (curUpgrade==nullptr) {
 		AsciiString msg = "Upgrade ";

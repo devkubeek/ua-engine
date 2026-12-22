@@ -30,6 +30,7 @@
 #include "GameLogic/UABlackout.h"
 #include "GameLogic/UAAirfield.h"
 #include "GameLogic/UADroneExport.h"
+#include "GameLogic/UAOtaman.h"
 #include "GameLogic/UASuperReset.h"
 
 namespace
@@ -74,6 +75,7 @@ void UAWeather_logicUpdate()
 	UASuperReset_logicUpdate();
 	UAAirfield_logicUpdate();
 	UADroneExport_logicUpdate();
+	UAOtaman::logicUpdate();
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	s_on = TheScriptEngine && TheScriptEngine->getCounter("RzA6Clock") != nullptr;
 	s_night = s_on && nightAt(frame);

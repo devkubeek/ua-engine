@@ -11,6 +11,8 @@
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/UADroneExport.h"
+#include "GameLogic/AIPlayer.h"
+#include "GameLogic/UAOtaman.h"
 
 namespace
 {
@@ -52,7 +54,7 @@ void UADroneExport_logicUpdate()
 			const UpgradeTemplate *u = TheUpgradeCenter->findUpgrade(k.upgrade);
 			if (!u || obj->hasUpgrade(u))
 				continue;
-			if ((Int)p->getMoney()->countMoney() >= u->calcCostToBuild(p) + SPARE)
+			if ((Int)p->getMoney()->countMoney() >= u->calcCostToBuild(p) + SPARE && (!p->uaGetAI() || UAOtaman::maySpend(*p->uaGetAI(), u->calcCostToBuild(p))))
 				shop->queueUpgrade(u);
 			break;
 		}

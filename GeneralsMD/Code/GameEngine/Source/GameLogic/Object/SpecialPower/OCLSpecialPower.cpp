@@ -37,6 +37,8 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/ScriptEngine.h"
+#include "GameClient/UASelfTest.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/Module/OCLSpecialPower.h"
 #include "Common/Money.h"
@@ -164,6 +166,25 @@ OCLSpecialPower::~OCLSpecialPower()
 }
 
 //-------------------------------------------------------------------------------------------------
+// UA build: the bases of the Rubizh map lie at the edge of it, so a transport plane appeared in the sky right over the base
+// and had to turn round first. It comes along the own edge of the map from the north or the south now, with room to fly straight.
+static void uaFlyInFromAfar( Coord3D *from, const Coord3D *to )
+{
+	const Real ENOUGH = 1300.0f, OUTSIDE = 330.0f;
+	if (TheScriptEngine == nullptr || TheScriptEngine->getCounter("RzA6Clock") == nullptr || sqr(from->x - to->x) + sqr(from->y - to->y) > sqr(ENOUGH))
+		return;
+	Region3D map;
+	TheTerrainLogic->getExtent(&map);
+	const Real down = to->y - map.lo.y, up = map.hi.y - to->y;
+	const Bool south = down >= ENOUGH && (down <= up || up < ENOUGH);
+	from->x = to->x;
+	from->y = south ? map.lo.y - OUTSIDE : map.hi.y + OUTSIDE;
+	from->z = TheTerrainLogic->getGroundHeight(to->x, south ? map.lo.y : map.hi.y);
+	if (UASelfTest_on())
+		fprintf(stderr, "[OTAMAN] plane from %.0f %.0f to %.0f %.0f\n", from->x, from->y, to->x, to->y);
+}
+
+//-------------------------------------------------------------------------------------------------
 /** Execute the power */
 //-------------------------------------------------------------------------------------------------
 void OCLSpecialPower::doSpecialPowerAtLocation( const Coord3D *loc, Real angle, UnsignedInt commandOptions )
@@ -244,10 +265,12 @@ void OCLSpecialPower::doSpecialPowerAtLocation( const Coord3D *loc, Real angle, 
 	{
 		case CREATE_AT_EDGE_NEAR_SOURCE:
 			creationCoord = TheTerrainLogic->findClosestEdgePoint( getObject()->getPosition() );
+			uaFlyInFromAfar(&creationCoord, &targetCoord);
 			ObjectCreationList::create( ocl, getObject(), &creationCoord, &targetCoord, angle );
 			break;
 		case CREATE_AT_EDGE_NEAR_TARGET:
 			creationCoord = TheTerrainLogic->findClosestEdgePoint(&targetCoord);
+			uaFlyInFromAfar(&creationCoord, &targetCoord);
 			ObjectCreationList::create( ocl, getObject(), &creationCoord, &targetCoord, angle );
 			break;
 		case CREATE_AT_EDGE_FARTHEST_FROM_TARGET:

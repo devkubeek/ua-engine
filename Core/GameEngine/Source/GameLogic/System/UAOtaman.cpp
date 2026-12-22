@@ -85,7 +85,7 @@ namespace
 	std::vector<Seen> s_seen;
 	std::vector<Coord3D> s_road[3][LANES];			///< side, lane: from the own gate to the HQ of the enemy
 	UnsignedInt s_seenFrame = 0, s_lastFrame = 0;
-	std::map<ObjectID, UnsignedInt> s_taken;		///< crates somebody goes to
+	std::map<UnsignedInt, UnsignedInt> s_taken;		///< crate and side: somebody goes there till this frame
 	Int s_middle[LANES] = {};
 
 	Int counter( const char *name )
@@ -388,37 +388,43 @@ namespace
 		return best;
 	}
 
-	void crates( Int me, Int side, const std::vector<Object *>& army )
+	/// crates: of every side one unit of its bots goes for each of them, the one that is there first
+	void crates()
 	{
 		const UnsignedInt frame = TheGameLogic->getFrame();
-		if (frame % (2 * SECOND) >= LOOK || army.empty())
-			return;
 		for (Object *c = TheGameLogic->getFirstObject(); c; c = c->getNextObject())
 		{
-			if (!c->isKindOf(KINDOF_CRATE) || c->isEffectivelyDead())
+			if (!c->isKindOf(KINDOF_CRATE) || c->isDestroyed())
 				continue;
 			const char *name = c->getTemplate()->getName().str();
 			if (strncmp(name, "UA_Drop", 7) != 0 && strncmp(name, "UA_AfCrate", 10) != 0)
 				continue;
-			const auto t = s_taken.find(c->getID());
-			if (t != s_taken.end() && frame < t->second)
-				continue;
-			Object *best = nullptr;
-			Real most = 2400.0f;
-			for (Object *u : army)
+			for (Int side = 1; side <= 2; ++side)
 			{
-				const Real d = gap(*u->getPosition(), *c->getPosition());
-				if (d < most && hurt(u) > 0.4f && range(u) < 300.0f)
+				UnsignedInt& busy = s_taken[(UnsignedInt)c->getID() * 2u + (side - 1)];
+				if (frame < busy && busy <= frame + 60 * SECOND)
+					continue;
+				Object *best = nullptr;
+				Real most = 2300.0f;
+				for (const Seen& s : s_seen)
 				{
-					most = d;
-					best = u;
+					if (!s.man || s.side != side || s.owner->getPlayerType() != PLAYER_COMPUTER || !s.obj->isMobile() || s.obj->isKindOf(KINDOF_AIRCRAFT)
+						|| !s.obj->getAIUpdateInterface() || hurt(s.obj) < 0.4f || range(s.obj) >= 300.0f)
+						continue;
+					const Real d = gap(s.at, *c->getPosition()) * (s.obj->isKindOf(KINDOF_INFANTRY) ? 2.0f : 1.0f);
+					if (d < most)
+					{
+						most = d;
+						best = s.obj;
+					}
 				}
+				if (!best)
+					continue;
+				busy = frame + 50 * SECOND;
+				s_bots[best->getControllingPlayer()->getPlayerIndex()].orders[best->getID()] = Order{ *c->getPosition(), busy, c->getID() };		// left alone till then
+				best->getAIUpdateInterface()->aiMoveToPosition(c->getPosition(), CMD_FROM_AI);
+				note(best->getControllingPlayer()->getPlayerIndex(), "sends one for a crate, distance", most);
 			}
-			if (!best || !best->getAIUpdateInterface())
-				continue;
-			s_taken[c->getID()] = frame + 20 * SECOND;
-			s_bots[me].orders[best->getID()] = Order{ *c->getPosition(), frame + 12 * SECOND, c->getID() };		// left alone till then
-			best->getAIUpdateInterface()->aiMoveToPosition(c->getPosition(), CMD_FROM_AI);
 		}
 	}
 
@@ -569,7 +575,11 @@ namespace
 		{
 			const auto it = bot.orders.find(u->getID());
 			if (it != bot.orders.end() && it->second.frame > frame)
-				continue;			// on the way to a crate
+			{
+				if (TheGameLogic->findObjectByID(it->second.foe))
+					continue;			// on the way to a crate
+				bot.orders.erase(it);		// it is taken
+			}
 			if (repair(bot, u, shops))
 				continue;
 			men.push_back(u);
@@ -748,7 +758,7 @@ namespace
 		s_plots.clear();
 		if (frame > 60 * SECOND)
 			return;				// a loaded game: the bases stand already
-		// the largest one first, far from the middle of the base; the others where they fit
+		// the largest one first
 		static const char *const KEEP[] = { "UA_Flamingo", "Ukraine_NewsTent", "Ukraine_DonationBin" };
 		for (const char *name : KEEP)
 			for (Int k = 0; k < ThePlayerList->getPlayerCount(); ++k)
@@ -760,32 +770,44 @@ namespace
 				const Object *home = UAOtaman::home(p);
 				if (!plan || !home)
 					continue;
-				const Bool large = name == KEEP[0];
-				const Real step = 30.0f;
+				// deep in the base, away from the gates and the trenches, not in the yard of a neighbour
+				const Bool large = name == KEEP[0], west = home->getPosition()->x < 2300.0f;
+				const Real step = 60.0f, side = 720.0f;
 				Bool found = FALSE;
-				for (Int n = 0; n < 18 && !found; ++n)
-				{
-					const Int ring = large ? 20 - n : 4 + n;
-					const Real r = ring * step;
-					for (Int turn = 0; turn < 2 && !found; ++turn)
-						for (Int side = 0; side < 4 && !found; ++side)
-							for (Real t = -r; t < r && !found; t += step)
-							{
-								Plot q;
-								q.plan = plan;
-								q.owner = k;
-								q.angle = plan->getPlacementViewAngle() + (turn ? PI / 2 : 0.0f);
-								q.reach = plan->getTemplateGeometryInfo().getMajorRadius() + 14.0f;
-								q.at.x = home->getPosition()->x + (side == 0 ? t : side == 1 ? r : side == 2 ? -t : -r);
-								q.at.y = home->getPosition()->y + (side == 0 ? -r : side == 1 ? t : side == 2 ? r : -t);
-								q.at.z = TheTerrainLogic->getGroundHeight(q.at.x, q.at.y);
-								if (onPlot(q.at, plan, k) || TheBuildAssistant->isLocationLegalToBuild(&q.at, plan, q.angle,
-										BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP, nullptr, p) != LBC_OK)
-									continue;
-								s_plots.push_back(q);
-								found = TRUE;
-							}
-				}
+				Real least = 1e9f;
+				Plot pick;
+				for (Int turn = 0; turn < 2; ++turn)
+					for (Real dx = -side; dx <= side; dx += step)
+						for (Real dy = -side; dy <= side; dy += step)
+						{
+							Plot q;
+							q.plan = plan;
+							q.owner = k;
+							q.angle = plan->getPlacementViewAngle() + (turn ? PI / 2 : 0.0f);
+							q.reach = plan->getTemplateGeometryInfo().getMajorRadius() + 14.0f;
+							q.at.x = home->getPosition()->x + dx;
+							q.at.y = home->getPosition()->y + dy;
+							const Real front = west ? q.at.x : 4600.0f - q.at.x;
+							const Real cost = 1.6f * front + (large ? 0.25f : 0.8f) * sqrtf(dx * dx + dy * dy);
+							if (cost >= least || onPlot(q.at, plan, k))
+								continue;
+							Bool foreign = FALSE;
+							for (Int o = 0; o < ThePlayerList->getPlayerCount() && !foreign; ++o)
+								if (o != k && ThePlayerList->getNthPlayer(o)->getPlayerTemplate() && ThePlayerList->getNthPlayer(o)->getPlayerTemplate()->isPlayableSide())
+									if (const Object *his = UAOtaman::home(ThePlayerList->getNthPlayer(o)))
+										foreign = gap(*his->getPosition(), q.at) < q.reach + 130.0f;
+							if (foreign)
+								continue;
+							q.at.z = TheTerrainLogic->getGroundHeight(q.at.x, q.at.y);
+							if (TheBuildAssistant->isLocationLegalToBuild(&q.at, plan, q.angle,
+									BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP, nullptr, p) != LBC_OK)
+								continue;
+							pick = q;
+							least = cost;
+							found = TRUE;
+						}
+				if (found)
+					s_plots.push_back(pick);
 				if (UASelfTest_on())
 					fprintf(stderr, "[OTAMAN]    0 s player %d keeps a place for %s: %d at %.0f %.0f\n", k, name, (Int)found, found ? s_plots.back().at.x : 0.0f, found ? s_plots.back().at.y : 0.0f);
 			}
@@ -889,6 +911,8 @@ Bool UAOtaman::roomFor( AIPlayer& ai, const ThingTemplate *plan )
 		}
 	if (!cap)
 		return same < (super ? 14 : 7);
+	if (same > 0 && !maySpend(ai, plan->calcCostToBuild(ai.m_player)))
+		return FALSE;
 	if (!core && TheGameLogic->getFrame() < 6 * 60 * SECOND && same >= (strcmp(cap->name, "UkraineStealthOutpost") == 0 ? 3 : strcmp(cap->name, "Chem_GLASupplyStash") == 0 ? 1 : 0))
 		return FALSE;
 	return same < (super ? cap->most : cap->first);
@@ -913,6 +937,41 @@ Bool UAOtaman::savesForSuper( AIPlayer& ai )
 		if (obj->getControllingPlayer() == p && obj->getTemplate() == plan && !obj->isEffectivelyDead())
 			return FALSE;
 	return TRUE;
+}
+
+/// money that must stay untouched now
+Int UAOtaman::reserve( AIPlayer& ai )
+{
+	Player *p = ai.m_player;
+	if (!ourMap() || !p->getPlayerTemplate() || p->getPlayerTemplate()->getName() != "FactionGLAToxinGeneral")
+		return 0;
+	const UnsignedInt minute = TheGameLogic->getFrame() / (60 * SECOND);
+	if (minute >= 2 && (minute - 2) % 8 < 5)
+	{
+		const ThingTemplate *plan = TheThingFactory->findTemplate("Ukraine_NewsTent");
+		if (plan && p->canBuild(plan))			// one at most: it can be built, so there is none
+			return plan->calcCostToBuild(p);
+	}
+	return savesForSuper(ai) ? 5000 : 0;
+}
+
+Bool UAOtaman::maySpend( AIPlayer& ai, Int cost )
+{
+	const Int keep = reserve(ai);
+	if (keep == 0)
+		return TRUE;
+	if ((Int)ai.m_player->getMoney()->countMoney() >= cost + keep)
+		return TRUE;
+	Int army = 0;					// never without any army
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		if (obj->getControllingPlayer() == ai.m_player && obj->isKindOf(KINDOF_CAN_ATTACK) && !obj->isKindOf(KINDOF_STRUCTURE) && !obj->isContained() && !obj->isEffectivelyDead())
+			++army;
+	return army < 8;
+}
+
+Bool UAOtaman::mayTrain( AIPlayer& ai, const ThingTemplate *what )
+{
+	return !what || what->isKindOf(KINDOF_DOZER) || what->isKindOf(KINDOF_HARVESTER) || maySpend(ai, what->calcCostToBuild(ai.m_player));
 }
 
 /// the other bots: TRUE = no new teams now
@@ -1054,8 +1113,7 @@ void UAOtaman::train( AIPlayer& ai )
 	Int saving = 0;			// for the next building of the core, once there is a little army
 	if (p->getPlayerTemplate() && p->getPlayerTemplate()->getName() == "FactionGLAToxinGeneral" && army + inside >= 6 + 2 * minutes)
 		saving = factories == 0 ? 2100 : !exportStands ? 2900 : 0;
-	if (saving == 0 && army >= 8 && savesForSuper(ai))
-		saving = 5000;
+	saving = max(saving, army >= 8 ? reserve(ai) : 0);
 	if (army >= 50)
 		return;
 	for (Object *shop : shops)
@@ -1120,14 +1178,27 @@ void UAOtaman::train( AIPlayer& ai )
 	}
 }
 
+void UAOtaman::logicUpdate()
+{
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (frame < s_lastFrame || frame < 3)
+		forget();
+	s_lastFrame = frame;
+	if (frame < 30 * SECOND || frame % (2 * SECOND) != LOOK + 4 || !ourMap())
+		return;
+	if (s_road[1][0].empty())
+		readRoads();
+	if (s_road[1][0].size() < 8 || s_road[2][0].size() < 8)
+		return;
+	lookAround();
+	crates();
+}
+
 Bool UAOtaman::update( AIPlayer& ai, ObjectID busyMan )
 {
 	if (!ourMap())
 		return FALSE;
 	const UnsignedInt frame = TheGameLogic->getFrame();
-	if (frame < s_lastFrame || frame < 3)
-		forget();
-	s_lastFrame = frame;
 	if (frame < SECOND)
 		return TRUE;
 	if (s_road[1][0].empty())
@@ -1154,7 +1225,6 @@ Bool UAOtaman::update( AIPlayer& ai, ObjectID busyMan )
 	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 		if (obj->getControllingPlayer() == p && obj->isKindOf(KINDOF_REPAIR_PAD) && !obj->isEffectivelyDead() && !obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))
 			shops.push_back(obj);
-	crates(me, side, army);
 	lead(me, side, army, shops);
 	return TRUE;
 }

@@ -336,6 +336,8 @@ void AISkirmishPlayer::onUnitProduced( Object *factory, Object *unit )
  */
 Bool AISkirmishPlayer::startTraining( WorkOrder *order, Bool busyOK, AsciiString teamName)
 {
+	if (!UAOtaman::mayTrain(*this, order->m_thing))
+		return FALSE;	// UA build: the money is for the drone export or the superweapon now
 	Object *factory = findFactory(order->m_thing, busyOK);
 	if( factory )
 	{
