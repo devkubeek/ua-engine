@@ -1692,6 +1692,16 @@ void ScriptActions::doNamedFollowWaypointsExact(const AsciiString& unitName, con
 	aiUpdate->aiFollowWaypointPathExact(way, CMD_FROM_SCRIPT);
 }
 
+// UA build: on the Rubizh map the stock scripts send nearly everybody along the middle road. Every team gets one of the
+// three roads, always the same one, so the enemy comes from different sides.
+static const char *uaApproach( const AsciiString& asked, const Team *team )
+{
+	static const char *const ROADS[3] = { "Center", "Flank", "Backdoor" };
+	if (TheScriptEngine->getCounter("RzA6Clock") == nullptr)
+		return asked.str();
+	return ROADS[((UnsignedInt)team->getID() * 7u + (team->getControllingPlayer() ? (UnsignedInt)team->getControllingPlayer()->getPlayerIndex() : 0u)) % 3u];
+}
+
 //-------------------------------------------------------------------------------------------------
 /** doTeamFollowSkirmishApproachPath */
 //-------------------------------------------------------------------------------------------------
@@ -1739,7 +1749,7 @@ void ScriptActions::doTeamFollowSkirmishApproachPath(const AsciiString& teamName
 	Int mpNdx = enemyPlayer->getMpStartIndex()+1;
 
 	AsciiString pathLabel;
-	pathLabel.format("%s%d", waypointPathLabel.str(), mpNdx);
+	pathLabel.format("%s%d", uaApproach(waypointPathLabel, theTeam), mpNdx);
 	Waypoint *way = TheTerrainLogic->getClosestWaypointOnPath( &pos, pathLabel );
 	if (!way) {
 		return;
@@ -1802,7 +1812,7 @@ void ScriptActions::doTeamMoveToSkirmishApproachPath(const AsciiString& teamName
 	Int mpNdx = enemyPlayer->getMpStartIndex()+1;
 
 	AsciiString pathLabel;
-	pathLabel.format("%s%d", waypointPathLabel.str(), mpNdx);
+	pathLabel.format("%s%d", uaApproach(waypointPathLabel, theTeam), mpNdx);
 	Waypoint *way = TheTerrainLogic->getClosestWaypointOnPath( &pos, pathLabel );
 	if (!way) {
 		return;

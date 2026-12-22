@@ -8,6 +8,7 @@
 #include "Common/RandomValue.h"
 #include "Common/ThingTemplate.h"
 #include "GameClient/UAHud.h"
+#include "GameClient/UASelfTest.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
@@ -100,6 +101,8 @@ namespace
 			d.id = obj->getID();
 			d.until = frame + DROP_LIFE;
 			s_drops.push_back(d);
+			if (UASelfTest_on())
+				fprintf(stderr, "[OTAMAN] %4u s drop %s at %.0f %.0f %.0f\n", frame / LOGICFRAMES_PER_SECOND, obj->getTemplate()->getName().str(), obj->getPosition()->x, obj->getPosition()->y, obj->getPosition()->z);
 		}
 		for (size_t i = 0; i < s_drops.size();)
 		{
@@ -109,6 +112,8 @@ namespace
 				++i;
 				continue;
 			}
+			if (UASelfTest_on())
+				fprintf(stderr, "[OTAMAN] %4u s drop %s\n", frame / LOGICFRAMES_PER_SECOND, obj ? "nobody took it" : "taken");
 			if (obj)
 				TheGameLogic->destroyObject(obj);
 			s_drops.erase(s_drops.begin() + i);

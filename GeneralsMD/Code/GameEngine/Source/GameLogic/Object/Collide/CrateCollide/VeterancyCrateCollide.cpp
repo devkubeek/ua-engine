@@ -32,6 +32,7 @@
 #include "Common/Player.h"
 #include "Common/Xfer.h"
 #include "GameClient/UAFeed.h"
+#include "Common/ThingTemplate.h"
 #include "GameLogic/ExperienceTracker.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
@@ -97,7 +98,8 @@ Bool VeterancyCrateCollide::isValidToExecute( const Object *other ) const
 		return false;
 	}
 
-	if (!et || !et->canGainExpForLevel(levelsToGain))
+	// UA build: the prize of the airfield is for everybody around, also when the one who takes it has the highest rank
+	if (!et->canGainExpForLevel(levelsToGain) && getObject()->getTemplate()->getName() != "UA_AfCrateVet")
 		return false;
 
 	if( d->m_isPilot )
@@ -130,7 +132,7 @@ Bool VeterancyCrateCollide::executeCrateBehavior( Object *other )
  	AIUpdateInterface *ai = (AIUpdateInterface*)getObject()->getAIUpdateInterface();
 	const VeterancyCrateCollideModuleData *md = getVeterancyCrateCollideModuleData();
 
- 	if( !ai || ai->getGoalObject() != other )
+ 	if( md->m_isPilot && (!ai || ai->getGoalObject() != other) )	// UA build: was asked of every crate, so real crates could never be taken
  	{
  		return false;
  	}
@@ -156,7 +158,8 @@ Bool VeterancyCrateCollide::executeCrateBehavior( Object *other )
 		for( Object *potentialObject = iter->first(); potentialObject; potentialObject = iter->next() )
 		{
 			// This function will give just enough exp for the Object to gain a level, if it can
-			potentialObject->getExperienceTracker()->gainExpForLevel( levelsToGain, ( ! md->m_isPilot) );
+			if (potentialObject->getExperienceTracker())
+				potentialObject->getExperienceTracker()->gainExpForLevel( levelsToGain, ( ! md->m_isPilot) );
 		}
 	}
 

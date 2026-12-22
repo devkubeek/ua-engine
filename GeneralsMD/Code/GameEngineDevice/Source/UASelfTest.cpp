@@ -302,6 +302,20 @@ void UASelfTest_update()
 		if (TheSkirmishGameInfo->getSlot(slot))
 			TheSkirmishGameInfo->getSlot(slot)->setState((SlotState)state);
 	}
+	else if (what == "find")			// beginning of a name: look at the first such thing
+	{
+		std::string name;
+		line >> name >> z;
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+			if (strncmp(o->getTemplate()->getName().str(), name.c_str(), name.size()) == 0)
+			{
+				fprintf(stderr, "[SELFTEST] %s at %.0f %.0f\n", o->getTemplate()->getName().str(), o->getPosition()->x, o->getPosition()->y);
+				TheTacticalView->lookAt(o->getPosition());
+				if (z > 0.0f)
+					TheTacticalView->setZoom(z);
+				break;
+			}
+	}
 	else if (what == "slots")
 	{
 		for (Int k = 0; k < MAX_SLOTS; ++k)

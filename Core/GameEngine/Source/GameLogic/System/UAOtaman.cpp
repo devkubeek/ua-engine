@@ -13,6 +13,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
+#include "Common/RandomValue.h"
 #include "Common/Team.h"
 #include "Common/ThingFactory.h"
 #include "Common/ThingTemplate.h"
@@ -73,6 +74,8 @@ namespace
 		Real strength;														///< for the others of the side
 		Int step;
 		const char *does;
+		Int bad, wish;														///< the road where he was beaten; the one he fancies now, to surprise
+		UnsignedInt badUntil, wishUntil, superNext;
 		Real ready, began;												///< value of those at the gathering place; of those who set out
 	};
 	struct Raid { Bool on, inside; UnsignedInt since, next; Real began; Int failed; };
@@ -103,7 +106,7 @@ namespace
 	void forget()
 	{
 		for (Bot& b : s_bots)
-			b = Bot{ NO_LANE, 0, 0, 0, FALSE, {}, {}, {}, 0.0f, 0, "", 0.0f, 0.0f };
+			b = Bot{ NO_LANE, 0, 0, 0, FALSE, {}, {}, {}, 0.0f, 0, "", NO_LANE, NO_LANE, 0, 0, 0, 0.0f, 0.0f };
 		for (Raid& r : s_raid)
 			r = Raid{ FALSE, FALSE, 0, 0, 0.0f, 0 };
 		s_taken.clear();
@@ -364,7 +367,7 @@ namespace
 			for (Int k = 0; k < MAX_PLAYER_COUNT; ++k)
 				if (k != me && s_bots[k].lane == l && UAHud_side(ThePlayerList->getNthPlayer(k)) == side)
 					++others;
-			score[l] = min(3.0f, danger / 2500.0f) + mine.gone * 0.35f + his.gone * 0.6f - others * (TheGameLogic->getFrame() < 8 * 60 * SECOND ? 1.6f : 0.4f) - min(1.5f, help / 4000.0f);
+			score[l] = min(3.0f, danger / 2500.0f) + mine.gone * 0.35f + his.gone * 0.6f - others * (TheGameLogic->getFrame() < 8 * 60 * SECOND ? 1.6f : 0.7f) - min(1.5f, help / 4000.0f);
 			if (his.open)
 			{
 				// the HQ can be hurt only when two checkpoints are gone: then straight to it, before that to the second road
@@ -373,6 +376,10 @@ namespace
 			}
 			if (l == bot.lane)
 				score[l] += 1.2f;
+			if (l == bot.bad && TheGameLogic->getFrame() < bot.badUntil)
+				score[l] -= 2.4f;			// beaten here not long ago: try another road
+			if (l == bot.wish)
+				score[l] += 1.6f;
 		}
 		Int best = 0;
 		for (Int l = 1; l < LANES; ++l)
@@ -397,7 +404,7 @@ namespace
 			if (t != s_taken.end() && frame < t->second)
 				continue;
 			Object *best = nullptr;
-			Real most = 1500.0f;
+			Real most = 2400.0f;
 			for (Object *u : army)
 			{
 				const Real d = gap(*u->getPosition(), *c->getPosition());
@@ -518,7 +525,14 @@ namespace
 
 		if (bot.lane == NO_LANE || frame - bot.laneSince > 20 * SECOND)
 		{
-			const Int l = chooseLane(me, side);
+			if (frame > bot.wishUntil)
+			{
+				bot.wish = GameLogicRandomValue(0, LANES - 1);
+				bot.wishUntil = frame + GameLogicRandomValue(150, 300) * SECOND;
+			}
+			const Int l = bot.push ? bot.lane : chooseLane(me, side);		// nobody turns round on the way
+			if (l != bot.lane)
+				note(me, "takes the road", (Real)l);
 			if (l != bot.lane)
 			{
 				bot.push = FALSE;
@@ -658,6 +672,8 @@ namespace
 			bot.push = FALSE;
 			bot.front.clear();
 			bot.backUntil = frame + 20 * SECOND;
+			bot.bad = lane;
+			bot.badUntil = frame + 150 * SECOND;
 		}
 		else if (ready > need * 0.5f)		// a second group follows
 			for (Object *u : men)
@@ -722,26 +738,67 @@ Object *UAOtaman::home( Player *p )
 
 Bool UAOtaman::roomFor( AIPlayer& ai, const ThingTemplate *plan )
 {
-	struct Cap { const char *name; Int most; };
-	static const Cap CAPS[] = { { "KN_FireBase", 2 }, { "UA_Okop", 2 }, { "UkraineStealthOutpost", 6 }, { "Chem_GLASupplyStash", 3 }, { "UkraineAirfield", 1 } };
+	// before the superweapon stands, after it
+	struct Cap { const char *name; Int first, most; };
+	static const Cap CAPS[] = { { "KN_FireBase", 2, 4 }, { "UA_Okop", 1, 3 }, { "UkraineStealthOutpost", 5, 9 }, { "Chem_GLASupplyStash", 2, 3 }, { "UkraineAirfield", 1, 1 } };
 	const Cap *cap = nullptr;
 	for (const Cap& c : CAPS)
 		if (plan->getName() == c.name)
 			cap = &c;
-	if (!cap)
+	const Bool defence = plan->isKindOf(KINDOF_FS_BASE_DEFENSE);		// other armies
+	if (!cap && !defence)
 		return TRUE;
 	Int same = 0;
-	Bool core = FALSE;
+	Bool core = FALSE, super = FALSE;
 	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 		if (obj->getControllingPlayer() == ai.m_player && !obj->isEffectivelyDead())
 		{
-			if (obj->getTemplate()->getName() == cap->name)
+			if (cap ? obj->getTemplate()->getName() == cap->name : obj->isKindOf(KINDOF_FS_BASE_DEFENSE))
 				++same;
 			core = core || obj->getTemplate()->getName() == "Ukraine_NewsTent";
+			super = super || obj->isKindOf(KINDOF_FS_SUPERWEAPON) || obj->getTemplate()->getName() == "UA_Flamingo";
 		}
+	if (!cap)
+		return same < (super ? 14 : 7);
 	if (!core && TheGameLogic->getFrame() < 6 * 60 * SECOND && same >= (strcmp(cap->name, "UkraineStealthOutpost") == 0 ? 3 : strcmp(cap->name, "Chem_GLASupplyStash") == 0 ? 1 : 0))
 		return FALSE;
-	return !leads(ai) || same < cap->most;
+	return same < (super ? cap->most : cap->first);
+}
+
+/// a superweapon costs more than a bot ever has at once: from some minute on it stops spending for a while
+Bool UAOtaman::savesForSuper( AIPlayer& ai )
+{
+	Player *p = ai.m_player;
+	if (!ourMap() || !p->getPlayerTemplate() || p->getPlayerTemplate()->getName() != "FactionGLAToxinGeneral")
+		return FALSE;
+	const UnsignedInt minute = TheGameLogic->getFrame() / (60 * SECOND);
+	const UnsignedInt from = leads(ai) ? 10 : ai.getAIDifficulty() == DIFFICULTY_EASY ? 18 : ai.getAIDifficulty() == DIFFICULTY_NORMAL ? 13 : 10;
+	if (minute < from || (minute - from) % 9 >= 5)
+		return FALSE;
+	const ThingTemplate *plan = TheThingFactory->findTemplate("UA_Flamingo");
+	if (!plan || !p->canBuild(plan))
+		return FALSE;			// it stands, is forbidden in this match or the hangar is missing
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		if (obj->getControllingPlayer() == p && obj->getTemplate() == plan && !obj->isEffectivelyDead())
+			return FALSE;
+	return TRUE;
+}
+
+/// the other bots: TRUE = no new teams now
+Bool UAOtaman::savingBot( AIPlayer& ai )
+{
+	if (!savesForSuper(ai))
+		return FALSE;
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	UnsignedInt& next = s_bots[ai.m_player->getPlayerIndex()].superNext;
+	if (next > frame + 60 * SECOND)
+		next = 0;					// left from another match
+	if (ai.m_player->getMoney()->countMoney() >= 5000 && frame >= next)
+	{
+		next = frame + 15 * SECOND;
+		buildOne(ai, "UA_Flamingo");
+	}
+	return TRUE;
 }
 
 Bool UAOtaman::buildOne( AIPlayer& ai, const char *name )
@@ -783,7 +840,7 @@ void UAOtaman::build( AIPlayer& ai )
 		{ "UkrainePowerPlant", 1, 0, 0 }, { "Ukraine_MilitiaOutpost", 1, 0, 0 }, { "Chem_GLASupplyStash", 1, 0, 0 },
 		{ "Ukraine_Warehouse", 1, 0, 0 }, { "Ukraine_NewsTent", 1, 0, 400 }, 
 		{ "Ukraine_Warehouse", 2, 4, 1500 }, { "Ukraine_DonationBin", 1, 5, 1500 }, 
-		{ "Ukraine_MilitiaOutpost", 2, 8, 2500 }, { "Ukraine_Warehouse", 3, 11, 5000 }, { "UA_Flamingo", 1, 9, 4000 },
+		{ "Ukraine_MilitiaOutpost", 2, 8, 2500 }, { "Ukraine_Warehouse", 3, 11, 5000 }, { "UA_Flamingo", 1, 10, 0 },
 	};
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	Bot& bot = s_bots[p->getPlayerIndex()];
@@ -802,7 +859,7 @@ void UAOtaman::build( AIPlayer& ai )
 			continue;
 		if ((Int)p->getMoney()->countMoney() < plan->calcCostToBuild(p) + w.spare)
 		{
-			if (w.minute == 0)
+			if (w.minute == 0 || (strcmp(w.name, "UA_Flamingo") == 0 && savesForSuper(ai)))
 				return;		// the core of the base: nothing else before it
 			continue;
 		}
@@ -865,6 +922,8 @@ void UAOtaman::train( AIPlayer& ai )
 	Int saving = 0;			// for the next building of the core, once there is a little army
 	if (p->getPlayerTemplate() && p->getPlayerTemplate()->getName() == "FactionGLAToxinGeneral" && army + inside >= 6 + 2 * minutes)
 		saving = factories == 0 ? 2100 : !exportStands ? 2900 : 0;
+	if (saving == 0 && army >= 8 && savesForSuper(ai))
+		saving = 5000;
 	if (army >= 50)
 		return;
 	for (Object *shop : shops)

@@ -662,16 +662,15 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 					const Coord3D center = *cc->getPosition();
 					// square rings around the command center, no trig, so every peer picks the same spot
 					const Real step = 4*PATHFIND_CELL_SIZE_F;
-					// the second time turned by a quarter: a long building may fit then
-					const Real asGiven = angle;
-					for (Int turn = 0; turn < 2 && !valid; ++turn) {
-					angle = turn == 0 ? asGiven : asGiven + PI/2;
+					// every try looks a little differently: turned by a quarter, moved by half a step. A large building fits sooner or later
+					const Int turn = (Int)(TheGameLogic->getFrame() / 7 % 4);
+					if (turn & 1) angle += PI/2;
 					for (Int ring = 2; !valid && ring <= 24; ++ring) {
 						const Real r = ring*step;
 						for (Int side = 0; side < 4 && !valid; ++side) {
 							for (Real t = -r; t < r && !valid; t += step) {
-								newPos.x = center.x + turn*step/2 + (side == 0 ? t : side == 1 ? r : side == 2 ? -t : -r);
-								newPos.y = center.y + turn*step/2 + (side == 0 ? -r : side == 1 ? t : side == 2 ? r : -t);
+								newPos.x = center.x + (turn/2)*step/2 + (side == 0 ? t : side == 1 ? r : side == 2 ? -t : -r);
+								newPos.y = center.y + (turn/2)*step/2 + (side == 0 ? -r : side == 1 ? t : side == 2 ? r : -t);
 								newPos.z = TheTerrainLogic->getGroundHeight(newPos.x, newPos.y);
 								valid = TheBuildAssistant->isLocationLegalToBuild( &newPos, bldgPlan, angle,
 																										 BuildAssistant::CLEAR_PATH |
@@ -680,7 +679,6 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 																										 dozer, m_player ) == LBC_OK;
 							}
 						}
-					}
 					}
 					if (valid) {
 						pos = newPos;
@@ -1801,7 +1799,7 @@ Bool AIPlayer::selectTeamToReinforce( Int minPriority )
 // ------------------------------------------------------------------------------------------------
 Bool AIPlayer::selectTeamToBuild()
 {
-	if (UAOtaman::leads(*this))
+	if (UAOtaman::leads(*this) || UAOtaman::savingBot(*this))
 		return false;	// UA build: this bot trains and leads its army by itself (UAOtaman.cpp)
 
 

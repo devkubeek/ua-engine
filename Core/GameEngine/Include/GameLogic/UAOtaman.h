@@ -18,7 +18,9 @@ public:
 	static Object *home( Player *p );											///< the command center of a player
 	/// the bases of this map are small: trenches must leave room for the buildings that bring money and vehicles (all bots)
 	static Bool roomFor( AIPlayer& ai, const ThingTemplate *plan );
+	static Bool savingBot( AIPlayer& ai );									///< other bots of this map: they save for the superweapon now
 private:
+	static Bool savesForSuper( AIPlayer& ai );
 	static void build( AIPlayer& ai );
 	static Bool buildOne( AIPlayer& ai, const char *name );
 	static void train( AIPlayer& ai );
