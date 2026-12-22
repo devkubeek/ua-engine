@@ -62,6 +62,8 @@
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Module/SpecialAbilityUpdate.h"
 #include "GameLogic/Weapon.h"
+#include "GameLogic/UABlackout.h"
+#include "GameLogic/UASuperReset.h"
 
 #include "GameLogic/ExperienceTracker.h"//LORENZEN
 
@@ -1884,6 +1886,10 @@ Bool ActionManager::canDoSpecialPowerAtObject( const Object *obj, const Object *
 // ------------------------------------------------------------------------------------------------
 Bool ActionManager::canDoSpecialPower( const Object *obj, const SpecialPowerTemplate *spTemplate, CommandSourceType commandSource, UnsignedInt commandOptions, Bool checkSourceRequirements )
 {
+	// UA build: these powers of the Rubizh beacon need no target; they check by themselves whether they may be used
+	if (UABlackout_isPower( spTemplate ) || UASuperReset_isPower( spTemplate ))
+		return obj->getSpecialPowerModule( spTemplate ) != nullptr;
+
 	if (checkSourceRequirements)
 	{
 		//First check, if our object can do this special power.
