@@ -62,8 +62,26 @@ namespace
 		{ "UA_RubizhFort", 0.0f, 0.0f, 24.0f, 115.0f, 0.95f, 0.62f, 0.28f, 4.0f, STEADY },
 		{ "UA_RubizhPost", 0.0f, 0.0f, 22.0f, 110.0f, 0.95f, 0.62f, 0.28f, 4.0f, STEADY },
 		{ "UA_RubizhOkop", 0.0f, 0.0f, 20.0f, 85.0f, 0.90f, 0.58f, 0.26f, 3.0f, STEADY },
-		{ "UA_RubizhGateFort", 0.0f, 0.0f, 40.0f, 200.0f, 0.95f, 0.72f, 0.40f, 0.0f, STEADY },
-		{ "UA_RubizhGateFortB", 0.0f, 0.0f, 40.0f, 200.0f, 0.95f, 0.72f, 0.40f, 0.0f, STEADY },
+		// gate towers (tools/cliff/gatewall.py has the same places): the searchlight with its spot on the road outside, lamps at the
+		// foot on both sides, a red signal lamp on the radar of the launcher
+		{ "UA_RubizhGateFort", 26.0f, -26.0f, 42.0f, 90.0f, 0.95f, 0.92f, 0.80f, 11.0f, STEADY },
+		{ "UA_RubizhGateFort", 120.0f, -40.0f, 14.0f, 210.0f, 0.88f, 0.86f, 0.76f, 0.0f, STEADY },
+		{ "UA_RubizhGateFort", 40.0f, 22.0f, 20.0f, 95.0f, 1.00f, 0.72f, 0.36f, 6.0f, STEADY },
+		{ "UA_RubizhGateFort", -46.0f, 0.0f, 22.0f, 120.0f, 1.00f, 0.74f, 0.40f, 7.0f, STEADY },
+		{ "UA_RubizhGateFort", -22.0f, 13.0f, 57.0f, 24.0f, 0.90f, 0.10f, 0.06f, 5.0f, BLINK },
+		{ "UA_RubizhGateFortB", 26.0f, 26.0f, 42.0f, 90.0f, 0.95f, 0.92f, 0.80f, 11.0f, STEADY },
+		{ "UA_RubizhGateFortB", 120.0f, 40.0f, 14.0f, 210.0f, 0.88f, 0.86f, 0.76f, 0.0f, STEADY },
+		{ "UA_RubizhGateFortB", 40.0f, -22.0f, 20.0f, 95.0f, 1.00f, 0.72f, 0.36f, 6.0f, STEADY },
+		{ "UA_RubizhGateFortB", -46.0f, 0.0f, 22.0f, 120.0f, 1.00f, 0.74f, 0.40f, 7.0f, STEADY },
+		{ "UA_RubizhGateFortB", -22.0f, -13.0f, 57.0f, 24.0f, 0.90f, 0.10f, 0.06f, 5.0f, BLINK },
+		// the bridge over the gate: a lamp under each end of the deck
+		{ "UA_BpNet", 0.0f, 34.0f, 22.0f, 100.0f, 1.00f, 0.76f, 0.42f, 6.0f, STEADY },
+		{ "UA_BpNet", 0.0f, -34.0f, 22.0f, 100.0f, 1.00f, 0.76f, 0.42f, 6.0f, STEADY },
+		// posts on the rampart beside the gate: a searchlight at the near end, a lamp by the dugout
+		{ "UA_BpSideA", 8.0f, -36.0f, 15.0f, 110.0f, 0.95f, 0.90f, 0.76f, 8.0f, STEADY },
+		{ "UA_BpSideA", -12.0f, 20.0f, 14.0f, 95.0f, 1.00f, 0.70f, 0.34f, 6.0f, STEADY },
+		{ "UA_BpSideB", 8.0f, 36.0f, 15.0f, 110.0f, 0.95f, 0.90f, 0.76f, 8.0f, STEADY },
+		{ "UA_BpSideB", -12.0f, -20.0f, 14.0f, 95.0f, 1.00f, 0.70f, 0.34f, 6.0f, STEADY },
 		// the bases
 		{ "UA_RubizhHQ",				0.0f, 0.0f, 85.0f, 250.0f, 0.42f, 0.33f, 0.20f, 0.0f, STEADY },
 		{ "UA_BdTents", 10.0f, 0.0f, 14.0f, 90.0f, 0.80f, 0.54f, 0.25f, 0.0f, STEADY },
@@ -135,6 +153,14 @@ namespace
 		s_sources.push_back(q);
 	}
 
+	/// a thing may have several lamps: one line of the table for each
+	void putAll( const char *name, const Coord3D& at, Real angle, ObjectID owner, Bool secret )
+	{
+		for (const Spec& s : SPECS)
+			if (strcmp(s.name, name) == 0)
+				put(s, at, angle, owner, secret);
+	}
+
 	void look()
 	{
 		s_sources.clear();
@@ -149,8 +175,7 @@ namespace
 			const ThingTemplate *t = m->getThingTemplate();
 			if (!t || !(t->isKindOf(KINDOF_CLEARED_BY_BUILD) || t->isKindOf(KINDOF_PROP)))
 				continue;
-			const Spec *s = specOf(t->getName().str());
-			if (!s)
+			if (!specOf(t->getName().str()))
 				continue;
 			Coord3D at = *m->getLocation();
 			// somebody has built over it
@@ -163,7 +188,7 @@ namespace
 			if (gone)
 				continue;
 			at.z += TheTerrainLogic->getGroundHeight(at.x, at.y);
-			put(*s, at, m->getAngle(), INVALID_ID, FALSE);
+			putAll(t->getName().str(), at, m->getAngle(), INVALID_ID, FALSE);
 		}
 
 		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
@@ -184,9 +209,9 @@ namespace
 			if (obj->isEffectivelyDead() || obj->getStatusBits().test(OBJECT_STATUS_UNDER_CONSTRUCTION))
 				continue;
 			const Int side = UAHud_sideOfObject(obj);
-			if (const Spec *s = specOf(name))
+			if (specOf(name))
 			{
-				put(*s, *obj->getPosition(), obj->getOrientation(), obj->getID(), side != 0);
+				putAll(name, *obj->getPosition(), obj->getOrientation(), obj->getID(), side != 0);
 				if (strcmp(name, EXPORT_NAME) == 0)
 					for (const Bulb& u : EXPORT_BULBS)
 					{

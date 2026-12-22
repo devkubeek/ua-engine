@@ -126,6 +126,12 @@ W3DPropBuffer::W3DPropBuffer()
 
 
 
+/// UA build: the sculpted cliffs and mountains (models UA_Rk...)
+static Bool UA_isRock(const AsciiString &modelName)
+{
+	return strnicmp(modelName.str(), "UA_Rk", 5) == 0;	// the game may have made the name lower case
+}
+
 //=============================================================================
 // W3DPropBuffer::clearAllProps
 //=============================================================================
@@ -213,7 +219,8 @@ void W3DPropBuffer::addProp(Int id, Coord3D location, Real angle,Real scale, con
 	m_props[m_numProps].propType = propType;
 	// Translate the bounding sphere of the model.
 	m_props[m_numProps].bounds = m_propTypes[propType].m_bounds;
-	m_props[m_numProps].bounds.Center += Vector3(location.x, location.y, location.z);
+	// UA build: the centre turns with the model (it matters for the long pieces of rock)
+	Matrix3D::Transform_Vector(mtx, m_propTypes[propType].m_bounds.Center, &m_props[m_numProps].bounds.Center);
 	// Initially set it invisible.  cull will update it's visiblity flag.
 	m_props[m_numProps].visible = false;
 
@@ -280,6 +287,10 @@ void W3DPropBuffer::removePropsForConstruction(const Coord3D* pos, const Geometr
 	for (i=0; i<m_numProps; i++) {
 		if (m_props[i].m_robj == nullptr) {
 			continue; // already deleted.
+		}
+		// UA build: the rock of the Rubizh map is ground, not a thing in the way of a building
+		if (UA_isRock(m_propTypes[m_props[i].propType].m_robjName)) {
+			continue;
 		}
 		Real radius = m_props[i].bounds.Radius;
 		GeometryInfo info(GEOMETRY_CYLINDER, false, 5*radius, 2*radius, 2*radius);
@@ -367,6 +378,10 @@ void W3DPropBuffer::drawProps(RenderInfoClass &rinfo)
 		if (m_props[i].ss == OBJECTSHROUD_INVALID) {
 			const Int localPlayerIndex = rts::getObservedOrLocalPlayerIndex_Safe();
 			m_props[i].ss = ThePartitionManager->getPropShroudStatusForPlayer(localPlayerIndex, &m_props[i].location);
+		}
+		// UA build: a piece of rock is far bigger than the one shroud cell looked at above, so the shroud is always drawn over it
+		if (UA_isRock(m_propTypes[m_props[i].propType].m_robjName)) {
+			m_props[i].ss = OBJECTSHROUD_PARTIAL_CLEAR;
 		}
 		if (m_props[i].ss >= OBJECTSHROUD_SHROUDED) {
 			continue;
