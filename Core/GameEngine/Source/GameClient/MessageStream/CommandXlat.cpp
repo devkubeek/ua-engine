@@ -4361,26 +4361,26 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 
 		case GameMessage::MSG_META_BEGIN_CAMERA_ROTATE_LEFT:
 			DEBUG_ASSERTCRASH(!TheInGameUI->isCameraRotatingLeft(), ("Setting rotate camera left, but it's already set!"));
-			TheInGameUI->setCameraRotateLeft( true );
+			TheInGameUI->setCameraRotateLeft( !UAHud_fixedCamera() );	// UA build: the camera does not turn on the Rubizh map
 			break;
 		case GameMessage::MSG_META_END_CAMERA_ROTATE_LEFT:
-			DEBUG_ASSERTCRASH(TheInGameUI->isCameraRotatingLeft(), ("Clearing rotate camera left, but it's already clear!"));
+			DEBUG_ASSERTCRASH(UAHud_fixedCamera() || TheInGameUI->isCameraRotatingLeft(), ("Clearing rotate camera left, but it's already clear!"));
 			TheInGameUI->setCameraRotateLeft( false );
 			break;
 		case GameMessage::MSG_META_ALT_CAMERA_ROTATE_LEFT:
-			if (TheTacticalView->isCameraMovementFinished())
+			if (TheTacticalView->isCameraMovementFinished() && !UAHud_fixedCamera())
 				TheTacticalView->rotateCamera(-1.0f / 8.0f, 500, 100, 400);
 			break;
 		case GameMessage::MSG_META_BEGIN_CAMERA_ROTATE_RIGHT:
 			DEBUG_ASSERTCRASH(!TheInGameUI->isCameraRotatingRight(), ("Setting rotate camera right, but it's already set!"));
-			TheInGameUI->setCameraRotateRight( true );
+			TheInGameUI->setCameraRotateRight( !UAHud_fixedCamera() );
 			break;
 		case GameMessage::MSG_META_END_CAMERA_ROTATE_RIGHT:
-			DEBUG_ASSERTCRASH(TheInGameUI->isCameraRotatingRight(), ("Clearing rotate camera right, but it's already clear!"));
+			DEBUG_ASSERTCRASH(UAHud_fixedCamera() || TheInGameUI->isCameraRotatingRight(), ("Clearing rotate camera right, but it's already clear!"));
 			TheInGameUI->setCameraRotateRight( false );
 			break;
 		case GameMessage::MSG_META_ALT_CAMERA_ROTATE_RIGHT:
-			if (TheTacticalView->isCameraMovementFinished())
+			if (TheTacticalView->isCameraMovementFinished() && !UAHud_fixedCamera())
 				TheTacticalView->rotateCamera(1.0f / 8.0f, 500, 100, 400);
 			break;
 		case GameMessage::MSG_META_BEGIN_CAMERA_ZOOM_IN:

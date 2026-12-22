@@ -1393,6 +1393,11 @@ static Int sideOfPlayer( const Player *p )
 
 Int UAHud_side( const Player *p ) { return sideOfPlayer(p); }
 
+Bool UAHud_fixedCamera()
+{
+	return ThePlayerList && ThePlayerList->getLocalPlayer() && sideOfPlayer(ThePlayerList->getLocalPlayer()) != 0;
+}
+
 Int UAHud_sideOfObject( const Object *obj )
 {
 	Int side = sideOfPlayer(obj->getControllingPlayer());

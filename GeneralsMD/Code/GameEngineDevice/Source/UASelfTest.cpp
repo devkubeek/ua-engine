@@ -65,7 +65,7 @@ namespace
 	Int s_patience = 0, s_shots = 0;
 	Real s_follow = 0.0f;
 
-	void mouse( Real x, Real y, Uint32 type )
+	void mouse( Real x, Real y, Uint32 type, Uint8 button = SDL_BUTTON_LEFT )
 	{
 		int w = 0, h = 0;
 		SDL_GetWindowSize(TheSDL3Window, &w, &h);
@@ -81,7 +81,7 @@ namespace
 		else
 		{
 			e.button.windowID = SDL_GetWindowID(TheSDL3Window);
-			e.button.button = SDL_BUTTON_LEFT;
+			e.button.button = button;
 			e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
 			e.button.clicks = 1;
 			e.button.x = x * w;
@@ -404,6 +404,25 @@ void UASelfTest_update()
 		mouse(x, y, SDL_EVENT_MOUSE_MOTION);
 		mouse(x, y, SDL_EVENT_MOUSE_BUTTON_DOWN);
 		mouse(x, y, SDL_EVENT_MOUSE_BUTTON_UP);
+		s_wait = 6;
+	}
+	else if (what == "turn")			// down | up of the wheel button at x y; angle = print where the camera looks
+	{
+		std::string part;
+		line >> part;
+		if (part == "angle")
+			fprintf(stderr, "[SELFTEST] camera angle %.3f pitch %.3f\n", TheTacticalView->getAngle(), TheTacticalView->getPitch());
+		else if (part == "keys")
+		{
+			TheMessageStream->appendMessage(GameMessage::MSG_META_BEGIN_CAMERA_ROTATE_LEFT);
+			TheMessageStream->appendMessage(GameMessage::MSG_META_ALT_CAMERA_ROTATE_RIGHT);
+		}
+		else
+		{
+			line >> x >> y;
+			mouse(x, y, SDL_EVENT_MOUSE_MOTION);
+			mouse(x, y, part == "down" ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_MIDDLE);
+		}
 		s_wait = 6;
 	}
 	else if (what == "shot")

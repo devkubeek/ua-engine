@@ -39,6 +39,7 @@
 #include "Common/OptionPreferences.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameClient/UAHud.h"
 #include "GameClient/Display.h"
 #include "GameClient/GameText.h"
 #include "GameClient/Mouse.h"
@@ -344,7 +345,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 			m_lastMouseMoveTimeMsec = now;
 			m_middleButtonDownTimeMsec = now;
 
-			m_isRotating = true;
+			m_isRotating = !UAHud_fixedCamera();	// UA build: on the Rubizh map everybody looks from the same side
 			m_anchor = msg->getArgument( 0 )->pixel;
 			m_anchorAngle = TheTacticalView->getAngle();
 			m_originalAnchor = msg->getArgument( 0 )->pixel;
@@ -437,7 +438,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 			}
 
 			// rotate the view up/down
-			if (m_isPitching)
+			if (m_isPitching && !UAHud_fixedCamera())
 			{
 				constexpr const Real Scale = 0.01f;
 				const Real angle = Scale * (m_currentPos.y - m_anchor.y);
