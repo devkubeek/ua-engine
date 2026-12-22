@@ -26,6 +26,7 @@ const Image *UAHud_sideImage( const Image *image, const Object *owner = nullptr 
 Int UAHud_side( const class Player *p );				///< Rubizh map: 1 = West, 2 = East, 0 = no sides here
 Int UAHud_sideOfObject( const Object *obj );		///< the same for the owner of an object, creeps too
 void UAHud_hint( const IRegion2D& r, const UnicodeString& t );	///< name to show when the mouse is over this place
+Int UAHud_chatTop();									///< upper edge of the line where the player writes
 void UAHud_placeChat( GameWindow *parent, GameWindow *entry, GameWindow *type, GameWindow *clear );
 void UAHud_drawPower( GameWindow *window );
 void UAHud_drawPortrait( GameWindow *window );

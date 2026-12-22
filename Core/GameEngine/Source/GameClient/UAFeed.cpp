@@ -22,8 +22,8 @@
 
 namespace
 {
-	enum { LINES = 9 };
-	const Real NORMAL_SECONDS = 9.0f, IMPORTANT_SECONDS = 15.0f, FADE_SECONDS = 1.2f, FLASH_SECONDS = 1.6f;
+	enum { LINES = 9, CHAT_LINES = 7 };
+	const Real CHAT_SECONDS = 12.0f, NORMAL_SECONDS = 9.0f, IMPORTANT_SECONDS = 15.0f, FADE_SECONDS = 1.2f, FLASH_SECONDS = 1.6f;
 
 	struct Line
 	{
@@ -36,6 +36,7 @@ namespace
 		Bool important;
 	};
 	Line s_lines[LINES] = {};		// 0 is the newest
+	Line s_chat[CHAT_LINES] = {};	// what people write: over the middle of the interface, like in Dota
 	UAFeedKind s_nextKind = UAFEED_NOTE;
 	Bool s_nextImportant = FALSE;
 	// crates that one player takes one after another are one line
@@ -71,6 +72,51 @@ namespace
 	{
 		const Int mine = ThePlayerList ? UAHud_side(ThePlayerList->getLocalPlayer()) : 0;
 		return mine == 0 || goodSide == 0 ? UAFEED_NOTE : mine == goodSide ? UAFEED_GOOD : UAFEED_BAD;
+	}
+
+	/// colours of players can be dark (blue): lift them towards white until they can be read on the plate
+	Color readable( Color c, Real seen )
+	{
+		UnsignedByte r, g, b, a;
+		GameGetColorComponents(c, &r, &g, &b, &a);
+		const Real bright = 0.30f * r + 0.59f * g + 0.11f * b;
+		const Real lift = bright < 165.0f ? (165.0f - bright) / (255.0f - bright) : 0.0f;
+		return GameMakeColor(r + (Int)((255 - r) * lift), g + (Int)((255 - g) * lift), b + (Int)((255 - b) * lift), (Int)(255 * seen));
+	}
+
+	void drawChat()
+	{
+		const Real k = UAHud_scale();
+		const UnsignedInt now = TheGameLogic->getFrame();
+		const Int wide = (Int)(820 * k), left = ((Int)TheDisplay->getWidth() - (Int)(860 * k)) / 2, pad = max(3, (Int)(7 * k));
+		Int bottom = UAHud_chatTop() - max(3, (Int)(6 * k));
+		for (Line& l : s_chat)
+		{
+			if (!l.shown)
+				continue;
+			const Real age = now >= l.frame ? (Real)(now - l.frame) / LOGICFRAMES_PER_SECOND : 0.0f;
+			if (now < l.frame || age >= CHAT_SECONDS + FADE_SECONDS)
+			{
+				drop(l);
+				continue;
+			}
+			const Real seen = age > CHAT_SECONDS ? 1.0f - (age - CHAT_SECONDS) / FADE_SECONDS : 1.0f;
+			const Int size = (Int)(16.0f * 0.935f * k + 0.5f);
+			GameFont *font = TheWindowManager->winFindFont("Arial", size < 8 ? 8 : size, TRUE);
+			if (font != l.font)
+			{
+				l.font = font;
+				l.shown->setFont(font);
+				l.shown->setWordWrap(wide);
+				l.shown->setText(l.text);
+			}
+			Int w = 0, h = 0;
+			l.shown->getSize(&w, &h);
+			const Int y = bottom - h - pad / 2;
+			TheDisplay->drawFillRect(left, y, w + 2 * pad, bottom - y, GameMakeColor(8, 11, 6, (Int)(112 * seen)));
+			l.shown->draw(left + pad, y + pad / 4, readable(l.colour, seen), GameMakeColor(0, 0, 0, (Int)(230 * seen)));
+			bottom = y;
+		}
 	}
 
 	Bool onOurMap() { return UAHud_on() && TheGameLogic && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame(); }
@@ -119,15 +165,18 @@ void UAFeed_add( const UnicodeString& text, Color colour )
 		return;
 	// the same words again only start the time of the line anew
 	const UnsignedInt now = TheGameLogic->getFrame();
-	if (s_lines[0].shown && s_lines[0].text.compare(text) == 0 && now - s_lines[0].frame < 5 * LOGICFRAMES_PER_SECOND)
+	if (!colour && s_lines[0].shown && s_lines[0].text.compare(text) == 0 && now - s_lines[0].frame < 5 * LOGICFRAMES_PER_SECOND)
 	{
 		s_lines[0].frame = now;
 		return;
 	}
-	drop(s_lines[LINES - 1]);
-	for (Int i = LINES - 1; i > 0; --i)
-		s_lines[i] = s_lines[i - 1];
-	Line& l = s_lines[0];
+	// only the chat comes with a colour of its own: that of the player
+	Line *list = colour ? s_chat : s_lines;
+	const Int count = colour ? (Int)CHAT_LINES : (Int)LINES;
+	drop(list[count - 1]);
+	for (Int i = count - 1; i > 0; --i)
+		list[i] = list[i - 1];
+	Line& l = list[0];
 	l.text = text;
 	l.shown = TheDisplayStringManager->newDisplayString();
 	l.font = nullptr;
@@ -216,6 +265,7 @@ void UAFeed_draw()
 {
 	if (!TheGameLogic || !TheDisplay)
 		return;
+	drawChat();
 	const Real k = UAHud_scale();
 	const UnsignedInt now = TheGameLogic->getFrame();
 	const Int left = TheDisplay->getUILayoutOriginX() + (Int)(8 * k), wide = (Int)(400 * k), pad = max(3, (Int)(6 * k)), gap = max(2, (Int)(3 * k));
@@ -260,9 +310,7 @@ void UAFeed_draw()
 		Color c = l.colour ? l.colour : l.important || l.kind != UAFEED_NOTE ? colourOf(l.kind, 255) : GameMakeColor(236, 238, 228, 255);
 		if (l.important && l.kind == UAFEED_NOTE)
 			c = GameMakeColor(255, 255, 255, 255);
-		UnsignedByte r, g, b, a;
-		GameGetColorComponents(c, &r, &g, &b, &a);
-		l.shown->draw(x, y + pad * 2 / 3, GameMakeColor(r, g, b, (Int)(255 * seen)), GameMakeColor(0, 0, 0, (Int)(220 * seen)));
+		l.shown->draw(x, y + pad * 2 / 3, readable(c, seen), GameMakeColor(0, 0, 0, (Int)(220 * seen)));
 		bottom = y - gap;
 	}
 }
@@ -270,6 +318,8 @@ void UAFeed_draw()
 void UAFeed_reset()
 {
 	for (Line& l : s_lines)
+		drop(l);
+	for (Line& l : s_chat)
 		drop(l);
 	s_moneyWho = nullptr;
 	s_moneySum = 0;

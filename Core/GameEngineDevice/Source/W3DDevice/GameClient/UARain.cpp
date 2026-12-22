@@ -13,7 +13,7 @@
 
 namespace
 {
-	enum { NEAR_DROPS = 11500, FAR_DROPS = 26000, TW = 128, TH = 64 };
+	enum { NEAR_DROPS = 7200, FAR_DROPS = 16200, TW = 128, TH = 64 };
 	const float NEAR_SQUARE = 1000.0f, FAR_SQUARE = 1500.0f, SKY = 210.0f, SPEED = 330.0f, SPLASH = 0.24f;	// world units, seconds; a soldier is about 10 tall
 	const float WIND_X = 0.13f, WIND_Y = 0.05f;									// sideways per unit of the fall
 
@@ -122,7 +122,7 @@ void UARain_draw( const UARainLook &k, UARainPlace place )
 			d.pass = -1;
 	}
 	const float square = s_far ? FAR_SQUARE : NEAR_SQUARE, perSquare = 1.0f / square;
-	const float wide = 0.17f + away * 0.00072f;		// about the same number of pixels from every camera height
+	const float wide = 0.17f + away * 0.00060f;		// about the same number of pixels from every camera height
 
 	float m[16];
 	for (int i = 0; i < 4; ++i)
@@ -167,7 +167,7 @@ void UARain_draw( const UARainLook &k, UARainPlace place )
 		if (fabsf(sx) > w * 1.08f || fabsf(sy) > w * 1.12f)
 			continue;
 
-		const float shine = falling ? (0.42f + 0.33f * near01) * clamp01(t * 12.0f) : 0.0f;
+		const float shine = falling ? (0.31f + 0.24f * near01) * clamp01(t * 12.0f) : 0.0f;
 		if (falling)
 		{
 			const float e[3] = { p[0] - k.eye[0], p[1] - k.eye[1], p[2] - k.eye[2] };
@@ -188,7 +188,7 @@ void UARain_draw( const UARainLook &k, UARainPlace place )
 		{
 			const float grow = (t - fallTime) / SPLASH, r = (0.7f + 2.3f * sqrtf(grow)) * (0.8f + 0.5f * near01), z = d.z + 0.8f;
 			const float a[3] = { d.x - r, d.y + r, z }, b[3] = { d.x + r, d.y + r, z }, c[3] = { d.x - r, d.y - r, z }, q[3] = { d.x + r, d.y - r, z };
-			quad(a, b, c, q, D3DCOLOR_COLORVALUE(0.86f * k.light[0], 0.91f * k.light[1], 0.97f * k.light[2], 0.80f * (1.0f - grow)), 0.51f, 0.99f);
+			quad(a, b, c, q, D3DCOLOR_COLORVALUE(0.86f * k.light[0], 0.91f * k.light[1], 0.97f * k.light[2], 0.46f * (1.0f - grow)), 0.51f, 0.99f);
 		}
 	}
 	if (s_out.empty())

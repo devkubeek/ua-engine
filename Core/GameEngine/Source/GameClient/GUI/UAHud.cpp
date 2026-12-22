@@ -1157,6 +1157,8 @@ Bool UAHud_topBar( Int cx )
 }
 
 /// the line of the in-game chat: in the middle, right above our plates
+Int UAHud_chatTop() { return hudY(UAR_ArtCentre.y0) - (Int)(56 * UAHud_scale()); }
+
 void UAHud_placeChat( GameWindow *parent, GameWindow *entry, GameWindow *type, GameWindow *clear )
 {
 	if (!UAHud_on() || !parent)
