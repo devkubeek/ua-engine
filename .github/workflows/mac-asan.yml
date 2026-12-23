@@ -1,9 +1,9 @@
 name: Mac build
 on:
   push:
-    branches: [fix141]
+    branches: [asan]
 concurrency:
-  group: mac-plain
+  group: mac-asan
   cancel-in-progress: true
 permissions:
   contents: read
@@ -14,3 +14,4 @@ jobs:
     with:
       preset: macos-vulkan
       runner: github
+      asan: false
