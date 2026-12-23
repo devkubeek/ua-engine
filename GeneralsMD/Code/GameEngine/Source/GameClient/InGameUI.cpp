@@ -4817,7 +4817,11 @@ void InGameUI::displayCantBuildMessage( LegalBuildCode lbc )
 
 		//---------------------------------------------------------------------------------------------
 		case LBC_NO_CLEAR_PATH:
-		  message( "GUI:CantBuildNoClearPath" );
+			// UA build: on the Rubizh map the roads and passages of the base stay free
+			if (TheScriptEngine && TheScriptEngine->getCounter("RzA6Clock") != nullptr)
+				message(UnicodeString(L"\u0422\u0443\u0442 \u043f\u0440\u043e\u0457\u0437\u0434: \u043b\u0438\u0448 \u043c\u0456\u0441\u0446\u0435 \u0434\u043b\u044f \u0442\u0435\u0445\u043d\u0456\u043a\u0438"));
+			else
+				message( "GUI:CantBuildNoClearPath" );
 			break;
 
 		//---------------------------------------------------------------------------------------------

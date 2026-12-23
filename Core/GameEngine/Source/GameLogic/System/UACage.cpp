@@ -1,7 +1,11 @@
 // UA build: the cage against drones, sold in the Rubizh shop. The buyer points at a place, his tanks inside the circle get cages.
+// At most UACAGE_TANKS per purchase.
 // Game logic: runs the same way on every computer. W3DModelDraw.cpp puts the cage on the turret.
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+
+#include <algorithm>
+#include <vector>
 
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -54,7 +58,9 @@ void UACage_buy( Player *player, const Coord3D *where )
 		return;
 	const Bool mine = player->isLocalPlayer();
 	Money *money = player->getMoney();
-	Int found = 0, bought = 0;
+	// not more than UACAGE_TANKS at once: those next to the middle of the circle
+	struct Near { Real away; Object *tank; };
+	std::vector<Near> tanks;
 	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 	{
 		if (obj->getControllingPlayer() != player || !UACage_fits(obj))
@@ -62,7 +68,14 @@ void UACage_buy( Player *player, const Coord3D *where )
 		const Real dx = obj->getPosition()->x - where->x, dy = obj->getPosition()->y - where->y;
 		if (dx * dx + dy * dy > CIRCLE * CIRCLE)
 			continue;
-		++found;
+		tanks.push_back(Near{ dx * dx + dy * dy, obj });
+	}
+	std::sort(tanks.begin(), tanks.end(), []( const Near& a, const Near& b ) { return a.away != b.away ? a.away < b.away : a.tank->getID() < b.tank->getID(); });
+	const Int found = min((Int)tanks.size(), (Int)UACAGE_TANKS);
+	Int bought = 0;
+	for (Int k = 0; k < found; ++k)
+	{
+		Object *obj = tanks[k].tank;
 		if (money->countMoney() < UACAGE_PRICE)
 			break;
 		money->withdraw(UACAGE_PRICE);

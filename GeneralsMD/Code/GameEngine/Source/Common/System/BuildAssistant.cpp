@@ -46,6 +46,7 @@
 #include "GameClient/TerrainVisual.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UATraffic.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/AIPathfind.h"
@@ -1030,6 +1031,8 @@ LegalBuildCode BuildAssistant::isLocationLegalToBuild( const Coord3D *worldPos,
 	// ordinary overlap check lets a building stand right on them.
 	if (TheScriptEngine && TheScriptEngine->getCounter("RzA6Clock") != nullptr)
 	{
+		if (BitIsSet(options, TERRAIN_RESTRICTIONS) && UATraffic_onRoad(build, worldPos, angle))
+			return LBC_NO_CLEAR_PATH;
 		PartitionFilterAcceptByKindOf fs(MAKE_KINDOF_MASK(KINDOF_STRUCTURE), KINDOFMASK_NONE);
 		PartitionFilter *fsList[] = { &fs, nullptr };
 		ObjectIterator *around = ThePartitionManager->iterateObjectsInRange(worldPos, build->getTemplateGeometryInfo().getBoundingCircleRadius() + 160.0f, FROM_CENTER_2D, fsList);
@@ -1126,6 +1129,10 @@ LegalBuildCode BuildAssistant::isLocationLegalToBuild( const Coord3D *worldPos,
 			return LBC_NOT_FLAT_ENOUGH;
 
 	}
+
+	// UA build: nor may a building close the last way to a part of the base
+	if (BitIsSet(options, TERRAIN_RESTRICTIONS) && UATraffic_shutsOff(build, worldPos, angle, player && player->getPlayerType() == PLAYER_COMPUTER && player->getMoney()->countMoney() < 9000))
+		return LBC_NO_CLEAR_PATH;
 
 	// we passed all the checks
 	return LBC_OK;

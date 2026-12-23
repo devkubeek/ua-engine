@@ -14,6 +14,7 @@
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/RandomValue.h"
+#include "Common/SpecialPower.h"
 #include "Common/Team.h"
 #include "Common/ThingFactory.h"
 #include "Common/ThingTemplate.h"
@@ -29,12 +30,14 @@
 #include "GameLogic/Module/ContainModule.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+#include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/SidesList.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/UABlackout.h"
 #include "GameLogic/UAOtaman.h"
+#include "GameLogic/UATraffic.h"
 #include "GameLogic/Weapon.h"
 
 namespace
@@ -819,6 +822,12 @@ namespace
 	}
 }
 
+void UAOtaman_keptPlaces( std::vector<UAKeptPlace>& all )
+{
+	for (const Plot& q : s_plots)
+		all.push_back(UAKeptPlace{ q.plan, q.at, q.angle });
+}
+
 LegalBuildCode UAOtaman::legal( AIPlayer& ai, const Coord3D *at, const ThingTemplate *plan, Real angle, UnsignedInt options, const Object *builder, Player *p )
 {
 	if (ourMap())
@@ -829,7 +838,14 @@ LegalBuildCode UAOtaman::legal( AIPlayer& ai, const Coord3D *at, const ThingTemp
 			return LBC_OBJECTS_IN_THE_WAY;
 		options &= ~(UnsignedInt)BuildAssistant::CLEAR_PATH;		// a tractor that cannot get there is set down there anyway (AIPlayer.cpp)
 	}
-	const LegalBuildCode code = TheBuildAssistant->isLocationLegalToBuild(at, plan, angle, options, builder, p);
+	LegalBuildCode code = TheBuildAssistant->isLocationLegalToBuild(at, plan, angle, options, builder, p);
+	if (code == LBC_NO_CLEAR_PATH && ourMap() && (plan->isKindOf(KINDOF_FS_SUPERWEAPON) || plan->getName() == "UA_Flamingo"))
+	{
+		// the superweapon matters more to a bot than a yard behind it; the roads stay free anyway
+		UATraffic_letShut(TRUE);
+		code = TheBuildAssistant->isLocationLegalToBuild(at, plan, angle, options, builder, p);
+		UATraffic_letShut(FALSE);
+	}
 	if (code != LBC_OBJECTS_IN_THE_WAY || !ourMap())
 		return code;
 	// bots keep an extra yard round every building; on this small base the large ones do without it
@@ -1191,12 +1207,106 @@ void UAOtaman::train( AIPlayer& ai )
 	}
 }
 
+namespace
+{
+	/// the superweapon of a building that is ready to fire now
+	SpecialPowerModuleInterface *readySuper( const Object *obj )
+	{
+		if (!obj->isKindOf(KINDOF_STRUCTURE) || (!obj->isKindOf(KINDOF_FS_SUPERWEAPON) && obj->getTemplate()->getName() != "UA_Flamingo")
+			|| obj->isEffectivelyDead() || obj->isDisabled() || obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || obj->testStatus(OBJECT_STATUS_SOLD))
+			return nullptr;
+		for (BehaviorModule **m = obj->getBehaviorModules(); *m; ++m)
+			if (SpecialPowerModuleInterface *sp = (*m)->getSpecialPower())
+				if (sp->isReady() && !sp->isScriptOnly())
+					return sp;
+		return nullptr;
+	}
+
+	/// where it hurts the other side the most and nobody of the own side stands. The base of the enemy is known, so the fog does not matter:
+	/// the ordinary choice of the bots looks only at what they see and never found anything.
+	Bool superTarget( Int side, Real radius, Coord3D *at )
+	{
+		struct Mark { Coord3D pos; Real worth; Bool stands; };
+		std::vector<Mark> marks;
+		for (const Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		{
+			const Int his = UAHud_sideOfObject(obj);
+			if (his == 0 || obj->isEffectivelyDead() || obj->isContained() || obj->isKindOf(KINDOF_PROJECTILE) || obj->isKindOf(KINDOF_UNATTACKABLE)
+				|| (obj->isKindOf(KINDOF_AIRCRAFT) && obj->isSignificantlyAboveTerrain()) || !obj->getBodyModule() || obj->getBodyModule()->isIndestructible())
+				continue;
+			Mark m;
+			m.pos = *obj->getPosition();
+			m.stands = obj->isKindOf(KINDOF_STRUCTURE);
+			m.worth = (Real)obj->getTemplate()->calcCostToBuild(obj->getControllingPlayer());
+			if (strncmp(obj->getTemplate()->getName().str(), "UA_Rubizh", 9) == 0)
+				m.worth = strcmp(obj->getTemplate()->getName().str(), "UA_RubizhHQ") == 0 ? 6000.0f : 1500.0f;
+			else if (obj->isKindOf(KINDOF_COMMANDCENTER) || obj->isKindOf(KINDOF_FS_SUPERWEAPON))
+				m.worth *= 0.2f;			// one shot does not bring them down
+			if (his == side)
+				m.worth = -3.0f * max(m.worth, 200.0f);
+			marks.push_back(m);
+		}
+		Real best = 1500.0f;				// nothing worth it: wait
+		Bool found = FALSE;
+		for (const Mark& c : marks)
+		{
+			if (c.worth <= 0.0f || !c.stands)
+				continue;
+			Real sum = 0.0f;
+			for (const Mark& m : marks)
+			{
+				const Real away = gap(c.pos, m.pos), reach = m.worth < 0.0f ? radius * 1.4f : radius;
+				if (away < reach)
+					sum += m.worth * (1.0f - 0.5f * away / reach);
+			}
+			if (sum > best)
+			{
+				best = sum;
+				*at = c.pos;
+				found = TRUE;
+			}
+		}
+		return found;
+	}
+
+	UnsignedInt s_superShot[3];				///< when a side fired last: not all of them in one second
+
+	/// every bot of the map, «Отаман» or not, fires what is ready
+	void fireSupers( UnsignedInt frame )
+	{
+		if (frame < 5 * SECOND)
+			s_superShot[1] = s_superShot[2] = 0;
+		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		{
+			Player *p = obj->getControllingPlayer();
+			if (!p || p->getPlayerType() != PLAYER_COMPUTER)
+				continue;
+			const Int side = UAHud_side(p);
+			if (side == 0 || (s_superShot[side] != 0 && frame < s_superShot[side] + 12 * SECOND))
+				continue;
+			SpecialPowerModuleInterface *super = readySuper(obj);
+			if (!super)
+				continue;
+			const Real radius = max(80.0f, super->getSpecialPowerTemplate()->getRadiusCursorRadius());
+			Coord3D at;
+			if (!superTarget(side, radius, &at))
+				continue;
+			at.z = TheTerrainLogic->getGroundHeight(at.x, at.y);
+			s_superShot[side] = frame;
+			super->doSpecialPowerAtLocation(&at, INVALID_ANGLE, COMMAND_FIRED_BY_SCRIPT);
+			note(p->getPlayerIndex(), obj->getTemplate()->getName().str(), at.x, at.y);
+		}
+	}
+}
+
 void UAOtaman::logicUpdate()
 {
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	if (frame < s_lastFrame || frame < 3)
 		forget();
 	s_lastFrame = frame;
+	if (frame % (2 * SECOND) == 11 && ourMap())
+		fireSupers(frame);
 	if (frame < 30 * SECOND || frame % (2 * SECOND) != LOOK + 4 || !ourMap())
 		return;
 	if (s_road[1][0].empty())

@@ -39,7 +39,10 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/AIPathfind.h"
+#include "GameLogic/UACage.h"
 #include "GameLogic/UASuperReset.h"
+#include "GameClient/TerrainVisual.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -234,6 +237,62 @@ void UASelfTest_update()
 		at.set(x, y, TheTerrainLogic->getGroundHeight(x, y));
 		if (o)
 			o->setPosition(&at);
+	}
+	else if (what == "place")			// name x y [degrees]: may this building stand here? If so, it stands
+	{
+		std::string name;
+		Real turn = 0.0f;
+		line >> name >> x >> y >> turn;
+		const ThingTemplate *t = TheThingFactory->findTemplate(AsciiString(name.c_str()));
+		Player *me = ThePlayerList->getLocalPlayer();
+		Coord3D at;
+		at.set(x, y, TheTerrainLogic->getGroundHeight(x, y));
+		const UnsignedInt before = timeGetTime();
+		const LegalBuildCode code = t ? TheBuildAssistant->isLocationLegalToBuild(&at, t, turn * PI / 180.0f,
+			BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP, nullptr, me) : LBC_GENERIC_FAILURE;
+		fprintf(stderr, "[SELFTEST] PLACE %s %.0f %.0f: %s (code %d, %u ms)\n", name.c_str(), x, y, code == LBC_OK ? "yes" : "NO", (Int)code, timeGetTime() - before);
+		if (code == LBC_OK)
+		{
+			Object *o = TheThingFactory->newObject(t, me->getDefaultTeam());
+			o->setPosition(&at);
+			o->setOrientation(turn * PI / 180.0f);
+			TheAI->pathfinder()->addObjectToPathfindMap(o);
+		}
+		TheTerrainVisual->removeAllBibs();
+	}
+	else if (what == "supers")			// name: every bot gets this building behind its command center, ready to fire
+	{
+		std::string name;
+		line >> name;
+		const ThingTemplate *t = TheThingFactory->findTemplate(AsciiString(name.c_str()));
+		for (Int i = 0; t && i < ThePlayerList->getPlayerCount(); ++i)
+		{
+			Player *p = ThePlayerList->getNthPlayer(i);
+			const Object *home = p->getPlayerType() == PLAYER_COMPUTER && p->getPlayerTemplate() && p->getPlayerTemplate()->isPlayableSide() ? UAOtaman::home(p) : nullptr;
+			if (!home)
+				continue;
+			Object *o = TheThingFactory->newObject(t, p->getDefaultTeam());
+			Coord3D at = *home->getPosition();
+			at.y += 150.0f;
+			o->setPosition(&at);
+			for (BehaviorModule **m = o->getBehaviorModules(); *m; ++m)
+				if (SpecialPowerModuleInterface *sp = (*m)->getSpecialPower())
+				{
+					sp->setReadyFrame(TheGameLogic->getFrame() + 30);
+					fprintf(stderr, "[SELFTEST] SUPER %s for player %d: %s\n", name.c_str(), i, sp->getPowerName().str());
+				}
+		}
+	}
+	else if (what == "cages")			// how many of his machines have one
+	{
+		Int have = 0, fit = 0;
+		for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+			if (o->getControllingPlayer() == ThePlayerList->getLocalPlayer())
+			{
+				have += o->uaHasCage() ? 1 : 0;
+				fit += UACage_fits(o) ? 1 : 0;
+			}
+		fprintf(stderr, "[SELFTEST] CAGES %d, without one %d\n", have, fit);
 	}
 	else if (what == "attack")			// name of his, name of the target: every one of his shoots at the nearest one
 	{

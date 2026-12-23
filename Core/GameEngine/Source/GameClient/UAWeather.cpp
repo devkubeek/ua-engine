@@ -35,6 +35,7 @@
 #include "GameLogic/UADroneExport.h"
 #include "GameLogic/UAOtaman.h"
 #include "GameLogic/UASuperReset.h"
+#include "GameLogic/UATraffic.h"
 
 namespace
 {
@@ -84,6 +85,7 @@ void UAWeather_logicUpdate()
 	s_night = s_on && nightAt(frame);
 	UABlackout_logicUpdate();
 	UACage_logicUpdate();
+	UATraffic_logicUpdate();
 	UACivil_logicUpdate();
 	s_mud = s_on && rainAt(frame, MUD_DELAY);	// the ground gets wet a little later and dries a little later
 	if (!s_on)
