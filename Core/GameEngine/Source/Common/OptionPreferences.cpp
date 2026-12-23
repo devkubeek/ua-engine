@@ -1027,6 +1027,13 @@ Real OptionPreferences::getMaxCameraHeight() const
 	return val;
 }
 
+// UA build: soft start and stop of the camera, see UACamera.h. On unless the player writes "SmoothCamera = no".
+Bool OptionPreferences::getSmoothCamera() const
+{
+	OptionPreferences::const_iterator it = find("SmoothCamera");
+	return it == end() || stricmp(it->second.str(), "no") != 0;
+}
+
 // GeneralsX @feature grege117 20/11/2026 Wheel zoom step count (Options.ini preference, clamped 1-20).
 Int OptionPreferences::getWheelZoomStepCount() const
 {

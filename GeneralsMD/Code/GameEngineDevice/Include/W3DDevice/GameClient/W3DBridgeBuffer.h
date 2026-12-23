@@ -137,6 +137,7 @@ public:
 	Bool isEnabled() {return m_enabled;};
 	void setEnabled(Bool enable) {m_enabled = enable;};
 	void renderBridge(Bool wireframe);
+	void uaRenderFromSun();
 	void getBridgeInfo(BridgeInfo *pInfo);
 };
 
@@ -158,13 +159,14 @@ public:
 	// GeneralsX @feature Olcay Seygan / Ilyas Akin 08/10/2026 Draws the decks for shadow map casting
 	/// Draws the decks into whatever depth target is bound, for shadow casting.
 	void drawBridgeShadowCasters(void);
+	void uaBridgesFromSun();	///< UA build: into the shadow map, also those outside the picture
 	/// Called when the view changes, and sort key needs to be recalculated.
 	/// Normally sortKey gets calculated when a bridge becomes visible.
 	void doFullUpdate() {m_updateVis = true;};
 	void loadBridges(W3DTerrainLogic *pTerrainLogic, Bool saveGame); ///< Loads the bridges from the map objects list.
 	void worldBuilderUpdateBridgeTowers( W3DAssetManager *assetManager, SimpleSceneClass *scene );			///< for the editor and showing visual bridge towers
 	void updateCenter(CameraClass *camera, RefRenderObjListIterator *pLightsIterator);
-	enum { MAX_BRIDGE_VERTEX=12000, //make sure it stays under 65535
+	enum { MAX_BRIDGE_VERTEX=30000, //make sure it stays under 65535
 					MAX_BRIDGE_INDEX=2*MAX_BRIDGE_VERTEX,	//make sure it stays under 65535
 					MAX_BRIDGES=200};
 protected:

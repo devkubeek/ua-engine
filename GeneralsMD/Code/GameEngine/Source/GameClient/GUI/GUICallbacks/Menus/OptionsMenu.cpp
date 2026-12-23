@@ -47,6 +47,7 @@
 #include "GameClient/ClientInstance.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/UAStyle.h"
 #include "GameClient/LookAtXlat.h"
 #include "GameClient/WindowLayout.h"
 #include "GameClient/Gadget.h"
@@ -403,8 +404,8 @@ static void uaGraphicsSection()
 	for (GameWindow *child = parent ? parent->winGetChild() : nullptr; child; child = child->winGetNext())
 		if (BitIsSet(child->winGetStyle(), GWS_STATIC_TEXT) && GadgetStaticTextGetText(child) == TheGameText->fetch("GUI:NetworkOptions"))
 			GadgetStaticTextSetText(child, UnicodeString(L"\u0415\u0424\u0415\u041a\u0422\u0418 \u0413\u0420\u0410\u0424\u0406\u041a\u0418"));
-	GameWindow *const boxes[UALOOK_COUNT] = { comboBoxOnlineIP, comboBoxLANIP };
-	for (Int what = 0; what < UALOOK_COUNT; ++what)
+	GameWindow *const boxes[UALOOK_BOXES] = { comboBoxOnlineIP, comboBoxLANIP };
+	for (Int what = 0; what < UALOOK_BOXES; ++what)
 	{
 		const Color color = GameMakeColor(255, 255, 255, 255);
 		GadgetComboBoxReset(boxes[what]);
@@ -526,8 +527,8 @@ static void saveOptions()
 
 	//-------------------------------------------------------------------------------------------------
 	// UA build: the two boxes of the network part switch our own effects now (uaGraphicsSection)
-	GameWindow *const uaBoxes[UALOOK_COUNT] = { comboBoxOnlineIP, comboBoxLANIP };
-	for (Int what = 0; what < UALOOK_COUNT; ++what)
+	GameWindow *const uaBoxes[UALOOK_BOXES] = { comboBoxOnlineIP, comboBoxLANIP };
+	for (Int what = 0; what < UALOOK_BOXES; ++what)
 		if (uaBoxes[what])
 		{
 			GadgetComboBoxGetSelectedPos(uaBoxes[what], &index);
@@ -970,7 +971,7 @@ static void initLabelVersion()
 
 	if (labelVersion)
 	{
-		if (TheVersion && TheGlobalData)
+		if (TheVersion && TheGlobalData && !UAStyle_on())	// UA build: no engine hashes under the options
 		{
 			UnicodeString text = TheVersion->getUnicodeProductVersionHashString();
 			GadgetStaticTextSetText( labelVersion, text );

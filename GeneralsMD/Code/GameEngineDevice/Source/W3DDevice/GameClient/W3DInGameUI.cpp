@@ -35,6 +35,7 @@
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
+#include "GameClient/UASelfTest.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GadgetListBox.h"
 #include "GameClient/GameClient.h"
@@ -436,12 +437,13 @@ void W3DInGameUI::draw()
 
 	UAWeather_drawWorld();
 
-	postDraw();
-
-	TheWindowManager->winRepaint();
-
-	postWindowDraw();
-	UAHud_drawLabels();
+	if (!UASelfTest_hudHidden)
+	{
+		postDraw();
+		TheWindowManager->winRepaint();
+		postWindowDraw();
+		UAHud_drawLabels();
+	}
 
 #ifdef EXTENDED_STATS
 	}

@@ -28,6 +28,10 @@ void UAStyle_row( Int x0, Int y0, Int x1, Int y1, Bool selected );
 void UAStyle_frame( Int x0, Int y0, Int x1, Int y1 );
 Bool UAStyle_isPrimary( const AsciiString& windowName );
 
+/// the model of our map over the whole screen, dimmed: the background of the menus behind their panels
+/// FALSE: the mod has no such picture
+Bool UAStyle_backdrop();
+
 /// makes the map preview of a menu square like the maps, and larger when the caption above it can go (label may be null)
 void UAStyle_squareMap( GameWindow *map, GameWindow *label );
 

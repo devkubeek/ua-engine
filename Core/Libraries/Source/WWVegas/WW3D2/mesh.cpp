@@ -664,6 +664,12 @@ void MeshClass::Render_Material_Pass(MaterialPassClass * pass,IndexBufferClass *
 			}
 		}
 		pass->Install_Materials();
+		// UA build: the shader of the pass hides back faces, but a two-sided mesh shows them
+		const bool both_sides = pass->Covers_Back_Faces() && Model->Get_Flag(MeshGeometryClass::TWO_SIDED);
+		const unsigned old_cull = DX8Wrapper::Get_DX8_Render_State(D3DRS_CULLMODE);
+		if (both_sides) {
+			DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, D3DCULL_NONE);
+		}
 		Renderer::Set_Index_Buffer(ib,0);
 
 		SNAPSHOT_SAY(("Set_World_Transform"));
@@ -688,6 +694,9 @@ void MeshClass::Render_Material_Pass(MaterialPassClass * pass,IndexBufferClass *
 			//emissive was modified for this mesh instance, so need to restore the material setting which may be shared
 			//among other instances.
 			pass->Peek_Material()->Set_Emissive(oldEmissive);
+		}
+		if (both_sides) {
+			DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, old_cull);
 		}
 		//MW: Need uninstall custom materials in case they leave D3D in unknown state
 		pass->UnInstall_Materials();

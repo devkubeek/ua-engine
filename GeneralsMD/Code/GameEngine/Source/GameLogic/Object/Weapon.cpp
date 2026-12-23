@@ -206,7 +206,8 @@ const FieldParse WeaponTemplate::TheWeaponTemplateFieldParseTable[] =
 	{ "ContinuousFireOne",				INI::parseInt,													nullptr,							offsetof(WeaponTemplate, m_continuousFireOneShotsNeeded) },
 	{ "ContinuousFireTwo",				INI::parseInt,													nullptr,							offsetof(WeaponTemplate, m_continuousFireTwoShotsNeeded) },
 	{ "ContinuousFireCoast",			INI::parseDurationUnsignedInt,					nullptr,							offsetof(WeaponTemplate, m_continuousFireCoastFrames) },
- 	{ "AutoReloadWhenIdle",				INI::parseDurationUnsignedInt,					nullptr,							offsetof(WeaponTemplate, m_autoReloadWhenIdleFrames) },
+ 	{ "VolleyFromFirstTube",				INI::parseBool,									nullptr,							offsetof(WeaponTemplate, m_uaVolley) },	// UA build
+	{ "AutoReloadWhenIdle",				INI::parseDurationUnsignedInt,					nullptr,							offsetof(WeaponTemplate, m_autoReloadWhenIdleFrames) },
 	{ "ClipReloadTime",						INI::parseDurationUnsignedInt,					nullptr,							offsetof(WeaponTemplate, m_clipReloadTime) },
 	{ "DelayBetweenShots",				WeaponTemplate::parseShotDelay,					nullptr,							0 },
 	{ "ShotsPerBarrel",						INI::parseInt,													nullptr,							offsetof(WeaponTemplate, m_shotsPerBarrel) },
@@ -2692,6 +2693,12 @@ Bool Weapon::privateFireWeapon(
 		// barrelCount shouln't depend on Drawable, which belongs to client.
 		Int barrelCount = sourceObj->getDrawable()->getBarrelCount(m_wslot);
 		if (m_curBarrel >= barrelCount)
+		{
+			m_curBarrel = 0;
+			m_numShotsForCurBarrel = m_template->getShotsPerBarrel();
+		}
+		// UA build: a clip starts at the first tube again, so that the cover that goes is the one of the rocket
+		if (m_template->uaIsVolley() && m_ammoInClip == m_template->getClipSize())
 		{
 			m_curBarrel = 0;
 			m_numShotsForCurBarrel = m_template->getShotsPerBarrel();

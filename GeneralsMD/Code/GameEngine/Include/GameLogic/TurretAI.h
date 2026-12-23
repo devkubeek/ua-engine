@@ -124,7 +124,7 @@ class TurretAIIdleScanState : public TurretState
 {
 	MEMORY_POOL_GLUE_WITH_USERLOOKUP_CREATE(TurretAIIdleScanState, "TurretAIIdleScanState")
 public:
-	TurretAIIdleScanState( TurretStateMachine* machine ) : TurretState( machine, "TurretAIIdleScanState"), m_desiredAngle(0) { }
+	TurretAIIdleScanState( TurretStateMachine* machine ) : TurretState( machine, "TurretAIIdleScanState"), m_desiredAngle(0), m_desiredPitch(0), m_stepsDone(0) { }
 	virtual StateReturnType onEnter() override;
 	virtual void onExit( StateExitType status ) override;
 	virtual StateReturnType update() override;
@@ -136,6 +136,8 @@ protected:
 	virtual void loadPostProcess() override;
 private:
 	Real m_desiredAngle;
+	Real m_desiredPitch;			///< UA build: patrol only
+	UnsignedInt m_stepsDone;	///< UA build: patrol only, for the soft start
 };
 EMPTY_DTOR(TurretAIIdleScanState)
 
@@ -234,6 +236,9 @@ public:
 	SimulationFrameValue<UnsignedInt>			m_minIdleScanInterval;	///< min interval between idle scans
 	SimulationFrameValue<UnsignedInt>			m_maxIdleScanInterval;	///< max interval between idle scans
 	SimulationFrameValue<UnsignedInt>			m_recenterTime;					///< time to wait before recentering turret
+	Real						m_patrolTurnRate;				///< UA build: share of the turn rate while idle; nonzero = the turret patrols its sector and never recenters
+	Real						m_minPatrolPitch;				///< UA build: lowest pitch of a patrolling turret
+	Real						m_maxPatrolPitch;				///< UA build: highest pitch of a patrolling turret
 	Bool						m_initiallyDisabled;		///< manually controlled and disabled.
 	Bool						m_firesWhileTurning;    ///< so the firing state does not instantly expire the turning state
 	Bool						m_isAllowsPitch;				///< This type of turret can pitch up and down as well as spin
@@ -283,6 +288,9 @@ public:
 	UnsignedInt getMinIdleScanInterval() const { return m_data->m_minIdleScanInterval;	}
 	UnsignedInt getMaxIdleScanInterval() const { return m_data->m_maxIdleScanInterval;	}
 	UnsignedInt getRecenterTime() const { return m_data->m_recenterTime;	}
+	Real getPatrolTurnRate() const { return m_data->m_patrolTurnRate; }	// UA build
+	Real getMinPatrolPitch() const { return m_data->m_minPatrolPitch; }
+	Real getMaxPatrolPitch() const { return m_data->m_maxPatrolPitch; }
 	Object* getOwner() { return m_owner; }
 	const Object* getOwner() const { return m_owner; }
 

@@ -574,12 +574,20 @@ static void initLabelVersion()
 static Int s_uaMenuChoice = 0;
 static Int s_uaTopFrames = 0;   // keep the overlay above the stock menu while its fade-in runs   // 1 quick battle, 2 full skirmish setup, 0 decided by Shift
 // Quick game, (custom game, only with the older mod picture), online, options, exit
-static const Int UA_BTN_OLD[5][4] = { {56,142,380,84}, {56,240,380,56}, {56,310,380,56}, {56,386,185,41}, {251,386,185,41} };
-static const Int UA_BTN_NEW[5][4] = { {56,142,380,84}, {0,0,0,0}, {56,240,380,84}, {56,344,185,41}, {251,344,185,41} };
+// UA_MenuMain2 adds saved games and replays
+enum { UA_BUTTONS = 7 };
+static const Int UA_BTN_OLD[UA_BUTTONS][4] = { {56,142,380,84}, {56,240,380,56}, {56,310,380,56}, {56,386,185,41}, {251,386,185,41} };
+static const Int UA_BTN_NEW[UA_BUTTONS][4] = { {56,142,380,84}, {0,0,0,0}, {56,240,380,84}, {56,344,185,41}, {251,344,185,41} };
+static const Int UA_BTN_ALL[UA_BUTTONS][4] = { {56,142,380,84}, {0,0,0,0}, {56,240,380,84}, {56,394,185,41}, {251,394,185,41}, {56,344,185,41}, {251,344,185,41} };
 
 // UA_MenuMain came with the menu that has only "quick game" and "online"; without it the mod still has the older picture
 static const Image *uaMenuLeftImage( const Int (**buttons)[4] )
 {
+	if (const Image *all = TheMappedImageCollection ? TheMappedImageCollection->findImageByName("UA_MenuMain2") : nullptr)
+	{
+		*buttons = UA_BTN_ALL;
+		return all;
+	}
 	const Image *img = TheMappedImageCollection ? TheMappedImageCollection->findImageByName("UA_MenuMain") : nullptr;
 	*buttons = img ? UA_BTN_NEW : UA_BTN_OLD;
 	if (!img && TheMappedImageCollection)
@@ -594,7 +602,7 @@ static Int uaMenuButtonAt( Int mx, Int my )
 	const Real s = (Real)TheDisplay->getHeight() / 720.0f;
 	const Int (*UA_BTN)[4];
 	uaMenuLeftImage(&UA_BTN);
-	for (Int i = 0; i < 5; ++i)
+	for (Int i = 0; i < UA_BUTTONS; ++i)
 	{
 		const Int x = (Int)(UA_BTN[i][0] * s), y = (Int)(UA_BTN[i][1] * s);
 		if (mx >= x && my >= y && mx < x + (Int)(UA_BTN[i][2] * s) && my < y + (Int)(UA_BTN[i][3] * s))
@@ -693,7 +701,7 @@ static void uaMenuDraw( GameWindow *window, WinInstanceData *instData )
 	}
 	// the model reaches under the see-through buttons on narrow screens
 	if (model)
-		for (Int i = 1; i < 5; ++i)
+		for (Int i = 1; i < UA_BUTTONS; ++i)
 			if (UA_BTN[i][2] > 0)
 				TheDisplay->drawFillRect((Int)(UA_BTN[i][0] * s), (Int)(UA_BTN[i][1] * s), (Int)(UA_BTN[i][2] * s), (Int)(UA_BTN[i][3] * s), GameMakeColor(9, 15, 11, 205));
 	if (left)
@@ -730,6 +738,8 @@ static WindowMsgHandledType uaMenuInput( GameWindow *window, UnsignedInt msg, Wi
 		case 2: target = buttonNetwork; break;   // LAN lobby, over the internet through our relay (UARelay.cpp)
 		case 3: target = buttonOptions; break;
 		case 4: target = buttonExit; break;
+		case 5: target = buttonLoad; break;
+		case 6: target = buttonReplay; break;
 		default: break;
 	}
 	if (target)

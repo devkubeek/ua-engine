@@ -29,6 +29,8 @@
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+
+#include "Common/UASpike.h"
 #include "Common/GameMemory.h"
 #include "Common/GameState.h"
 #include "Common/GlobalData.h"
@@ -3203,18 +3205,26 @@ void AIPlayer::update()
 {
 	//USE_PERF_TIMER(AIPlayer_update)
 
+	UASpike part("bot: starts", 5.0);
+	part.next("bot: builds the base", 5.0, nullptr);
 	doBaseBuilding();		// See if it's time to build another building.
 
+	part.next("bot: ready teams", 5.0, nullptr);
 	checkReadyTeams(); // See if any teams are ready to start.
 
+	part.next("bot: queued teams", 5.0, nullptr);
 	checkQueuedTeams(); // See if any teams are complete.
 
+	part.next("bot: builds teams", 5.0, nullptr);
 	doTeamBuilding(); // See if it's time to start another team.
 
+	part.next("bot: upgrades", 5.0, nullptr);
 	doUpgradesAndSkills(); // See if it's time to build an upgrade or buy a skill.
 
+	part.next("bot: bridges", 5.0, nullptr);
 	updateBridgeRepair(); // Handle any bridge repairs.
 
+	part.next("bot: strategy", 5.0, nullptr);
 	if (m_aiStrategy)
 	{
 		m_aiStrategy->onUpdate(*this);

@@ -4,6 +4,7 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/UASpike.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -1332,14 +1333,22 @@ Bool UAOtaman::update( AIPlayer& ai, ObjectID busyMan )
 	Player *p = ai.m_player;
 	const Int me = p->getPlayerIndex();
 	if (frame % (2 * SECOND) == (UnsignedInt)(me * 3 % (2 * SECOND)))
+	{
+		UASpike spike("otaman: builds", 3.0);
 		build(ai);
+	}
 	if (frame % (2 * SECOND) == (UnsignedInt)((me * 3 + SECOND) % (2 * SECOND)))
+	{
+		UASpike spike("otaman: trains", 3.0);
 		train(ai);
+	}
 	const Int side = UAHud_side(p);
 	if (frame % LOOK != 0 || side == 0)
 		return TRUE;
 
+	UASpike spike("otaman: looks around", 3.0);
 	lookAround();
+	spike.next("otaman: leads", 3.0, nullptr);
 	std::vector<Object *> army, shops;
 	for (const Seen& s : s_seen)
 		if (s.owner == p && s.man && !s.fort && s.obj->getAIUpdateInterface() && s.obj->getID() != busyMan && !s.obj->isKindOf(KINDOF_AIRCRAFT)

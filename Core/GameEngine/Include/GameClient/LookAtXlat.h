@@ -73,11 +73,16 @@ private:
 		SCROLL_SCREENEDGE,
 		SCROLL_COMMAND_LMB
 	};
+	void scrollSmoothly( const Coord2D &target, Real time );	// UA build: see UACamera.h
+	void stopGliding();
+
 	ICoord2D m_anchor;
 	ICoord2D m_originalAnchor;
 	ICoord2D m_currentPos;
 	Real m_anchorAngle;
 	Bool m_isScrolling;				// set to true if we are in the act of RMB scrolling
+	Coord2D m_scrollSpeed;			// UA build: scroll amount per second the camera has now
+	Real m_scrollStopTime;			// UA build: how softly the last kind of scrolling ends
 	Bool m_isRotating;					// set to true if we are in the act of MMB rotating
 	Bool m_isPitching;					// set to true if we are in the act of pitch rotation
 	Bool m_isPitchingToDefault; // set to true if we are in the act of default pitch rotation

@@ -52,6 +52,7 @@
 #include "GameClient/Shadow.h"
 #include "GameLogic/GameLogic.h"		// for real-time frame
 #include "GameLogic/Object.h"
+#include "GameLogic/Weapon.h"		// UA build: volley launcher
 #include "GameLogic/WeaponSet.h"
 #include "GameLogic/FPUControl.h"
 #include "GameLogic/Module/AIUpdate.h"
@@ -1213,6 +1214,8 @@ void W3DModelDrawModuleData::buildFieldParse(MultiIniFieldParse& p)
 		{ "ParticlesAttachedToAnimatedBones",	INI::parseBool, nullptr, offsetof(W3DModelDrawModuleData, m_particlesAttachedToAnimatedBones) },
 		{ "MinLODRequired",		INI::parseStaticGameLODLevel,	nullptr,	offsetof(W3DModelDrawModuleData, m_minLODRequired) },
 		{ "ProjectileBoneFeedbackEnabledSlots", INI::parseBitString32, TheWeaponSlotTypeNames, offsetof(W3DModelDrawModuleData, m_projectileBoneFeedbackEnabledSlots) },
+		{ "VolleyLauncher", INI::parseBool, nullptr, offsetof(W3DModelDrawModuleData, m_uaVolleyLauncher) },	// UA build
+		{ "VolleyReloadPitch", INI::parseAngleReal, nullptr, offsetof(W3DModelDrawModuleData, m_uaReloadPitch) },
 		{ "DefaultConditionState", W3DModelDrawModuleData::parseConditionState, (void*)PARSE_DEFAULT, 0 },
 		{ "ConditionState", W3DModelDrawModuleData::parseConditionState, (void*)PARSE_NORMAL, 0 },
 		{ "AliasConditionState", W3DModelDrawModuleData::parseConditionState, (void*)PARSE_ALIAS, 0 },
@@ -1822,6 +1825,8 @@ void W3DModelDraw::uaUpdateCage()
 			bone = m_renderObject->Get_Bone_Index("TURRET");
 		if (bone == 0)
 			bone = m_renderObject->Get_Bone_Index("TURRET01");
+		if (m_renderObject->Get_Bone_Index("POST01") != 0)	// a pickup: its turret is a man at a gun, the roof would go through him
+			bone = 0;
 	}
 	if (!m_renderObject || !obj || !obj->uaHasCage() || obj->isEffectivelyDead() || bone == 0)
 	{
@@ -2623,6 +2628,57 @@ void W3DModelDraw::stopClientParticleSystems()
 }
 
 //-------------------------------------------------------------------------------------------------
+// UA build: picture of a volley launcher, whose tubes serve all weapons with ProjectileBoneFeedbackEnabledSlots.
+// Shows as many covers as the emptiest of them has rockets (new ones come one by one during the reload) and returns
+// how far the launcher lies in its reload position, 0..1. Reads the game logic, never changes it.
+static Real uaSmooth( Real lo, Real hi, Real x )
+{
+	const Real t = min(1.0f, max(0.0f, (x - lo) / (hi - lo)));
+	return t * t * (3.0f - 2.0f * t);
+}
+
+Real W3DModelDraw::uaUpdateVolley()
+{
+	const Object *obj = getDrawable()->getObject();
+	if (!obj || !m_renderObject)
+		return 0.0f;
+
+	Real lying = 0.0f;
+	Int tubes = 0;
+	Int left = 0;
+	WeaponSlotType shownSlot = PRIMARY_WEAPON;
+	for (Int slot = 0; slot < WEAPONSLOT_COUNT; ++slot)
+	{
+		if ((getW3DModelDrawModuleData()->m_projectileBoneFeedbackEnabledSlots & (1 << slot)) == 0)
+			continue;
+		const Weapon *w = obj->getWeaponInWeaponSlot((WeaponSlotType)slot);
+		if (!w || w->getClipSize() <= 0)
+			continue;
+
+		Int here = w->getRemainingAmmo();
+		if (w->getStatus() == RELOADING_CLIP)
+		{
+			const Real done = w->getPercentReadyToFire();
+			here = REAL_TO_INT_FLOOR(max(0.0f, done - 0.25f) / 0.6f * w->getClipSize());
+			lying = max(lying, uaSmooth(0.08f, 0.25f, done) * (1.0f - uaSmooth(0.84f, 1.0f, done)));
+		}
+		here = min(here, w->getClipSize());
+		if (tubes == 0 || here < left)
+		{
+			tubes = w->getClipSize();
+			left = here;
+			shownSlot = (WeaponSlotType)slot;
+		}
+	}
+	if (tubes > 0 && tubes * 100 + left != m_uaTubesShown)		// more tubes after an upgrade
+	{
+		m_uaTubesShown = tubes * 100 + left;
+		doHideShowProjectileObjects(left, tubes, shownSlot);
+	}
+	return lying;
+}
+
+//-------------------------------------------------------------------------------------------------
 /*
 	DANGER WARNING READ ME
 	DANGER WARNING READ ME
@@ -2655,6 +2711,10 @@ void W3DModelDraw::handleClientTurretPositioning()
 				const AIUpdateInterface* ai = obj->getAIUpdateInterface();
 				if (ai)
 					ai->getTurretRotAndPitch((WhichTurretType)tslot, &turretAngle, &turretPitch);
+			}
+			if (getW3DModelDrawModuleData()->m_uaVolleyLauncher)		// UA build
+			{
+				turretPitch += (getW3DModelDrawModuleData()->m_uaReloadPitch - turretPitch) * uaUpdateVolley();
 			}
 
 			// do turret, if any
@@ -3037,6 +3097,7 @@ void W3DModelDraw::nukeCurrentRender(Matrix3D* xform)
 			W3DDisplay::m_3DScene->Remove_Render_Object(m_renderObject);
 		REF_PTR_RELEASE(m_renderObject);
 		m_renderObject = nullptr;
+		m_uaTubesShown = -1;	// UA build
 	}
 	else
 	{
@@ -3535,6 +3596,7 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 		}
 		else
 		{
+			m_uaTubesShown = -1;	// UA build
 			m_renderObject = W3DDisplay::m_assetManager->Create_Render_Obj(newState->m_modelName.str(), draw->getScale(), m_hexColor);
 			DEBUG_ASSERTCRASH(m_renderObject, ("*** ASSET ERROR: Model %s not found!",newState->m_modelName.str()));
 		}
@@ -4447,6 +4509,9 @@ void W3DModelDraw::updateProjectileClipStatus( UnsignedInt shotsRemaining, Unsig
 {
 	if ((getW3DModelDrawModuleData()->m_projectileBoneFeedbackEnabledSlots & (1 << slot)) == 0)
 		return; // Only if specified.
+
+	if (getW3DModelDrawModuleData()->m_uaVolleyLauncher)
+		return;	// UA build: uaUpdateVolley() does it, also while nothing is attacked
 
 	doHideShowProjectileObjects( shotsRemaining, maxShots, slot );// Means effectively, show m of n.
 }

@@ -1889,6 +1889,19 @@ Int BaseHeightMapRenderObjClass::initHeightData(Int x, Int y, WorldHeightMap *pM
 	return 0;
 }
 
+Int BaseHeightMapRenderObjClass::uaPropsFromSun(RenderInfoClass &rinfo, Int first, Int budget)
+{
+	return m_propBuffer ? m_propBuffer->drawPropsFromSun(rinfo, first, budget) : -1;
+}
+
+void BaseHeightMapRenderObjClass::uaTreesFromSun()
+{
+	if (m_treeBuffer)
+		m_treeBuffer->drawTreesFromSun();
+	if (m_bridgeBuffer)
+		m_bridgeBuffer->uaBridgesFromSun();
+}
+
 //=============================================================================
 // BaseHeightMapRenderObjClass::clearAllScorches
 //=============================================================================

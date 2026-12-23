@@ -35,6 +35,7 @@
 #include "Common/GlobalData.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
+#include "GameLogic/UAMud.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/PhysicsUpdate.h"
@@ -527,6 +528,8 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 		const Real rotationFactor = getW3DTankTruckDrawModuleData()->m_rotationSpeedMultiplier;
 		const Real powerslideRotationAddition = getW3DTankTruckDrawModuleData()->m_powerslideRotationAddition * m_isPowersliding;
 
+		if (UAMud_spins(obj))
+			speed *= 3.5f;	// UA build: the wheels spin in the mud
 		m_frontWheelRotation += rotationFactor*speed;
 		m_rearWheelRotation += rotationFactor*(speed+powerslideRotationAddition);
 		m_frontWheelRotation = WWMath::Normalize_Angle(m_frontWheelRotation);
@@ -694,7 +697,7 @@ void W3DTankTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 	if (m_treadCount)
 	{
 		Real offset_u;
-		Real treadScrollSpeed=getW3DTankTruckDrawModuleData()->m_treadAnimationRate;
+		Real treadScrollSpeed=getW3DTankTruckDrawModuleData()->m_treadAnimationRate * (UAMud_spins(obj) ? 1.7f : 1.0f);
 		TreadObjectInfo *pTread=m_treads;
 		Real maxSpeed=obj->getAIUpdateInterface()->getCurLocomotorSpeed();
 /* Commented out because these vehicles are presumed not to turn via treads.

@@ -289,6 +289,8 @@ private:
 
 	Coord3D m_previousLookAtPosition;
 	Coord2D m_scrollAmount;													///< scroll speed
+	Real m_springZoom, m_springZoomSpeed;						///< UA build: zoom as the smooth camera left it, and its speed per second
+	Real m_springGround, m_springGroundSpeed;				///< UA build: the same for the ground level under the pivot
 	Real m_scrollAmountCutoffSqr;										///< scroll speed at which we do not adjust height
 
 #if PRESERVE_RETAIL_SCRIPTED_CAMERA

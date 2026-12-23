@@ -19,6 +19,8 @@
 // GeneralsX @refactor fbraz3 17/12/2026 Modular Maverick AI Strategy extracted from AIPlayer/AISkirmishPlayer
 
 #include "PreRTS.h"
+
+#include "Common/UASpike.h"
 #include "Common/ActionManager.h"
 #include "Common/BuildAssistant.h"
 #include "Common/GameMemory.h"
@@ -236,7 +238,11 @@ void MaverickAIStrategy::onUpdate( AIPlayer &aiPlayer )
 	if( UAOtaman::update( aiPlayer, m_capturerID ) )
 	{
 		if( aiPlayer.m_player->isPlayableSide() && ( !m_influence.isBuilt() || TheGameLogic->getFrame() - m_influence.getBuiltFrame() >= (UnsignedInt)(3 * LOGICFRAMES_PER_SECOND) ) )
+		{
+			UASpike spike( "maverick: influence", 3.0 );
 			rebuildInfluence( aiPlayer );
+		}
+		UASpike spike( "maverick: capture", 3.0 );
 		doCapture( aiPlayer );
 		return;
 	}

@@ -37,11 +37,14 @@
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "Common/GameUtility.h"
 #include "Common/GlobalData.h"
+#include "Common/UASpike.h"
+#include "GameClient/Display.h"
 #include "Common/PerfTimer.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "GameLogic/Object.h"
 #include "GameClient/UAHud.h"
+#include "GameClient/UAWeather.h"
 #include "GameLogic/GameLogic.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/ParticleSys.h"
@@ -51,6 +54,7 @@
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
 #include "W3DDevice/GameClient/W3DShadow.h"
+#include "W3DDevice/GameClient/W3DPostProcess.h"
 #include "W3DDevice/GameClient/W3DStatusCircle.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DShroud.h"
@@ -537,6 +541,92 @@ void RTS3DScene::Visibility_Check(CameraClass * camera)
    Visibility_Checked = true;
 }
 
+/// UA build: things that stay as they are for a long time: houses, walls, wrecks of the map. Not what is being built or turns its guns.
+static Bool uaStands(Drawable *draw)
+{
+	if (!draw)
+		return TRUE;		// a house as it was last seen in the fog
+	if (!draw->isKindOf(KINDOF_IMMOBILE) && !draw->isKindOf(KINDOF_STRUCTURE))
+		return FALSE;
+	const Object *obj = draw->getObject();
+	return !draw->isKindOf(KINDOF_FS_BASE_DEFENSE) && !(obj && (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) || obj->testStatus(OBJECT_STATUS_SOLD)));
+}
+
+//============================================================================
+// RTS3DScene::uaDrawFromSun
+//=============================================================================
+/** UA build: the shadow map. Only the shape counts: no light, no fog of war, no sorting. What the player may not see
+throws no shadow, and neither does what the game itself draws without one (stealth).
+Without still: what can move, and the trees; standing gets a number that changes when the standing things do.
+With still: what stands, in steps. 0 to 31: the things of the game in 32 parts, then the props of the map;
+goes on until the triangles of the budget are used up; -1 when all are done. Returns how many things were drawn. */
+//=============================================================================
+Int RTS3DScene::uaDrawFromSun(CameraClass &seen, Int *still, Int budget, UnsignedInt *standing)
+{
+#ifdef DIRTY_CONDITION_FLAGS
+	StDrawableDirtyStuffLocker lockDirtyStuff;
+#endif
+	const Int PARTS = 32;
+	// in steps: also not longer than a few milliseconds, however few triangles there are
+	const Bool steps = budget < 1000000;
+	const UnsignedInt begun = timeGetTime();
+	RenderInfoClass rinfo(seen);
+	const Bool sorting = WW3D::Is_Sorting_Enabled();
+	const Bool lists = WW3D::Are_Static_Sort_Lists_Enabled();
+	WW3D::Enable_Sorting(false);
+	WW3D::Enable_Static_Sort_Lists(false);
+	TheDX8MeshRenderer.Set_Camera(&rinfo.Camera);
+
+	Int drawn = 0;
+	if (standing)
+		*standing = 0;
+	do
+	{
+		if (still && *still >= PARTS)
+			break;
+		RefRenderObjListIterator it(&RenderList);
+		for (it.First(); !it.Is_Done(); it.Next())
+		{
+			RenderObjClass *robj = it.Peek_Obj();
+			// the list changes from one step to the next, the place in memory does not
+			const UnsignedInt mark = (UnsignedInt)((size_t)robj >> 4) * 2654435761u;
+			if (still && (Int)(mark >> 27) != *still)
+				continue;
+			const Int kind = robj->Class_ID();
+			if ((kind != RenderObjClass::CLASSID_HLOD && kind != RenderObjClass::CLASSID_MESH && kind != RenderObjClass::CLASSID_DISTLOD) || robj->Is_Hidden())
+				continue;
+			const DrawableInfo *drawInfo = (const DrawableInfo *)robj->Get_User_Data();
+			Drawable *draw = drawInfo ? drawInfo->m_drawable : nullptr;
+			if (draw && (!draw->getShadowsEnabled() || draw->isDrawableEffectivelyHidden() || draw->getFullyObscuredByShroud() || draw->getEffectiveOpacity() < 0.7f))
+				continue;
+			if (seen.Cull_Sphere(robj->Get_Bounding_Sphere()))
+				continue;
+			const Bool stands = drawInfo && uaStands(draw);
+			if (stands != (still != nullptr))
+			{
+				if (stands && standing)
+					*standing += mark | 1;
+				continue;
+			}
+			robj->Render(rinfo);
+			budget -= robj->Get_Num_Polys() + 400;
+			++drawn;
+		}
+	} while (still && ++*still < PARTS && budget > 0 && !(steps && timeGetTime() - begun >= 2));
+	if (still && *still >= PARTS && budget > 0 && !(steps && timeGetTime() - begun >= 2))
+	{
+		const Int next = TheTerrainRenderObject ? TheTerrainRenderObject->uaPropsFromSun(rinfo, *still - PARTS, budget) : -1;
+		*still = next < 0 ? -1 : next + PARTS;
+	}
+	TheDX8MeshRenderer.Flush();
+	if (TheTerrainRenderObject && !still)
+		TheTerrainRenderObject->uaTreesFromSun();
+
+	WW3D::Enable_Sorting(sorting);
+	WW3D::Enable_Static_Sort_Lists(lists);
+	return drawn;
+}
+
 //============================================================================
 // RTS3DScene::renderSingleDrawable
 //=============================================================================
@@ -757,6 +847,21 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 		{
 			//Must be ghost object because we don't fog normal things.  Fogged objects always have a predefined
 			//lighting environment applied which emulates the look of fog.
+			// UA build: while the fog still comes down, the house gets full light and the fog of the ground around it
+			W3DShroud *fog = TheTerrainRenderObject ? TheTerrainRenderObject->getShroud() : nullptr;
+			if (fog && m_shroudMaterialPass && m_customPassMode == SCENE_PASS_DEFAULT && fog->getDrawnLevel(sph.Center.X, sph.Center.Y) > TheGlobalData->m_fogAlpha + 6)
+			{
+				lightEnv.Reset(sph.Center, ambient);
+				for (Int globalLightIndex = 0; globalLightIndex < m_numGlobalLights; globalLightIndex++)
+					lightEnv.Add_Light(*m_globalLight[globalLightIndex]);
+				lightEnv.Pre_Render_Update(rinfo.Camera.Get_Transform());
+				rinfo.light_environment = &lightEnv;
+				rinfo.Push_Material_Pass(m_shroudMaterialPass);
+				robj->Render(rinfo);
+				rinfo.Pop_Material_Pass();
+				rinfo.light_environment = nullptr;
+				return;
+			}
 			rinfo.light_environment = &m_foggedLightEnv;
 			robj->Render(rinfo);
 			rinfo.light_environment = nullptr;
@@ -814,6 +919,14 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 
 			if (m_customPassMode == SCENE_PASS_DEFAULT)
 			{
+				// UA build: the logic sees it already, the light on the ground is still coming: no bright soldier on dark ground
+				if (ss == OBJECTSHROUD_CLEAR && obj && m_shroudMaterialPass && !obj->isKindOf(KINDOF_AIRCRAFT) && !obj->isAirborneTarget())
+				{
+					W3DShroud *fog = TheTerrainRenderObject ? TheTerrainRenderObject->getShroud() : nullptr;
+					if (fog && fog->getDrawnLevel(sph.Center.X, sph.Center.Y) < TheGlobalData->m_clearAlpha - 8)
+						ss = OBJECTSHROUD_PARTIAL_CLEAR;
+				}
+
 				if (ss <= OBJECTSHROUD_CLEAR)
 				{
 					robj->Render(rinfo);
@@ -850,8 +963,39 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 //DECLARE_PERF_TIMER(translucentRender)
 
 /**Draw everything that was submitted from this scene*/
+/** UA build: from here on the alpha of the picture says how much smoke lies over a place. The light and the shadows of
+our shaders belong to the ground and the things on it: without this the smoke itself would get their shape, like cloth. */
+static void uaNothingCovered()
+{
+	struct { Vector4 p; DWORD color; } v[4];
+	const Real right = TheDisplay->getWidth(), low = TheDisplay->getHeight();
+	for (Int i = 0; i < 4; ++i)
+	{
+		v[i].p.Set(i & 1 ? right : -1.0f, i & 2 ? low : -1.0f, 0.0f, 1.0f);
+		v[i].color = 0;
+	}
+	Renderer::Set_Shader(ShaderClass::_PresetOpaqueSolidShader);
+	VertexMaterialClass *vmat = VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
+	Renderer::Set_Material(vmat);
+	REF_PTR_RELEASE(vmat);
+	Renderer::Set_Texture(0, nullptr);
+	Renderer::Apply_Render_State_Changes();
+	LPDIRECT3DDEVICE8 dev = DX8Wrapper::_Get_D3D_Device8();
+	dev->SetVertexShader(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_ALPHA);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZENABLE, FALSE);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_STENCILENABLE, FALSE);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_CULLMODE, D3DCULL_NONE);
+	dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, v, sizeof(v[0]));
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZENABLE, TRUE);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0x7);
+	ShaderClass::Invalidate();
+}
+
 void RTS3DScene::Flush(RenderInfoClass & rinfo)
 {
+	static UASpike::Tally s_part[4];
+	UASpike part("world: models to the card", 8.0, &s_part[0]);
 	// TheSuperHackers @bugfix Now always prepares shadows to guarantee correct state before doing any
 	// shadow draw calls. Originally just drawing shadows for trees would not properly prepare shadows.
 	PrepareShadows();
@@ -873,6 +1017,7 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	// (gth) CNC3 Flush the shader meshes
 	SHD_FLUSH;
 
+	part.next("world: trees", 8.0, &s_part[1]);
 	// Draw the trees last so they alpha blend onto everything correctly.
 	DoTrees(rinfo);
 
@@ -880,11 +1025,20 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 		DoShadows(rinfo, true);	//draw all stencil shadows
 
+	part.next("world: water and glass", 8.0, &s_part[2]);
 	WW3D::Render_And_Clear_Static_Sort_Lists(rinfo);	//draws things like water
 
 	if (m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE)
 		flushTranslucentObjects(rinfo);	//draw all translucent meshes which don't need per-polygon sorting.
 
+	part.next("world: smoke and fire", 8.0, &s_part[3]);
+	const Bool cover = TheW3DPostProcess && m_customPassMode == SCENE_PASS_DEFAULT && Get_Extra_Pass_Polygon_Mode() == EXTRA_PASS_DISABLE && TheW3DPostProcess->wantsCover();
+	if (cover)
+	{
+		uaNothingCovered();
+		SortingRendererClass::Keep_Cover(true, TheW3DPostProcess->glowShader());
+		TheW3DPostProcess->haveCover();
+	}
 	{
 		//USE_PERF_TIMER(translucentRender)
 
@@ -894,6 +1048,8 @@ void RTS3DScene::Flush(RenderInfoClass & rinfo)
 
 		SortingRendererClass::Flush();	//draw sorted translucent polygons like particles.
 	}
+	if (cover)
+		SortingRendererClass::Keep_Cover(false);
 	TheDX8MeshRenderer.Clear_Pending_Delete_Lists();
 }
 
@@ -908,6 +1064,9 @@ void RTS3DScene::updateFixedLightEnvironments(RenderInfoClass & rinfo)
 		infantryLightScale = TheGlobalData->m_scriptOverrideInfantryLightScale;
 	else
 		infantryLightScale = TheGlobalData->m_infantryLightScale[TheGlobalData->m_timeOfDay];
+
+	Real night = 0.0f, rain = 0.0f;
+	UAWeather_look(&night, &rain);
 
 	//Generate the default light environment
 	m_defaultLightEnv.Reset(Vector3(0,0,0), Get_Ambient_Light());
@@ -928,6 +1087,18 @@ void RTS3DScene::updateFixedLightEnvironments(RenderInfoClass & rinfo)
     static Vector3 id (1.0f, 1.0f, 1.0f);
     oldDiffuse.Cap_Absolute_To(id);
     oldAmbient.Cap_Absolute_To(id);
+		if (night > 0.0f)
+		{
+			// UA build: the scale of the day makes the light on soldiers plain white. At night they get the moonlight
+			// of everything else, only stronger; its colour stays, because all three parts are cut down together.
+			Vector3 moon;
+			m_globalLight[globalLightIndex]->Get_Diffuse(&moon);
+			moon *= 1.45f;
+			const Real most = max(moon.X, max(moon.Y, moon.Z));
+			if (most > 1.0f)
+				moon *= 1.0f / most;
+			oldDiffuse = oldDiffuse * (1.0f - night) + moon * night;
+		}
 		m_infantryLight[globalLightIndex]->Set_Ambient(oldAmbient);//CLAMPED
 		m_infantryLight[globalLightIndex]->Set_Diffuse(oldDiffuse);//CLAMPED
 
@@ -1113,6 +1284,8 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 	StDrawableDirtyStuffLocker lockDirtyStuff;
 #endif
 
+	static UASpike::Tally s_part[3];
+	UASpike part("world: what is seen, animation", 8.0, &s_part[0]);
 	RenderObjClass *terrainObject=nullptr,*robj;
 	m_translucentObjectsCount = 0;	//start of new frame so no translucent objects
 	m_occludedObjectsCount = 0;
@@ -1145,6 +1318,7 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 		}
 	}
 
+	part.next("world: ground", 8.0, &s_part[1]);
 	//terrain needs to be rendered first
 	if (terrainObject)	// Don't check visibility - terrain is always visible. jba.
 	{
@@ -1176,6 +1350,7 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 	}
 #endif
 
+	part.next("world: objects", 8.0, &s_part[2]);
 	// loop through all render objects in the list:
 	for (it.First(&RenderList); !it.Is_Done();)
 	{
@@ -1434,7 +1609,11 @@ void RTS3DScene::flushOccludedObjectsIntoStencil(RenderInfoClass & rinfo)
 					RGB_To_HSV(hsv,Vector3(((color>>16)&0xff)/255.0f,((color>>8)&0xff)/255.0f,(color &0xff)/255.0f));
 					hsv.Z*=TheGlobalData->m_occludedLuminanceScale;
 					HSV_To_RGB(rgb,hsv);
-					visiblePlayerColors[numVisiblePlayerColors++]=DX8Wrapper::Convert_Color(rgb,0.5f);
+					// UA build: next to real shadows a dark shape on a wall reads as a wrong one: here it is a pale veil
+					const Bool veil = TheW3DPostProcess && TheW3DPostProcess->haveSunMap();
+					if (veil)
+						rgb = rgb * 0.6f + Vector3(0.38f, 0.38f, 0.38f);
+					visiblePlayerColors[numVisiblePlayerColors++]=DX8Wrapper::Convert_Color(rgb, veil ? 0.30f : 0.5f);
 				}
 
 				Int thisPlayerColorIndex=playerColorIndex[k];

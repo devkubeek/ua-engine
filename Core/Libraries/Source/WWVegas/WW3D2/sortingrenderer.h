@@ -26,6 +26,8 @@ class SphereClass;
 class SortingRendererClass
 {
 	static bool _EnableTriangleDraw;
+	static bool _KeepCover;
+	static unsigned long _GlowShader;
 
 	static void Flush_Sorting_Pool();
 	static void Insert_To_Sorted_List(SortingNodeStruct* state);
@@ -46,6 +48,8 @@ public:
 		unsigned short vertex_count);
 
 	static void Flush();
+	/// UA build: while on, only smoke and other see-through things write the alpha of the picture: how much of it they cover
+	static void Keep_Cover( bool on, unsigned long glow_shader = 0 ) { _KeepCover = on; _GlowShader = glow_shader; }
 	static void Deinit();
 
 	static void SetMinVertexBufferSize( unsigned val );

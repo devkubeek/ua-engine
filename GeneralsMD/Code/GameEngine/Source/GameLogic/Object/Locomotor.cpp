@@ -861,6 +861,12 @@ void Locomotor::startMove()
 //-------------------------------------------------------------------------------------------------
 Real Locomotor::getMaxSpeedForCondition(BodyDamageType condition) const
 {
+	return uaMaxSpeed(condition, m_uaGrip);
+}
+
+//-------------------------------------------------------------------------------------------------
+Real Locomotor::uaMaxSpeed(BodyDamageType condition, Real grip) const
+{
 	Real speed;
 
 	if( IS_CONDITION_BETTER( condition, TheGlobalData->m_movementPenaltyDamageState ) )
@@ -872,7 +878,7 @@ Real Locomotor::getMaxSpeedForCondition(BodyDamageType condition) const
 	if (speed > maxSpeed)
 		speed = maxSpeed;
 
-	return speed * UAWeather_speed(m_template->m_appearance) * m_uaLoad;
+	return speed * UAWeather_speed(m_template->m_appearance) * m_uaLoad * grip;
 }
 
 //-------------------------------------------------------------------------------------------------

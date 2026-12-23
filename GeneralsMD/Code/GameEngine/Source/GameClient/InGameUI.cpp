@@ -79,6 +79,7 @@
 #include "GameClient/SelectionXlat.h"
 #include "GameClient/Shadow.h"
 #include "GameClient/GlobalLanguage.h"
+#include "GameClient/UAAnnounce.h"
 #include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
 #include "GameClient/UAHudLayout.h"
@@ -2585,6 +2586,7 @@ void InGameUI::freeMessageResources()
 	Int i;
 
 	UAFeed_reset();
+	UAAnnounce_reset();
 
 	// release display strings and set text to empty
 	for( i = 0; i < MAX_UI_MESSAGES; i++ )
@@ -4121,6 +4123,7 @@ void InGameUI::postDraw()
 		// GeneralsX @feature ClaudeCode 22/11/2026 Game messages start at the left edge of the UI layout rect instead of the far screen corner.
 		x = m_messagePosition.x + TheDisplay->getUILayoutOriginX();
 		y = m_messagePosition.y;
+		UAAnnounce_draw();
 		UAFeed_draw();   // UA build: on the left at half height, clear of the match bar
 		for( i = MAX_UI_MESSAGES - 1; i >= 0; i-- )
 		{

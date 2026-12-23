@@ -46,9 +46,11 @@ int GeneralsXBrowserShouldHoldMatch(void);
 #endif
 
 #include "Common/AudioAffect.h"
+#include "Common/UASpike.h"
 #include "Common/AudioHandleSpecialValues.h"
 #include "Common/BuildAssistant.h"
 #include "Common/CRCDebug.h"
+#include "GameClient/UASelfTest.h"
 #include "Common/FramePacer.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
@@ -107,7 +109,9 @@ int GeneralsXBrowserShouldHoldMatch(void);
 #include "GameClient/CampaignManager.h"
 #include "GameClient/GameWindowTransitions.h"
 
+#include "GameClient/UAAnnounce.h"
 #include "GameClient/UAWeather.h"
+#include "GameLogic/UAMud.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/CaveSystem.h"
@@ -1246,6 +1250,14 @@ void GameLogic::startNewGame( Bool loadingSaveGame )
 	}
 }
 
+/// UA build: is this thing of the map only a picture on this computer (a prop) and no object; the same answer for a new game and a loaded one
+static Bool isClientProp( const ThingTemplate *thingTemplate, Bool forceFluffToProp )
+{
+	// Objects that are cleared by building, but aren't fences, are fluff. jba. [7/14/2003]
+	const Bool isFluff = thingTemplate->isKindOf(KINDOF_CLEARED_BY_BUILD) && thingTemplate->getFenceWidth() == 0.0f;
+	return thingTemplate->isKindOf(KINDOF_PROP) || (isFluff && forceFluffToProp);
+}
+
 void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 {
 
@@ -2010,6 +2022,10 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		forceFluffToProp = TRUE; // Always do client side fluff - faster, and syncs properly. jba.
 	}
 
+	// UA build: a saved game brings its own switch (PartitionManager::xfer)
+	UASight_newGame(TheGameInfo ? TheGameInfo->getSight() : TRUE, useTrees);
+	UAMud_newGame();
+
 	if( loadingSaveGame ) {
 		// Loading a loadingSaveGame, need to add the trees to the client. jba. [8/11/2003]
 		for (MapObject *pMapObj = MapObject::getFirstMapObject(); pMapObj; pMapObj = pMapObj->getNext())
@@ -2028,6 +2044,11 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 			if (thingTemplate->isKindOf(KINDOF_OPTIMIZED_TREE)) {
 				createOptimizedTree(thingTemplate, &pos, angle);
+			}
+			else if (isClientProp(thingTemplate, forceFluffToProp) && !pMapObj->getFlag(FLAG_BRIDGE_FLAGS) && !pMapObj->getFlag(FLAG_ROAD_FLAGS) && !thingTemplate->isBridgeLike()) {
+				// UA build: props are no objects and not in the save, so all rocks and small things were gone after loading.
+				// The order is the one of a new game: W3DPropBuffer::xfer then takes away what buildings had cleared.
+				TheTerrainVisual->addProp(thingTemplate, &pos, angle);
 			}
 		}
 	}
@@ -2075,15 +2096,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			}
 
 #if 1
-			Bool isProp = thingTemplate->isKindOf(KINDOF_PROP);
-			Bool isFluff = false;
-			if (thingTemplate->isKindOf(KINDOF_CLEARED_BY_BUILD)) {
-				if (thingTemplate->getFenceWidth() == 0.0f) {
-					// Objects that are cleared by building, but aren't fences, are fluff. jba. [7/14/2003]
-					isFluff = true;
-				}
-			}
-			if (isProp || (isFluff && forceFluffToProp)) {
+			if (isClientProp(thingTemplate, forceFluffToProp)) {
 				TheTerrainVisual->addProp(thingTemplate, &pos, angle);
 				continue;
 			}
@@ -2924,6 +2937,8 @@ void GameLogic::processCommandList( CommandList *list )
 			}
 		}
 
+		if (!sawCRCMismatch)
+			++UASelfTest_sameStates;		// UA build: the self-test shows that the states were really compared
 		if (sawCRCMismatch)
 		{
 			// GeneralsX @build GitHubCopilot 12/04/2026 Dump frame CRC set to stderr so Linux/macOS logs can be compared directly.
@@ -4033,6 +4048,7 @@ void GameLogic::update()
 	ScopedFPUGuard fpuGuard;
 
 	LatchRestore<Bool> inUpdateLatch(m_isInUpdate, TRUE);
+	UASelfTest_logic();
 #ifdef DO_UNIT_TIMINGS
 	unitTimings();
 #endif
@@ -4077,9 +4093,15 @@ void GameLogic::update()
 
 	// update (execute) scripts
 	{
+		UASpike spike("logic: scripts", 5.0);
 		TheScriptEngine->UPDATE();
 	}
 	UAWeather_logicUpdate();
+	{
+		UASpike spike("logic: sight", 5.0);
+		UASight_logicUpdate();
+	}
+	UAAnnounce_logicUpdate();
 
 	// TheSuperHackers @info Updates the frozen time status because it may have changed after the script engine update.
 	TheFramePacer->setTimeFrozen(TheGameEngine->isTimeFrozen());
@@ -4116,7 +4138,10 @@ void GameLogic::update()
 
 	if (generateForSolo || generateForMP)
 	{
-		m_CRC = getCRC( CRC_RECALC );
+		{
+			UASpike spike("logic: checksum", 5.0);
+			m_CRC = getCRC( CRC_RECALC );
+		}
 
 		// TheSuperHackers @tweak Caball009 30/09/2026 Playback CRC is now separate from regular CRC,
 		// removing the need for the second parameter used to distinguish them. Older clients can still
@@ -4186,6 +4211,7 @@ void GameLogic::update()
 #endif
 
 	{
+		UASpike spike("logic: objects", 5.0);
 		while (!m_sleepyUpdates.empty())
 		{
 			UpdateModulePtr u = peekSleepyUpdate();
@@ -4240,6 +4266,7 @@ void GameLogic::update()
 
 	// update the Artificial Intelligence system
 	{
+		UASpike spike("logic: AI and paths", 5.0);
 		TheAI->UPDATE();
 	}
 
@@ -4250,6 +4277,7 @@ void GameLogic::update()
 
 	// update partition info
 	{
+		UASpike spike("logic: partition", 5.0);
 		ThePartitionManager->UPDATE();
 	}
 

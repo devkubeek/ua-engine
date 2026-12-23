@@ -46,6 +46,7 @@
 //         Includes
 //-----------------------------------------------------------------------------
 #include "W3DDevice/GameClient/HeightMap.h"
+#include "Common/UASpike.h"
 
 #ifndef USE_FLAT_HEIGHT_MAP // Flat height map uses flattened textures. jba. [3/20/2003]
 
@@ -87,6 +88,11 @@
 #include "WW3D2/scene.h"
 #include "W3DDevice/GameClient/W3DPoly.h"
 #include "W3DDevice/GameClient/W3DCustomScene.h"
+#include "W3DDevice/GameClient/UAGround.h"
+#include "W3DDevice/GameClient/W3DPostProcess.h"
+#include "GameClient/UAWeather.h"
+#include "W3DDevice/GameClient/UAGrass.h"
+#include "W3DDevice/GameClient/UARuts.h"
 
 #include "Common/UnitTimings.h" //Contains the DO_UNIT_TIMINGS define jba.
 
@@ -103,6 +109,34 @@ HeightMapRenderObjClass *TheHeightMap = nullptr;
 	ShaderClass::ALPHATEST_DISABLE, ShaderClass::CULL_MODE_ENABLE, ShaderClass::DETAILCOLOR_SCALE, ShaderClass::DETAILALPHA_DISABLE) )
 
 static ShaderClass detailOpaqueShader(SC_DETAIL_BLEND);
+
+/// UA build: the ground with ragged edges between its kinds; one pass in place of those of the shader manager
+static Bool uaBeginGround( TextureClass *land, TextureClass *clouds, TextureClass *lightMap, Bool over )
+{
+	if (!TheW3DPostProcess || !UAWeather_active() || !UALook_on(UALOOK_GROUND) || !land)
+		return FALSE;
+	UAGroundLook look;
+	look.land = (IDirect3DTexture8 *)land->Peek_D3D_Texture();
+	look.clouds = clouds ? (IDirect3DTexture8 *)clouds->Peek_D3D_Texture() : nullptr;
+	look.lightMap = lightMap ? (IDirect3DTexture8 *)lightMap->Peek_D3D_Texture() : nullptr;
+	look.noise = TheW3DPostProcess->noise();
+	W3DShaderManager::getCloudOffset(&look.cloudX, &look.cloudY);
+	look.smoothFar = TheGlobalData->m_trilinearTerrainTex;
+	look.smooth = look.smoothFar || TheGlobalData->m_bilinearTerrainTex;
+	// W3D sets its own states now, so that it does not do it over ours
+	Renderer::Apply_Render_State_Changes();
+	if (UAGround_begin(look, over))
+		return TRUE;
+	Renderer::Invalidate_Cached_Render_States();
+	return FALSE;
+}
+
+static void uaEndGround()
+{
+	UAGround_end();
+	ShaderClass::Invalidate();
+	Renderer::Invalidate_Cached_Render_States();
+}
 
 #define DEFAULT_MAX_FRAME_EXTRABLEND_TILES		256	//default number of terrain tiles rendered per call (must fit in one VB)
 #define DEFAULT_MAX_MAP_EXTRABLEND_TILES		2048	//default size of array allocated to hold all map extra blend tiles.
@@ -122,6 +156,7 @@ static ShaderClass detailOpaqueShader(SC_DETAIL_BLEND);
 //=============================================================================
 void HeightMapRenderObjClass::freeIndexVertexBuffers()
 {
+	UAGrass_release();
 	REF_PTR_RELEASE(m_indexBuffer);
 
 	if (m_vertexBufferTiles) {
@@ -185,6 +220,7 @@ UnsignedInt HeightMapRenderObjClass::doTheDynamicLight(VERTEX_FORMAT *vb, VERTEX
 	shadeG = ((diffuse>>8)&0x00FF) * oo255;
 	shadeB = (diffuse&0x00FF) * oo255;
 
+	const Real ownR = shadeR, ownG = shadeG, ownB = shadeB;
 	Int alpha = (diffuse>>24)&0x00FF;
 	Int k;
 	for (k=0; k<numLights; k++) {
@@ -251,6 +287,17 @@ UnsignedInt HeightMapRenderObjClass::doTheDynamicLight(VERTEX_FORMAT *vb, VERTEX
 		shadeG += factor*ambient.Y;
 		shadeB += factor*ambient.Z;
 
+	}
+	// UA build: under the shaders the sun comes on top of this. A volley of explosions in one place would add up to pure white:
+	// however many there are, they add no more than a third, and keep their colour
+	if (UAWeather_active() && UALook_on(UALOOK_SUN))
+	{
+		const Real r = shadeR - ownR, g = shadeG - ownG, b = shadeB - ownB, most = max(r, max(g, b));
+		if (most > 0.0f)
+		{
+			const Real k = 1.0f / (1.0f + most * 2.8f);
+			shadeR = ownR + r * k; shadeG = ownG + g * k; shadeB = ownB + b * k;
+		}
 	}
 	if (shadeR > 1.0) shadeR = 1.0;
 	if(shadeR < 0.0f) shadeR = 0.0f;
@@ -1654,6 +1701,7 @@ rendered portion of the terrain. Only a small section is rendered at any time.
 //=============================================================================
 void HeightMapRenderObjClass::updateCenter(CameraClass *camera, const Vector3 *cameraPivot, RefRenderObjListIterator *pLightsIterator)
 {
+	UASpike spike("ground around the camera");
 	if (m_map==nullptr) {
 		return;
 	}
@@ -2040,6 +2088,7 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 			DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE,D3DCOLORWRITEENABLE_BLUE|D3DCOLORWRITEENABLE_GREEN|D3DCOLORWRITEENABLE_RED);
 	}
 
+	Bool uaGround = FALSE;
 	Int pass;
 	// GeneralsX @bugfix fbraz3 08/10/2026 A water mirror leaves the ground out (Reforged pattern)
  	for (pass=0; pass<devicePasses && !ShaderClass::Is_Backface_Culling_Inverted(); pass++) {
@@ -2051,7 +2100,14 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
  				Renderer::Set_Shader(ShaderClass::_PresetOpaque2DShader);
  				Renderer::Set_Texture(0,nullptr);
    			} else {
- 				W3DShaderManager::setShader(st, pass);
+				if (pass == 0)
+				{
+					uaGround = uaBeginGround(m_stageZeroTexture, doCloud ? m_stageTwoTexture : nullptr, TheGlobalData->m_useLightMap ? m_stageThreeTexture : nullptr, FALSE);
+					if (uaGround)
+						devicePasses = 1;
+				}
+				if (!uaGround)
+ 					W3DShaderManager::setShader(st, pass);
 			}
 		}
 
@@ -2085,7 +2141,9 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 
 	if (!doMultiPassWireFrame)
 	{
-		if (pass)	//shader was applied at least once?
+		if (uaGround)
+			uaEndGround();
+		else if (pass)	//shader was applied at least once?
  			W3DShaderManager::resetShader(st);
 
 		// GeneralsX @bugfix fbraz3 08/10/2026 A water mirror leaves the ground out, and everything drawn onto it
@@ -2143,6 +2201,34 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 		if (TheTerrainTracksRenderObjClassSystem && !ShaderClass::Is_Backface_Culling_Inverted())
 			TheTerrainTracksRenderObjClassSystem->flush();
 
+		// UA build: ruts and churned earth, before the fog of war goes over the land
+		if (UARuts_texture() && TheW3DPostProcess && !m_disableTextures && !ShaderClass::Is_Backface_Culling_Inverted())
+		{
+			Vector3 sun(0.45f, 0.55f, 0.70f);
+			uaSunDirection(&sun);
+			const float towards[3] = { sun.X, sun.Y, sun.Z };
+			ShaderClass::Invalidate();
+			Renderer::Set_Texture(0, nullptr);
+			Renderer::Set_Texture(1, nullptr);
+			Renderer::Set_Material(m_vertexMaterialClass);
+			Renderer::Set_Shader(detailOpaqueShader);
+			Renderer::Set_Transform(RenderTransform_World, Matrix3D(true));
+			Renderer::Set_Index_Buffer(m_indexBuffer, 0);
+			Renderer::Set_Vertex_Buffer(getVertexBufferTile(0, 0));
+			// W3D sets its own states now, so that it does not do it over ours
+			Renderer::Apply_Render_State_Changes();
+			if (UARuts_begin(TheW3DPostProcess->noise(), towards))
+			{
+				renderTerrainPass(&rinfo.Camera);
+				UARuts_end();
+				const Matrix3D &eye = rinfo.Camera.Get_Transform();
+				const Real down = eye[2][2] > 0.15f ? eye[2][2] : 0.15f, way = (eye[2][3] - 30.0f) / down;	// to the middle of the view
+				UARuts_prints(eye[0][3] - eye[0][2] * way, eye[1][3] - eye[1][2] * way, 1000.0f);
+			}
+			ShaderClass::Invalidate();
+			Renderer::Invalidate_Cached_Render_States();
+		}
+
 		// The water a reflection lands on is shrouded already; avoid double shroud in mirror
 		if (m_shroud && rinfo.Additional_Pass_Count() && !ShaderClass::Is_Backface_Culling_Inverted())
 		{
@@ -2156,6 +2242,10 @@ void HeightMapRenderObjClass::Render(RenderInfoClass & rinfo)
 	}
 	else
 			m_bridgeBuffer->drawBridges(&rinfo.Camera, m_disableTextures, m_stageTwoTexture);
+
+  // UA build: grass around the camera, after the shroud pass because it shades itself
+	if (!doMultiPassWireFrame && !ShaderClass::Is_Backface_Culling_Inverted() && !m_disableTextures)
+		UAGrass_draw(rinfo.Camera, m_map);
 
   if ( m_waypointBuffer )
 	  m_waypointBuffer->drawWaypoints(rinfo);
@@ -2411,15 +2501,23 @@ void HeightMapRenderObjClass::renderExtraBlendTiles()
 
 			Int devicePasses=W3DShaderManager::getShaderPasses(st);
 
+			const Bool uaGround = uaBeginGround(m_stageOneTexture, doCloud ? m_stageTwoTexture : nullptr, TheGlobalData->m_useLightMap ? m_stageThreeTexture : nullptr, TRUE);
+			if (uaGround)
+				devicePasses = 1;
+
 			for (Int pass=0; pass < devicePasses; pass++)
 			{
-				W3DShaderManager::setShader(st, pass);
+				if (!uaGround)
+					W3DShaderManager::setShader(st, pass);
 				if (Is_Hidden() == 0) {
 					Renderer::Draw_Triangles(	0,indexCount/3, 0,	vertexCount);	//draw a quad, 2 triangles, 4 verts
 					m_numVisibleExtraBlendTiles += indexCount/6;
 				}
 			}
-			W3DShaderManager::resetShader(st);
+			if (uaGround)
+				uaEndGround();
+			else
+				W3DShaderManager::resetShader(st);
 		}
   }
 }

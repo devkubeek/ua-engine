@@ -59,6 +59,9 @@ set(GAMEENGINEDEVICE_SRC
     Include/W3DDevice/GameClient/UAShaders.h
     Include/W3DDevice/GameClient/UAWater.h
     Include/W3DDevice/GameClient/UARain.h
+    Include/W3DDevice/GameClient/UARuts.h
+    Include/W3DDevice/GameClient/UAGround.h
+    Include/W3DDevice/GameClient/UASmoke.h
 #    Include/W3DDevice/GameClient/W3DPoly.h
     Include/W3DDevice/GameClient/W3DProfilerFrameCapture.h
 #    Include/W3DDevice/GameClient/W3DProjectedShadow.h
@@ -177,6 +180,12 @@ set(GAMEENGINEDEVICE_SRC
     Source/W3DDevice/GameClient/Water/W3DWater.cpp
     Source/W3DDevice/GameClient/Water/UAWater.cpp
     Source/W3DDevice/GameClient/UARain.cpp
+    Source/W3DDevice/GameClient/UARuts.cpp
+    Source/W3DDevice/GameClient/UAGround.cpp
+    Source/W3DDevice/GameClient/UASmoke.cpp
+    Source/W3DDevice/GameClient/UASky.cpp
+    Source/W3DDevice/GameClient/UAEmbers.cpp
+    Source/W3DDevice/GameClient/UAGrass.cpp
     Source/W3DDevice/GameClient/Water/W3DWaterTracks.cpp
     Source/W3DDevice/GameClient/WorldHeightMap.cpp
 #    Source/W3DDevice/GameLogic/W3DGameLogic.cpp

@@ -999,6 +999,7 @@ W3DRadar::W3DRadar()
 	m_shroudSurfacePitch = 0;
 	m_shroudSurfaceFormat = WW3D_FORMAT_UNKNOWN;
 	m_shroudSurfacePixelSize = 0;
+	m_shroudVersion = 0;
 
 	m_textureWidth = RADAR_CELL_WIDTH;
 	m_textureHeight = RADAR_CELL_HEIGHT;
@@ -1449,6 +1450,8 @@ void W3DRadar::clearShroud()
 	if (!surface)
 		return;
 
+	m_shroudVersion = 0;		// UA build: drawSmoothShroud() has to paint it again
+
 	// fill to clear, shroud will make black.  Don't want to make something black that logic can't clear
 
 	int pitch;
@@ -1476,6 +1479,9 @@ void W3DRadar::setShroudLevel(Int shroudX, Int shroudY, CellShroudStatus setting
 
 	W3DShroud* shroud = TheTerrainRenderObject ? TheTerrainRenderObject->getShroud() : nullptr;
 	if (!shroud)
+		return;
+	// UA build: drawSmoothShroud() paints the texture
+	if (m_shroudSurfaceFormat == WW3D_FORMAT_A8R8G8B8 || m_shroudTextureFormat == WW3D_FORMAT_A8R8G8B8)
 		return;
 
 	Int mapMinX = shroudX * shroud->getCellWidth();
@@ -1556,6 +1562,33 @@ void W3DRadar::setShroudLevel(Int shroudX, Int shroudY, CellShroudStatus setting
 			}
 		}
 	}
+}
+
+// UA build: the fog of the minimap is the fog of the ground, so both glide together
+void W3DRadar::drawSmoothShroud()
+{
+	W3DShroud *shroud = TheTerrainRenderObject ? TheTerrainRenderObject->getShroud() : nullptr;
+	if (!shroud || !m_shroudTexture || m_shroudTextureFormat != WW3D_FORMAT_A8R8G8B8 || m_shroudVersion == shroud->getDrawnVersion())
+		return;
+	// half of the frames is enough for something that small
+	if (m_shroudVersion != 0 && (TheGameClient->getFrame() & 1))
+		return;
+	SurfaceClass *surface = m_shroudTexture->Get_Surface_Level();
+	if (!surface)
+		return;
+	int pitch;
+	if (char *bits = (char *)surface->Lock(&pitch))
+	{
+		for (Int y = 0; y < m_textureHeight; ++y, bits += pitch)
+			for (Int x = 0; x < m_textureWidth; ++x)
+			{
+				const Real level = shroud->getDrawnLevel((x + 0.5f) * m_xSample, (y + 0.5f) * m_ySample);
+				((UnsignedInt *)bits)[x] = (UnsignedInt)(255 - REAL_TO_INT(level)) << 24;
+			}
+		surface->Unlock();
+		m_shroudVersion = shroud->getDrawnVersion();
+	}
+	REF_PTR_RELEASE(surface);
 }
 
 void W3DRadar::beginSetShroudLevel()
@@ -1673,6 +1706,8 @@ void W3DRadar::draw( Int pixelX, Int pixelY, Int width, Int height )
 
 	// draw the overlay image
  	TheDisplay->drawImage( m_overlayImage, ul.x, ul.y, lr.x, lr.y );
+
+	drawSmoothShroud();		// UA build
 
 	// draw the shroud image
 #if ENABLE_CONFIGURABLE_SHROUD

@@ -31,13 +31,15 @@ namespace
 {
 	// All sizes are those of the drawing the screen was made from: 1280 x 720, scaled to the display.
 	enum { SEATS = 6, SIDE = 3 };
-	const Real WEST_X = 40.0f, EAST_X = 800.0f, PANEL_W = 440.0f, MAP_X = 500.0f, MAP_W = 280.0f, PANEL_Y = 96.0f;
+	const Real WEST_X = 40.0f, EAST_X = 800.0f, PANEL_W = 440.0f, MAP_X = 490.0f, MAP_W = 300.0f, PANEL_Y = 96.0f;
 	enum FontKind { BODY, STRONG, TITLE, FONTS };
 
 	struct Shades { Color panel, edge, line, field, fieldEdge, armyField, armyEdge, head, dim; };
 
 	GameWindow *s_frame = nullptr;
 	GameWindow *s_sit[SEATS];
+	GameWindow *s_sight = nullptr;	// the switch of UASight.h
+	Bool s_sightShown = FALSE;		// as it was drawn last: when the box differs, somebody has pressed it
 	Int s_shown[MAX_SLOTS];			// seat in which every slot was drawn last
 	Int s_slotIn[SEATS];			// and the other way round
 	Int s_mine = -1;				// my seat
@@ -303,7 +305,9 @@ namespace
 			TheDisplay->drawLine(x + a / 4, by + a / 2, x + a * 9 / 20, by + a * 7 / 10, t, rgb(INK));
 			TheDisplay->drawLine(x + a * 9 / 20, by + a * 7 / 10, x + a * 4 / 5, by + a * 3 / 10, t, rgb(INK));
 		}
-		line("limit", TheGameText->fetch("RUBIZH:LobLimit"), BODY, 15.0f, x + a + px(10.0f), y, w, h, -1, rgb(MUTED));
+		// "The wood closes the view"
+		static const UnicodeString s_sightText(L"\u041b\u0456\u0441 \u0437\u0430\u043a\u0440\u0438\u0432\u0430\u0454 \u043e\u0433\u043b\u044f\u0434");
+		line(win == s_sight ? "sight" : "limit", win == s_sight ? s_sightText : TheGameText->fetch("RUBIZH:LobLimit"), BODY, 15.0f, x + a + px(10.0f), y, w, h, -1, rgb(MUTED));
 	}
 
 	Real rowY( Int seat ) { return PANEL_Y + s_headH + (seat % SIDE) * s_rowH; }
@@ -345,8 +349,10 @@ namespace
 	{
 		if (window != s_frame || s_rowH <= 0.0f)
 			return;
-		TheDisplay->drawFillRect(0, 0, TheDisplay->getWidth(), TheDisplay->getHeight(), rgb(0x0d110b));
-		lineAt("title", TheGameText->fetch(s_parts.network ? "RUBIZH:LobTitleNet" : "RUBIZH:LobTitle"), TITLE, 32.0f, 40.0f, 32.0f, 700.0f, 44.0f, -1, rgb(TEXT));
+		if (!UAStyle_backdrop())
+			TheDisplay->drawFillRect(0, 0, TheDisplay->getWidth(), TheDisplay->getHeight(), rgb(0x0d110b));
+		TheDisplay->drawFillRect(left() + px(40.0f), top() + px(34.0f), px(5.0f), px(40.0f), rgb(AMBER));
+		lineAt("title", TheGameText->fetch(s_parts.network ? "RUBIZH:LobTitleNet" : "RUBIZH:LobTitle"), TITLE, 32.0f, 58.0f, 32.0f, 700.0f, 44.0f, -1, rgb(TEXT));
 		drawPanel(0);
 		drawPanel(1);
 		if (!s_parts.network)
@@ -373,8 +379,13 @@ namespace
 		win->winGetScreenPosition(&x, &y);
 		win->winGetSize(&w, &h);
 		const Int t = max(1, REAL_TO_INT(scale()));
-		TheDisplay->drawFillRect(x - t, y - t, w + 2 * t, h + 2 * t, rgb(0x56624a));
-		if (const Image *image = win->winGetEnabledImage(0))
+		TheDisplay->drawFillRect(x - 4 * t, y - 4 * t, w + 8 * t, h + 8 * t, rgb(0x56624a));
+		TheDisplay->drawFillRect(x - 3 * t, y - 3 * t, w + 6 * t, h + 6 * t, rgb(0x0d110b));
+		// the large picture of the mod, with the headquarters, outposts and lanes; an older mod keeps the preview of the map
+		const Image *image = TheMappedImageCollection->findImageByName("UA_MapShot");
+		if (!image)
+			image = win->winGetEnabledImage(0);
+		if (image)
 			TheDisplay->drawImage(image, x, y, x + w, y + h);
 	}
 
@@ -407,6 +418,14 @@ namespace
 			if (s_sit[i])
 				s_sit[i]->winSetDrawFunc(drawSit);
 		}
+		WinInstanceData sight;
+		sight.init();
+		sight.m_decoratedNameString.format("%s:UASight", parts.layout);
+		sight.m_id = TheNameKeyGenerator->nameToKey(sight.m_decoratedNameString);
+		sight.m_style = GWS_CHECK_BOX | GWS_MOUSE_TRACK;
+		s_sight = TheWindowManager->gogoGadgetCheckbox(s_frame, WIN_STATUS_ENABLED, 0, 0, 10, 10, &sight, font(BODY, 14.0f), FALSE);
+		if (s_sight)
+			s_sight->winSetDrawFunc(drawCheck);
 		for (Int i = 0; i < MAX_SLOTS; ++i)
 		{
 			dress(parts.player[i]);
@@ -517,6 +536,7 @@ void UALobby_close()
 {
 	// the windows themselves go with their screen
 	s_frame = nullptr;
+	s_sight = nullptr;
 	s_me = -1;
 	s_mine = -1;
 	s_rowH = 0.0f;
@@ -582,11 +602,26 @@ Bool UALobby_update( GameInfo *game, const UALobbyParts& parts )
 		s_seen[i].seated = isSeated(slot);
 		s_seen[i].name = slot ? const_cast<GameSlot *>(slot)->getName() : UnicodeString::TheEmptyString;
 	}
-	if (!s_frame)
+	const Bool fresh = !s_frame;
+	if (fresh)
 		create(parts);
 
 	const Bool host = !parts.network || game->amIHost();
-	const Bool changed = giveSeats(game, host);
+	Bool changed = giveSeats(game, host);
+	if (s_sight)
+	{
+		if (host && !fresh && GadgetCheckBoxIsChecked(s_sight) != s_sightShown)
+		{
+			game->setSight(!s_sightShown);
+			if (parts.network)
+				game->resetAccepted();
+			changed = TRUE;
+		}
+		s_sightShown = game->getSight();		// may also change by itself: another host, the self-test
+		if (GadgetCheckBoxIsChecked(s_sight) != s_sightShown)
+			GadgetCheckBoxSetChecked(s_sight, s_sightShown);
+		s_sight->winEnable(host);
+	}
 
 	s_keep.clear();
 	const Bool net = parts.network;
@@ -623,7 +658,8 @@ Bool UALobby_update( GameInfo *game, const UALobbyParts& parts )
 	TheSupplyAndTechImageLocations.m_techPosList.clear();
 
 	place(parts.cash, net ? 96.0f : 327.0f, s_foot, 116.0f, net ? 36.0f : 44.0f);
-	place(parts.limit, net ? 250.0f : 736.0f, s_foot, 240.0f, net ? 36.0f : 44.0f);
+	place(parts.limit, net ? 250.0f : 736.0f, net ? s_foot : s_foot - 6.0f, 240.0f, net ? 36.0f : 26.0f);
+	place(s_sight, net ? 500.0f : 736.0f, net ? s_foot : s_foot + 24.0f, 250.0f, net ? 36.0f : 26.0f);
 	if (net)
 	{
 		place(find(parts.layout, "ListboxChatWindowLanGame"), 40.0f, 456.0f, 1200.0f, 146.0f);

@@ -5,4 +5,7 @@
 
 Bool UASelfTest_on();
 void UASelfTest_update();			///< once per drawn frame
+void UASelfTest_logic();			///< once per frame of the match, inside its update
 extern Int UASelfTest_shot;		///< above 0: the display saves the frame it is drawing as test<number>.png
+extern Bool UASelfTest_hudHidden;	///< pictures without panels and labels (command "hud 0")
+extern Int UASelfTest_sameStates;		///< network match: how often the states of all players were compared and equal

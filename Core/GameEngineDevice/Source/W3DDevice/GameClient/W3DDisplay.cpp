@@ -53,6 +53,7 @@ static void drawFramerateBar();
 #endif
 #include <time.h>
 #include <vector>
+#include <unordered_map>
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "Common/FramePacer.h"
@@ -90,13 +91,25 @@ static void drawFramerateBar();
 #include "W3DDevice/GameClient/W3DProfilerFrameCapture.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "W3DDevice/GameClient/WorldHeightMap.h"
+#include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DTerrainTracks.h"
 #include "W3DDevice/GameClient/W3DWater.h"
 #include "W3DDevice/GameClient/W3DVideoBuffer.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/W3DPostProcess.h"
+#include "Common/UASpike.h"
 #include "W3DDevice/GameClient/UARain.h"
+#include "W3DDevice/GameClient/UASmoke.h"
+#include "W3DDevice/GameClient/UARuts.h"
+#include "GameLogic/UAMud.h"
+#include "GameLogic/Locomotor.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameClient/Drawable.h"
+#include <map>
+#include "W3DDevice/GameClient/UAEmbers.h"
+#include "GameClient/GameClient.h"
+#include "GameClient/ParticleSys.h"
 #include "GameClient/UASelfTest.h"
 #include "GameClient/UALights.h"
 #include "GameClient/UASelfTest.h"
@@ -104,6 +117,7 @@ static void drawFramerateBar();
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/PolygonTrigger.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/W3DDebugDisplay.h"
 #include "W3DDevice/GameClient/W3DProjectedShadow.h"
@@ -2232,6 +2246,728 @@ static void uaDrawRain()
 	ShaderClass::Invalidate();
 }
 
+/// UA build: where the sun stands for the shaders. The map has it almost overhead, which leaves hardly any shadows:
+/// it keeps its side of the sky and comes down to the height of an afternoon. FALSE: the map has no sun.
+static Bool uaSun( Vector3 *sun )
+{
+	// an afternoon; in the evening it sinks further and the shadows grow long. In steps, for every one of them is a new shadow map
+	UAMood mood;
+	UAWeather_mood(&mood);
+	const Real evening = max(0.7f * mood.gold, mood.dusk);
+	const Real low = floorf(evening * 48.0f + 0.5f) / 48.0f, highest = 0.56f - 0.23f * low;
+	const Coord3D &light = TheGlobalData->m_terrainLightPos[0];
+	sun->Set(-light.x, -light.y, -light.z);
+	if (sun->Length() < 0.01f)
+		return FALSE;
+	sun->Normalize();
+	const Real flat = sqrtf(sun->X * sun->X + sun->Y * sun->Y);
+	if (sun->Z > highest && flat > 0.02f)
+	{
+		const Real wider = sqrtf(1.0f - highest * highest) / flat;
+		sun->Set(sun->X * wider, sun->Y * wider, highest);
+	}
+	// the sun of the map stands behind the camera, where things hide their own shadows: to the side, and in the evening still more
+	const Real turn = 0.52f + 0.22f * low, c = cosf(turn), s = sinf(turn);
+	sun->Set(sun->X * c - sun->Y * s, sun->X * s + sun->Y * c, sun->Z);
+	return TRUE;
+}
+
+/// UA build: what burns where this player can see it. Found again some times in a second.
+struct UABurning { UAFire fire; Int seed; };
+static std::vector<UABurning> s_burning;
+// what burnt goes on smoking after its flames are out
+struct UASmoulder { Real x, y, size; UnsignedInt last; };
+static std::vector<UASmoulder> s_smoulder;
+
+static Bool uaSeen( const Coord3D &at )
+{
+	const Player *me = ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+	return me && ThePartitionManager && ThePartitionManager->getShroudStatusForPlayer(me->getPlayerIndex(), &at) == CELLSHROUD_CLEAR;
+}
+
+static void uaFindFires()
+{
+	static std::unordered_map<const ParticleSystemTemplate *, Real> s_size;		// 0: not a fire, below 0: a launcher that has just fired
+	s_burning.clear();
+	if (!TheParticleSystemManager)
+		return;
+	ParticleSystemManager::ParticleSystemList &all = TheParticleSystemManager->getAllParticleSystems();
+	for (ParticleSystem *system : all)
+	{
+		if (!system || system->isDestroyed() || !system->getTemplate())
+			continue;
+		const ParticleSystemTemplate *kind = system->getTemplate();
+		auto known = s_size.find(kind);
+		if (known == s_size.end())
+		{
+			AsciiString name = kind->getName();
+			name.toLower();
+			const char *n = name.str();
+			const Bool burns = (strstr(n, "fire") || strstr(n, "flame") || strstr(n, "burning") || strstr(n, "inferno")) && !strstr(n, "smoke") && !strstr(n, "firing")
+				&& !strstr(n, "muzzle") && !strstr(n, "exhaust") && !strstr(n, "firefly") && !strstr(n, "jet") && !strstr(n, "missile") && !strstr(n, "rocket") && !strstr(n, "trail");
+			known = s_size.emplace(kind, strncmp(n, "ua_launchersmoke", 16) == 0 ? -1.0f : !burns ? 0.0f : strstr(n, "small") ? 0.6f : strstr(n, "large") || strstr(n, "big") ? 1.4f : 1.0f).first;
+		}
+		if (known->second == 0.0f || s_burning.size() >= 48)
+			continue;
+		Coord3D at;
+		system->getPosition(&at);
+		const Object *on = system->getAttachedObject() != INVALID_ID ? TheGameLogic->findObjectByID(system->getAttachedObject()) : nullptr;
+		const Drawable *with = system->getAttachedDrawable() != INVALID_DRAWABLE_ID ? TheGameClient->findDrawableByID(system->getAttachedDrawable()) : nullptr;
+		const Coord3D *from = on ? on->getPosition() : with ? with->getPosition() : nullptr;
+		if (from)
+		{
+			at.x += from->x; at.y += from->y; at.z += from->z;
+		}
+		if (!uaSeen(at))
+			continue;
+		if (known->second < 0.0f)
+		{
+			UASmoke_add(UASMOKE_GREY, at.x, at.y, 0.16f, 46.0f);
+			continue;
+		}
+		// many small flames are one fire
+		Bool part = FALSE;
+		for (UABurning &b : s_burning)
+			if (fabsf(b.fire.x - at.x) < 28.0f && fabsf(b.fire.y - at.y) < 28.0f)
+			{
+				b.fire.size = min(1.8f, b.fire.size + 0.10f);
+				part = TRUE;
+				break;
+			}
+		if (!part)
+			s_burning.push_back({ { at.x, at.y, at.z, known->second }, (Int)(at.x * 7.0f + at.y * 13.0f) });
+	}
+}
+
+/// UA build: fires smoke, vehicles raise dust, troops push fog aside. Only what this player can see, or a hole in the fog would betray somebody.
+static void uaStirAir( UnsignedInt frame )
+{
+	static UnsignedInt s_done = 0;
+	if (frame - s_done < 8 && frame >= s_done)
+		return;
+	const Bool jumped = frame < s_done || frame - s_done > 60;
+	s_done = frame;
+	uaFindFires();
+	if (!UALook_on(UALOOK_AIR) || jumped)
+		return;
+	UAMood mood;
+	UAWeather_mood(&mood);
+	for (const UABurning &b : s_burning)
+	{
+		UASmoke_add(UASMOKE_BURNT, b.fire.x, b.fire.y, 0.05f, 24.0f);
+		Bool known = FALSE;
+		for (UASmoulder &s : s_smoulder)
+			if (fabsf(s.x - b.fire.x) < 30.0f && fabsf(s.y - b.fire.y) < 30.0f)
+			{
+				s.last = frame;
+				s.size = max(s.size, b.fire.size);
+				known = TRUE;
+				break;
+			}
+		if (!known && s_smoulder.size() < 64)
+			s_smoulder.push_back({ b.fire.x, b.fire.y, b.fire.size, frame });
+	}
+	for (size_t i = 0; i < s_smoulder.size(); )
+	{
+		const UASmoulder &s = s_smoulder[i];
+		const Real left = frame < s.last ? 0.0f : 1.0f - (Real)(frame - s.last) / (20.0f * LOGICFRAMES_PER_SECOND);
+		if (left <= 0.0f)
+		{
+			s_smoulder[i] = s_smoulder.back();
+			s_smoulder.pop_back();
+			continue;
+		}
+		// one big cloud that leans with the wind: the puffs sway and grow on their way
+		const Real sway = Sin(frame * 0.021f + s.x) * 14.0f, wide = 40.0f + 18.0f * s.size;
+		UASmoke_add(UASMOKE_BLACK, s.x + 14.0f, s.y + 7.0f, 0.15f * left, wide);
+		UASmoke_add(UASMOKE_BLACK, s.x + 62.0f - sway * 0.5f, s.y + 32.0f + sway, 0.10f * left, wide * 1.6f);
+		++i;
+	}
+	const Player *me = ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+	for (Object *o = TheGameLogic->getFirstObject(); o; o = o->getNextObject())
+	{
+		const Bool vehicle = o->isKindOf(KINDOF_VEHICLE);
+		if (!(vehicle || o->isKindOf(KINDOF_INFANTRY)) || o->isKindOf(KINDOF_AIRCRAFT) || o->isEffectivelyDead() || o->isAboveTerrain())
+			continue;
+		const Coord3D *at = o->getPosition();
+		if (o->getControllingPlayer() != me && (!uaSeen(*at) || (o->testStatus(OBJECT_STATUS_STEALTHED) && !o->testStatus(OBJECT_STATUS_DETECTED))))
+			continue;
+		UASmoke_add(UASMOKE_CLEAR, at->x, at->y, vehicle ? 0.5f : 0.35f, vehicle ? 58.0f : 42.0f);
+		const PhysicsBehavior *body = o->getPhysics();
+		if (vehicle && body && mood.rain < 0.1f && body->getVelocityMagnitude() > 0.35f)
+			UASmoke_add(UASMOKE_DUST, at->x, at->y, min(0.10f, 0.05f * body->getVelocityMagnitude()), 24.0f);
+	}
+}
+
+/// UA build: sparks and ash, a part of the world like the rain
+static void uaDrawEmbers()
+{
+	W3DView *view = (W3DView *)TheTacticalView;
+	if (s_burning.empty() || !UAWeather_active() || !UALook_on(UALOOK_AIR) || !view || !view->get3DCamera())
+		return;
+	UAMood mood;
+	UAWeather_mood(&mood);
+	UAEmbersLook look;
+	Matrix4x4 proj;
+	view->get3DCamera()->Get_D3D_Projection_Matrix(&proj);
+	Matrix3D eye;
+	view->get3DCamera()->Get_View_Matrix(&eye);
+	// W3D keeps its matrices as columns, Direct3D as rows
+	for (Int i = 0; i < 4; ++i)
+		for (Int j = 0; j < 4; ++j)
+		{
+			look.projection[i * 4 + j] = proj[j][i];
+			look.view[i * 4 + j] = j < 3 ? eye[j][i] : (i == 3 ? 1.0f : 0.0f);
+		}
+	const Coord3D from = TheTacticalView->get3DCameraPosition();
+	look.eye[0] = from.x; look.eye[1] = from.y; look.eye[2] = from.z;
+	look.seconds = (timeGetTime() % 3600000u) / 1000.0f;
+	look.bright = 1.0f - 0.55f * mood.night;
+	look.rain = mood.rain;
+	static std::vector<UAFire> fires;
+	fires.clear();
+	for (const UABurning &b : s_burning)
+		fires.push_back(b.fire);
+	UAEmbers_draw(look, fires.data(), (Int)fires.size());
+	DX8Wrapper::Invalidate_Cached_Render_States();
+	ShaderClass::Invalidate();
+}
+
+bool uaSunDirection( Vector3 *sun )
+{
+	return uaSun(sun) != FALSE;
+}
+
+/// Mud under the vehicles this player sees: ruts, thrown clods and dirt on the hulls. Only the look, see UARuts.h
+static void uaGatherMud( CameraClass *camera )
+{
+	struct Seen { Real x, y, dirt, thrown, mud; UnsignedInt at; Bool begun; };
+	static std::map<UnsignedInt, Seen> s_seen;
+	static W3DPostProcess::Dirty dirty[64];
+	static UnsignedInt s_lastFrame = 0, s_last = 0;
+	static Real s_wet = 0.0f;
+	static UnsignedInt s_seed = 1;
+	static Bool s_warm = FALSE;
+
+	TheW3DPostProcess->setDirty(dirty, 0);
+	const UnsignedInt frame = TheGameLogic ? TheGameLogic->getFrame() : 0, now = timeGetTime() % 3600000u;
+	if (frame < s_lastFrame)
+	{
+		UARuts_clear();		// a new match
+		s_warm = FALSE;
+		s_seen.clear();
+		s_wet = 0.0f;
+	}
+	const Bool runs = TheGameLogic && !TheGameLogic->isGamePaused();
+	s_lastFrame = frame;
+	const Real passed = now > s_last && now - s_last < 1000 ? (now - s_last) / 1000.0f : 0.0f;
+	s_last = now;
+	if (!UAWeather_active() || !UALook_on(UALOOK_WET) || !TheGameClient || !TheTerrainLogic)
+		return;
+
+	Real night = 0.0f, rain = 0.0f;
+	UAWeather_look(&night, &rain);
+	s_wet = rain > s_wet ? min(rain, s_wet + passed / 8.0f) : max(rain, s_wet - passed / 90.0f);
+	const Bool churns = s_wet > 0.25f;
+	if (!s_warm && frame > 0)
+	{
+		// The first pictures of the match: programs and pictures are made now, a rain later on does not halt the game.
+		// Not while loading: the map of the soft ground belongs to the logic and needs the finished terrain.
+		s_warm = TRUE;
+		UARuts_warm();
+		UAMud_soft(0.0f, 0.0f);
+		const Matrix3D &m = camera->Get_Transform();
+		const Real way = m[2][3] / max(0.15f, m[2][2]);
+		const W3DPostProcess::Dirty below = { { m[0][3] - m[0][2] * way, m[1][3] - m[1][2] * way, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 5.0f, 5.0f, 5.0f }, 0.0f, 0 };	// amount 0: nobody sees it
+		dirty[0] = below;
+		TheW3DPostProcess->setDirty(dirty, 1);
+	}
+	if (!churns && s_seen.empty())
+	{
+		UARuts_update(now / 1000.0f, s_wet);
+		return;
+	}
+
+	const Matrix3D &m = camera->Get_Transform();
+	const Real way = (m[2][3] - 30.0f) / max(0.15f, m[2][2]);
+	const Real middleX = m[0][3] - m[0][2] * way, middleY = m[1][3] - m[1][2] * way;
+	Int count = 0;
+	for (Drawable *d = TheGameClient->firstDrawable(); d; d = d->getNextDrawable())
+	{
+		if (!d->isKindOf(KINDOF_VEHICLE) || d->isKindOf(KINDOF_AIRCRAFT) || d->isDrawableEffectivelyHidden() || d->getFullyObscuredByShroud())
+			continue;
+		const Object *obj = d->getObject();
+		if (!obj || obj->isEffectivelyDead() || obj->testStatus(OBJECT_STATUS_STEALTHED) || obj->isAboveTerrain() || obj->getLayer() != LAYER_GROUND)
+			continue;
+		const AIUpdateInterface *ai = obj->getAI();
+		const Locomotor *loco = ai ? ai->getCurLocomotor() : nullptr;
+		if (!loco)
+			continue;
+		const Int kind = loco->getAppearance();
+		const Bool tracks = kind == LOCO_TREADS;
+		if (!tracks && kind != LOCO_WHEELS_FOUR && kind != LOCO_MOTORCYCLE)
+			continue;
+
+		const Coord3D *at = d->getPosition();
+		const UnsignedInt who = (UnsignedInt)obj->getID();
+		std::map<UnsignedInt, Seen>::iterator found = s_seen.find(who);
+		if (found == s_seen.end())
+		{
+			if (!churns)
+				continue;
+			const Seen first = { at->x, at->y, 0.0f, 0.0f, 0.0f, now, FALSE };
+			found = s_seen.insert(std::make_pair(who, first)).first;
+		}
+		Seen &s = found->second;
+		const Bool lost = now < s.at || now - s.at > 1000;	// it was out of sight
+		s.at = now;
+
+		const GeometryInfo &shape = d->getDrawableGeometryInfo();
+		const Real major = shape.getMajorRadius(), minor = shape.getGeomType() == GEOMETRY_BOX ? min(shape.getMinorRadius(), major) : major * 0.6f;
+		const Matrix3D &pose = *d->getTransformMatrix();
+		Real dirX = pose[0][0], dirY = pose[1][0];
+		const Real length = sqrtf(dirX * dirX + dirY * dirY);
+		if (length < 0.1f)
+			continue;
+		dirX /= length;
+		dirY /= length;
+		const Real gap = minor * (tracks ? 1.42f : 1.55f), wide = minor * (tracks ? 0.48f : 0.36f), deep = tracks ? 0.8f : 0.55f;
+		const Bool nearby = fabsf(at->x - middleX) < 1200.0f && fabsf(at->y - middleY) < 1200.0f;
+
+		const Real dx = at->x - s.x, dy = at->y - s.y, moved = sqrtf(dx * dx + dy * dy);
+		const Bool spins = churns && UAMud_spins(obj) && obj->getPhysics() && obj->getPhysics()->isMotive();
+		const Bool soft = churns && UAMud_soft(at->x, at->y) && !TheTerrainLogic->isUnderwater(at->x, at->y);
+		if (moved > 4.0f || lost)
+		{
+			// the ruts begin gently, and on firm ground the mud falls off wheels and tracks bit by bit
+			if (lost)
+				s.mud = 0.0f;
+			s.mud = soft ? min(1.0f, s.mud + moved / 22.0f) : max(0.0f, s.mud - moved / 60.0f);
+			if ((soft || s.mud > 0.0f || s.begun) && !lost && churns)
+			{
+				UARutStep step;
+				step.who = who;
+				step.x = at->x; step.y = at->y;
+				step.dirX = dirX; step.dirY = dirY;
+				for (Int side = 0; side < 2; ++side)
+				{
+					const Real out = side ? -gap * 0.5f : gap * 0.5f;
+					step.z[side] = TheTerrainLogic->getGroundHeight(at->x - dirY * out, at->y + dirX * out);
+				}
+				step.gap = gap;
+				step.wide = wide;
+				step.deep = soft ? min(1.0f, deep * s.mud * (spins ? 1.8f : 1.0f)) : 0.0f;
+				step.carried = deep * s.mud;
+				step.begins = !s.begun;
+				step.tracks = tracks != FALSE;
+				step.turf = UAMud_turf(at->x, at->y) != FALSE;
+				UARuts_step(step);
+				if (soft)
+					s.dirt = min(1.0f, s.dirt + min(moved, 20.0f) / 160.0f * (spins ? 2.0f : 1.0f));
+			}
+			s.begun = !lost && churns && (soft || s.mud > 0.0f);
+			s.x = at->x;
+			s.y = at->y;
+		}
+
+		// clods from behind: a few while it drives, a fan of them while it spins
+		const Real speed = obj->getPhysics() ? obj->getPhysics()->getVelocityMagnitude() : 0.0f;
+		if (soft && nearby && runs && speed > 0.15f)
+		{
+			s.thrown += passed * (spins ? 60.0f : 9.0f);
+			for (Int most = 6; s.thrown >= 1.0f && most > 0; s.thrown -= 1.0f, --most)
+			{
+				Real r[6];
+				for (Int i = 0; i < 6; ++i)
+				{
+					s_seed = s_seed * 1103515245u + 12345u;	// the look only, not the dice of the game
+					r[i] = (s_seed >> 16 & 1023) / 1023.0f;
+				}
+				const Real out = (r[0] < 0.5f ? -0.5f : 0.5f) * gap + (r[1] - 0.5f) * wide, power = spins ? 1.25f : 0.8f, back = (12.0f + 26.0f * r[2]) * power;
+				const float from[3] = { at->x - dirX * major * 0.8f - dirY * out, at->y - dirY * major * 0.8f + dirX * out, at->z + 1.5f };
+				const float flies[3] = { -dirX * back + (r[3] - 0.5f) * 14.0f, -dirY * back + (r[4] - 0.5f) * 14.0f, 12.0f + 26.0f * r[5] * (spins ? 1.2f : 0.7f) };
+				UARuts_throw(from, flies, 0.4f + 0.8f * r[1] * r[3], s_seed);
+			}
+			s.thrown = min(s.thrown, 1.0f);
+		}
+
+		if (!churns)
+			s.dirt = max(0.0f, s.dirt - passed / 180.0f);
+		if (s.dirt > 0.04f && nearby && count < ARRAY_SIZE(dirty))
+		{
+			W3DPostProcess::Dirty &o = dirty[count++];
+			for (Int i = 0; i < 3; ++i)
+			{
+				o.at[i] = pose[i][3];
+				o.along[i] = pose[i][0];
+				o.side[i] = pose[i][1];
+				o.up[i] = pose[i][2];
+			}
+			o.size[0] = max(4.0f, major * 1.08f);
+			o.size[1] = max(3.0f, minor * 1.08f);
+			o.size[2] = max(5.0f, shape.getMaxHeightAbovePosition());
+			o.amount = s.dirt;
+			o.who = who;
+		}
+		else if (!churns && s.dirt <= 0.0f)
+			s_seen.erase(found);
+	}
+	if (s_seen.size() > 512 || !churns)
+		for (std::map<UnsignedInt, Seen>::iterator i = s_seen.begin(); i != s_seen.end();)
+		{
+			if (now < i->second.at || now - i->second.at > 180000u)
+				i = s_seen.erase(i);
+			else
+				++i;
+		}
+	UARuts_update(now / 1000.0f, s_wet);
+	TheW3DPostProcess->setDirty(dirty, count);
+}
+
+/// The clods in the air
+static void uaDrawMud()
+{
+	W3DView *w = (W3DView *)TheTacticalView;
+	if (!UAWeather_active() || !UALook_on(UALOOK_WET) || !w || !w->get3DCamera())
+		return;
+	Real night = 0.0f, rain = 0.0f;
+	UAWeather_look(&night, &rain);
+	Matrix4x4 proj;
+	w->get3DCamera()->Get_D3D_Projection_Matrix(&proj);
+	Matrix3D eye;
+	w->get3DCamera()->Get_View_Matrix(&eye);
+	float view[16], projection[16];
+	// W3D keeps its matrices as columns, Direct3D as rows
+	for (Int i = 0; i < 4; ++i)
+		for (Int j = 0; j < 4; ++j)
+		{
+			projection[i * 4 + j] = proj[j][i];
+			view[i * 4 + j] = j < 3 ? eye[j][i] : (i == 3 ? 1.0f : 0.0f);
+		}
+	const float light[3] = { 0.95f - 0.62f * night, 0.95f - 0.58f * night, 0.95f - 0.48f * night };
+	UARuts_drawThrown(view, projection, light, (timeGetTime() % 3600000u) / 1000.0f);
+	DX8Wrapper::Invalidate_Cached_Render_States();
+	ShaderClass::Invalidate();
+}
+
+/// UA build: sun, clouds, mist and puddles of the Rubizh map: the shaders have to know where the camera and the sun are
+// the texture of the sight may be finer than its cells
+template <class SHROUD> static auto uaSightTexel( SHROUD *shroud, Int ) -> decltype(shroud->getTexelWidth()) { return shroud->getTexelWidth(); }
+template <class SHROUD> static Real uaSightTexel( SHROUD *shroud, long ) { return shroud->getCellWidth(); }
+
+static void uaSetSky( CameraClass *camera )
+{
+	if (!UAWeather_active() || !TheTacticalView)
+		return;
+	static UnsignedInt s_lastFrame = 0;
+	const UnsignedInt frame = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	if (frame < s_lastFrame)
+		UASmoke_clear();	// a new match
+	s_lastFrame = frame;
+	uaStirAir(frame);
+	W3DPostProcess::Sky sky;
+	UAWeather_mood(&sky.mood);
+	UASky_glitterFrom(sky.mood, UAWeather_way(), sky.glitter);
+	const Matrix3D &m = camera->Get_Transform();	// its columns: right, up, back, place
+	for (Int i = 0; i < 3; ++i)
+	{
+		sky.right[i] = m[i][0];
+		sky.up[i] = m[i][1];
+		sky.away[i] = -m[i][2];
+		sky.eye[i] = m[i][3];
+	}
+	Vector3 sun;
+	if (!uaSun(&sun))
+		sun.Set(0.51f, -0.62f, 0.60f);
+	sky.sun[0] = sun.X; sky.sun[1] = sun.Y; sky.sun[2] = sun.Z;
+	sky.seconds = (timeGetTime() % 3600000u) / 1000.0f;
+	Coord3D at = TheTacticalView->getPosition();
+	at.z = TheTerrainLogic ? TheTerrainLogic->getGroundHeight(at.x, at.y) : 0.0f;
+	const Real dx = at.x - sky.eye[0], dy = at.y - sky.eye[1], dz = at.z - sky.eye[2];
+	sky.middle = sqrtf(dx * dx + dy * dy + dz * dz);
+
+	// the mist lies over the largest water
+	sky.water = -1000.0f;
+	Real largest = 0.0f;
+	PolygonTrigger *river = nullptr;
+	for (PolygonTrigger *water = PolygonTrigger::getFirstPolygonTrigger(); water; water = water->getNext())
+	{
+		if (!water->isWaterArea() || water->getNumPoints() < 3)
+			continue;
+		IRegion2D box;
+		box.lo.x = box.hi.x = water->getPoint(0)->x;
+		box.lo.y = box.hi.y = water->getPoint(0)->y;
+		for (Int i = 1; i < water->getNumPoints(); ++i)
+		{
+			const ICoord3D *p = water->getPoint(i);
+			box.lo.x = min(box.lo.x, p->x); box.hi.x = max(box.hi.x, p->x);
+			box.lo.y = min(box.lo.y, p->y); box.hi.y = max(box.hi.y, p->y);
+		}
+		const Real area = (Real)(box.hi.x - box.lo.x) * (Real)(box.hi.y - box.lo.y);
+		if (area > largest)
+		{
+			largest = area;
+			sky.water = (Real)water->getPoint(0)->z;
+			river = water;
+		}
+	}
+
+	// which part of the screen shows it: its banks in short pieces
+	sky.river[0] = 1.0f; sky.river[1] = 0.0f;
+	for (Int i = 0; river && i < river->getNumPoints(); ++i)
+	{
+		const ICoord3D *a = river->getPoint(i), *b = river->getPoint((i + 1) % river->getNumPoints());
+		const Int pieces = 1 + (Int)(sqrtf((Real)((b->x - a->x) * (b->x - a->x) + (b->y - a->y) * (b->y - a->y))) / 60.0f);
+		for (Int n = 0; n < pieces; ++n)
+		{
+			const Real f = (Real)n / pieces;
+			Vector3 at(a->x + (b->x - a->x) * f, a->y + (b->y - a->y) * f, (Real)a->z), seen;
+			if (camera->Project(seen, at) == CameraClass::OUTSIDE_NEAR_CLIP || fabsf(seen.Y) > 1.15f)
+				continue;
+			const Real u = seen.X * 0.5f + 0.5f;
+			sky.river[0] = min(sky.river[0], u - 0.02f);
+			sky.river[1] = max(sky.river[1], u + 0.02f);
+		}
+	}
+	sky.river[0] = max(0.0f, sky.river[0]);
+	sky.river[1] = min(1.0f, sky.river[1]);
+	W3DShroud *shroud = TheTerrainRenderObject ? TheTerrainRenderObject->getShroud() : nullptr;
+	if (shroud && shroud->getShroudTexture() && shroud->getTextureWidth() > 0 && shroud->getTextureHeight() > 0)
+	{
+		const Real texel = uaSightTexel(shroud, 0);
+		sky.sight = shroud->getShroudTexture()->Peek_D3D_Texture();
+		sky.sightScale[0] = 1.0f / (texel * shroud->getTextureWidth());
+		sky.sightScale[1] = 1.0f / (texel * shroud->getTextureHeight());
+	}
+	TheW3DPostProcess->setSky(sky);
+}
+
+/// UA build: one map of the props, houses and all else that stands, as the sun sees them. It covers more than the picture and stays good while the camera moves inside.
+struct UASunSheet
+{
+	Vector3 axis[3];		// right, up, to the sun
+	Real lo[2], hi[2];		// the land it covers along the first two
+	Real margin;
+	Vector3 from;
+	W3DPostProcess::SunView view;
+	Int prop;				// the next step of drawing it, -1: finished
+	UnsignedInt born;
+};
+
+static Bool uaSheetHolds( const UASunSheet &sheet, const Vector3 seen[8], Real spare )
+{
+	for (Int i = 0; i < 8; ++i)
+		for (Int a = 0; a < 2; ++a)
+		{
+			const Real at = Vector3::Dot_Product(seen[i], sheet.axis[a]);
+			if (at < sheet.lo[a] + spare || at > sheet.hi[a] - spare)
+				return FALSE;
+		}
+	return TRUE;
+}
+
+/// lays a new map around what the camera sees
+static void uaPlanSheet( UASunSheet &sheet, const Vector3 seen[8], const Vector3 &look, const Vector3 &sun )
+{
+	// the axes of the map turn with the camera: then the picture fills it best
+	Vector3 right;
+	Vector3::Cross_Product(look, sun, &right);
+	if (right.Length() < 0.05f)
+		right.Set(-sun.Y, sun.X, 0.0f);
+	if (right.Length() < 0.05f)
+		right.Set(1.0f, 0.0f, 0.0f);
+	right.Normalize();
+	Vector3 up;
+	Vector3::Cross_Product(sun, right, &up);
+	up.Normalize();
+	sheet.axis[0] = right;
+	sheet.axis[1] = up;
+	sheet.axis[2] = sun;
+
+	Real lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+	for (Int i = 0; i < 8; ++i)
+		for (Int a = 0; a < 3; ++a)
+		{
+			const Real at = Vector3::Dot_Product(seen[i], sheet.axis[a]);
+			lo[a] = min(lo[a], at);
+			hi[a] = max(hi[a], at);
+		}
+	sheet.margin = min(220.0f, max(60.0f, 0.16f * max(hi[0] - lo[0], hi[1] - lo[1])));
+	// sizes in steps and a middle on whole points of the map, or the edges would crawl from one map to the next
+	Real size[2], middle[2];
+	for (Int a = 0; a < 2; ++a)
+	{
+		size[a] = ceilf((hi[a] - lo[a] + 2.0f * sheet.margin + 24.0f) / 64.0f) * 64.0f;
+		const Real point = size[a] / W3DPostProcess::SUN_MAP;
+		middle[a] = floorf((lo[a] + hi[a]) * 0.5f / point) * point;
+		sheet.lo[a] = middle[a] - size[a] * 0.5f + 12.0f;	// the soft edge reads a little further
+		sheet.hi[a] = middle[a] + size[a] * 0.5f - 12.0f;
+	}
+	const Real above = 500.0f;	// tall things and aircraft between the sun and the picture
+	const Real nearest = hi[2] + above + 2.0f * sheet.margin, depth = nearest - lo[2] + 20.0f + 2.0f * sheet.margin;
+	sheet.from = right * middle[0] + up * middle[1] + sun * nearest;
+	for (Int i = 0; i < 3; ++i)
+	{
+		sheet.view.right[i] = right[i];
+		sheet.view.up[i] = up[i];
+		sheet.view.away[i] = -sun[i];
+		sheet.view.eye[i] = sheet.from[i];
+	}
+	sheet.view.width = size[0];
+	sheet.view.height = size[1];
+	sheet.view.depth = depth;
+	sheet.prop = 0;
+	sheet.born = timeGetTime();
+}
+
+/// draws into one of the maps: with prop what stands, from that step on; without it all that can move, and the trees
+static Bool uaDrawSheet( RTS3DScene *scene, const UASunSheet &sheet, Int map, Int *prop, Int budget, UnsignedInt *standing = nullptr )
+{
+	static UASpike::Tally s_still, s_moving;
+	UASpike::Tally &tally = prop ? s_still : s_moving;
+	UASpike spike(prop ? "shadows of what stands" : "shadows of what moves", 6.0, &tally);
+	const Bool clear = !prop || *prop == 0;
+	if (!TheW3DPostProcess->beginSunMap(map, clear))
+		return FALSE;
+	static CameraClass *s_flat = nullptr, *s_seen = nullptr;
+	if (!s_flat)
+	{
+		s_flat = NEW_REF( CameraClass, () );
+		s_seen = NEW_REF( CameraClass, () );
+	}
+	const Vector3 &right = sheet.axis[0], &up = sheet.axis[1], &sun = sheet.axis[2];
+	const Real width = sheet.view.width, height = sheet.view.height, depth = sheet.view.depth;
+	s_flat->Set_Projection_Type(CameraClass::ORTHO);
+	s_flat->Set_Transform(Matrix3D(right, up, sun, sheet.from));
+	s_flat->Set_View_Plane(Vector2(-width * 0.5f, -height * 0.5f), Vector2(width * 0.5f, height * 0.5f));
+	s_flat->Set_Clip_Planes(0.0f, depth);
+	// W3D leaves things out only with a perspective camera: one from very far away sees the same
+	const Real far_ = 60000.0f, half = 0.5f / far_;
+	s_seen->Set_Transform(Matrix3D(right, up, sun, sheet.from + sun * far_));
+	s_seen->Set_View_Plane(Vector2(-width * half, -height * half), Vector2(width * half, height * half));
+	s_seen->Set_Clip_Planes(far_, far_ + depth);
+
+	s_flat->Apply();
+	D3DVIEWPORT8 whole = { 0, 0, W3DPostProcess::SUN_MAP, W3DPostProcess::SUN_MAP, 0.0f, 1.0f };
+	DX8Wrapper::Set_Viewport(&whole);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZENABLE, TRUE);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZWRITEENABLE, TRUE);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0);
+	tally.things += scene->uaDrawFromSun(*s_seen, prop, budget, standing);
+	DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0xF);
+	TheW3DPostProcess->endSunMap();
+	Renderer::Invalidate_Cached_Render_States();
+	ShaderClass::Invalidate();
+	return TRUE;
+}
+
+/// UA build: the shadow map: everything that throws a shadow into the picture, drawn as the sun sees it.
+/// Props and houses stand still: their map is made in small steps while the last one is still in use. What moves has a map of its own.
+static void uaDrawSunMap( CameraClass *camera, RTS3DScene *scene )
+{
+	static UASunSheet s_sheet[2];
+	static Int s_use = -1, s_served = 0;	// the map in use; how many pictures the map of what moves has served, 0: draw it again
+	static Bool s_making = FALSE;			// the other one is being made
+	static UnsignedInt s_drawn = 0, s_lastFrame = 0;
+	static UnsignedInt s_standing = 0, s_standingThen = 0;	// what stands on the land of the map in use: now, and when it was taken
+	static const WorldHeightMap *s_land = nullptr;
+
+	const Int last = s_use;
+	s_use = -1;
+	TheW3DPostProcess->dropSunMap();
+	if (!UAWeather_active() || !UALook_on(UALOOK_SHADOWS) || !scene || !TheTerrainRenderObject || !TheTerrainRenderObject->getMap()
+		|| !(TheGlobalData->m_useShadowVolumes || TheGlobalData->m_useShadowDecals) || scene->getCustomPassMode() != SCENE_PASS_DEFAULT)
+		return;
+	Vector3 sun;
+	if (!uaSun(&sun) || sun.Z < 0.2f)
+		return;
+
+	// all the land and what stands on it that the picture can show: between the lowest ground and the roofs
+	const Matrix3D &m = camera->Get_Transform();
+	const Vector3 look(-m[0][2], -m[1][2], -m[2][2]), eye(m[0][3], m[1][3], m[2][3]);
+	const Real low = TheTerrainRenderObject->getMinHeight(), high = TheTerrainRenderObject->getMaxHeight() + 40.0f;
+	const FrustumClass &frustum = camera->Get_Frustum();
+	Vector3 seen[8];
+	for (Int i = 0; i < 4; ++i)
+	{
+		Vector3 ray = frustum.Corners[i + 4] - eye;
+		ray.Normalize();
+		for (Int k = 0; k < 2; ++k)
+		{
+			const Real z = k ? high : low;
+			Real way = ray.Z < -0.05f ? (z - eye.Z) / ray.Z : 3000.0f;
+			way = min(max(way, 0.0f), 3000.0f);
+			seen[i * 2 + k] = eye + ray * way;
+		}
+	}
+
+	const UnsignedInt now = timeGetTime(), frame = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	const Bool sameLand = s_land == TheTerrainRenderObject->getMap() && frame >= s_lastFrame;
+	s_land = TheTerrainRenderObject->getMap();
+	s_lastFrame = frame;
+
+	Int use = last;
+	if (use < 0 || !sameLand || Vector3::Dot_Product(s_sheet[use].axis[2], sun) < 0.99f || !uaSheetHolds(s_sheet[use], seen, 0.0f))
+	{
+		// the camera has jumped: everything at once
+		use = use == 0 ? 1 : 0;
+		s_making = FALSE;
+		s_standingThen = 0;		// not known before the map of what moves is drawn
+		uaPlanSheet(s_sheet[use], seen, look, sun);
+		if (!uaDrawSheet(scene, s_sheet[use], use, &s_sheet[use].prop, 0x7fffffff))
+			return;
+		s_served = 0;
+	}
+	else
+	{
+		UASunSheet &old = s_sheet[use], &next = s_sheet[1 - use];
+		if (!s_making)
+		{
+			// again when the camera nears the edge or has come much closer, and now and then for the fog of war
+			UASunSheet best;
+			uaPlanSheet(best, seen, look, sun);
+			const Bool changed = s_standingThen != 0 && s_standing != s_standingThen && now - old.born > 700;	// a house fell or came out of the fog
+			const Bool turned = Vector3::Dot_Product(old.axis[2], sun) < 0.99999f;	// the evening comes: a small step, made while the old map is in use
+			if (changed || turned || now - old.born > 3000 || !uaSheetHolds(old, seen, old.margin * 0.45f) || old.view.width * old.view.height > 1.8f * best.view.width * best.view.height)
+			{
+				next = best;
+				s_making = TRUE;
+			}
+		}
+		if (s_making)
+		{
+			// larger steps when the camera has almost reached the edge: running out of land means drawing all of it in one picture
+			if (!uaDrawSheet(scene, next, 1 - use, &next.prop, uaSheetHolds(old, seen, old.margin * 0.2f) ? 40000 : 160000))
+				return;
+			if (next.prop < 0)
+			{
+				s_making = FALSE;
+				if (uaSheetHolds(next, seen, 0.0f))
+				{
+					use = 1 - use;
+					s_served = 0;
+					s_standingThen = 0;		// another piece of land, other things on it
+				}
+			}
+		}
+	}
+
+	// one map of what moves serves two pictures, or more in a fast game: troops themselves move thirty times a second
+	if (s_served == 0 || (s_served >= 2 && now - s_drawn >= 30))
+	{
+		if (!uaDrawSheet(scene, s_sheet[use], W3DPostProcess::SUN_MOVING, nullptr, 0, &s_standing))
+			return;
+		if (s_standingThen == 0)
+			s_standingThen = s_standing;
+		s_served = 0;
+		s_drawn = now;
+	}
+	++s_served;
+	if (TheW3DPostProcess->useSunMap(use, s_sheet[use].view))
+		s_use = use;
+}
+
 /// UA build: what shines at night is lit up by the shaders
 static void uaSetLamps( CameraClass *camera )
 {
@@ -2253,8 +2989,35 @@ static void uaSetLamps( CameraClass *camera )
 		W3DPostProcess::Lamp& o = lamps[n++];
 		o.x = v.X; o.y = v.Y; o.z = -v.Z;
 		o.radius = l.radius; o.r = l.r; o.g = l.g; o.b = l.b;
+		const Real height = l.halo > 0.0f ? l.pos.z - TheTerrainLogic->getGroundHeight(l.pos.x, l.pos.y) : 0.0f;
+		o.height = height > 14.0f && height < 60.0f ? height : 0.0f;	// lamps on posts
 	}
-	TheW3DPostProcess->setLamps(lamps, n);
+	// fires light the ground and all that stands around them, by day too
+	const Real clock = (timeGetTime() % 3600000u) / 1000.0f, power = 0.45f + 0.55f * night;
+	for (const UABurning &b : s_burning)
+	{
+		if (n >= (Int)ARRAY_SIZE(lamps) || !UAWeather_active() || !UALook_on(UALOOK_AIR))
+			break;
+		Vector3 v;
+		Matrix3D::Transform_Vector(eye, Vector3(b.fire.x, b.fire.y, b.fire.z + 14.0f), &v);
+		// fires close together share their light, or a volley of rockets would burn the ground out to white
+		Real crowd = 0.0f;
+		for (const UABurning &other : s_burning)
+			if (&other != &b)
+				crowd += max(0.0f, 1.0f - sqrtf(sqr(other.fire.x - b.fire.x) + sqr(other.fire.y - b.fire.y)) / 160.0f);
+		const Real share = 1.0f / (1.0f + 0.85f * crowd);
+		const Real flicker = 0.74f + 0.15f * Sin(clock * 11.0f + b.seed) + 0.11f * Sin(clock * 23.7f + b.seed * 2);
+		// strong close to the flames, faint farther out; golden, and not brighter than the flames themselves
+		for (Int part = 0; part < 2 && n < (Int)ARRAY_SIZE(lamps); ++part)
+		{
+			const Real k = share * (part == 0 ? flicker : 0.38f * (0.5f + 0.5f * flicker));
+			W3DPostProcess::Lamp& o = lamps[n++];
+			o.x = v.X + (part == 0 ? 3.0f * Sin(clock * 7.0f + b.seed) : 0.0f); o.y = v.Y; o.z = -v.Z;
+			o.radius = (part == 0 ? 48.0f + 18.0f * b.fire.size : 105.0f + 40.0f * b.fire.size);
+			o.r = 0.50f * k; o.g = 0.37f * k; o.b = 0.21f * k;
+		}
+	}
+	TheW3DPostProcess->setLamps(lamps, n, power);
 }
 
 // W3DDisplay::draw ===========================================================
@@ -2275,6 +3038,17 @@ void W3DDisplay::draw()
 
 	if (TheGlobalData->m_headless)
 		return;
+
+	static UASpike::Clock::time_point s_done = UASpike::Clock::now();
+	if (UASpike::on())
+	{
+		const double between = std::chrono::duration<double, std::milli>(UASpike::Clock::now() - s_done).count();
+		if (between > 15.0)
+			fprintf(stderr, "[SPIKE] between two pictures %.1f ms\n", between);
+	}
+	struct Done { ~Done() { s_done = UASpike::Clock::now(); } } done;
+	static UASpike::Tally s_whole;
+	UASpike whole("whole picture", 20.0, &s_whole);
 
 	// TheSuperHackers @feature bobtista 10/07/2026 Show messages for screenshots finished by the screenshot thread.
 	W3D_UpdateScreenshotMessages();
@@ -2416,6 +3190,8 @@ AGAIN:
 				updateViews();
 			}
 
+			static UASpike::Tally s_before;
+			UASpike before("picture: before the scene", 8.0, &s_before);
 			TheParticleSystemManager->DRAW();
 
 			// GeneralsX @feature fbraz3 08/10/2026 Update water render target for all water types (Reforged pattern)
@@ -2449,6 +3225,8 @@ AGAIN:
 		{
 			//USE_PERF_TIMER(BigAssRenderLoop)
 			static Bool couldRender = true;
+			static UASpike::Tally s_part[5];
+			UASpike part("picture: begin", 8.0, &s_part[0]);
 			if ((TheGlobalData->m_breakTheMovie == FALSE) && (TheGlobalData->m_disableRender == false) && WW3D::Begin_Render( true, true, Vector3( 0.0f, 0.0f, 0.0f ), TheWaterTransparency->m_minWaterOpacity ) == WW3D_ERROR_OK)
 			{
 
@@ -2461,6 +3239,7 @@ AGAIN:
 					continue;
 				}
 				couldRender = true;
+				part.next("picture: all shadow maps", 12.0, &s_part[1]);
 				// add the number of verts/polygons drawn before the main scene
 				if (numRenderTargetPolygons || numRenderTargetVertices)
 					Debug_Statistics::Record_DX8_Polys_And_Vertices(numRenderTargetPolygons,numRenderTargetVertices,ShaderClass::_PresetOpaqueShader);
@@ -2468,12 +3247,23 @@ AGAIN:
 				// GeneralsX @feature fbraz3 08/10/2026 Redirect 3D world rendering to post-processing pipeline
 				if (TheW3DPostProcess)
 				{
+					if (TheTacticalView && ((W3DView *)TheTacticalView)->get3DCamera())
+					{
+						uaDrawSunMap(((W3DView *)TheTacticalView)->get3DCamera(), m_3DScene);
+						UASpike mud("mud", 3.0);
+						uaGatherMud(((W3DView *)TheTacticalView)->get3DCamera());
+						DX8Wrapper::Invalidate_Cached_Render_States();
+					}
 					TheW3DPostProcess->beginScene();
 				}
 
 				// draw all views of the world
+				part.next("picture: world", 12.0, &s_part[2]);
 				drawViews();
+				uaDrawEmbers();
+				uaDrawMud();
 				uaDrawRain();
+				part.next("picture: light and colours", 8.0, &s_part[3]);
 
 				// GeneralsX @feature fbraz3 08/10/2026 Apply bloom, HDR tone curve, and FXAA before UI drawing
 				if (TheW3DPostProcess)
@@ -2492,6 +3282,7 @@ AGAIN:
 								p[i * 4 + j] = proj[j][i];
 						TheW3DPostProcess->setCamera(p, vmin.X, vmin.Y, vmax.X, vmax.Y);
 						uaSetLamps(view->get3DCamera());
+						uaSetSky(view->get3DCamera());
 					}
 					TheW3DPostProcess->endSceneAndApply();
 				}
@@ -2510,6 +3301,7 @@ AGAIN:
 				}
 
 				// draw the user interface
+				part.next("picture: interface", 8.0, &s_part[4]);
 				TheInGameUI->DRAW();
 
 				// end of video example code
@@ -2597,6 +3389,8 @@ AGAIN:
 					UASelfTest_shot = 0;
 				}
 				// render is all done!
+				static UASpike::Tally s_send;
+				part.next("picture: to the screen", 8.0, &s_send);
 				WW3D::End_Render();
 			}
 			else
@@ -2708,6 +3502,19 @@ void W3DDisplay::createLightPulse( const Coord3D *pos, const RGBColor *color,
 	if (innerRadius+attenuationWidth<2.0*PATHFIND_CELL_SIZE_F + 1.0f) {
 		return; // it basically won't make any visual difference.  jba.
 	}
+	// UA build: a blast that this player sees leaves smoke over the ground. Flashes of guns are too small for it.
+	const Real reach = innerRadius + attenuationWidth;
+	if (reach > 45.0f && UAWeather_active() && UALook_on(UALOOK_AIR) && ThePartitionManager && ThePlayerList && ThePlayerList->getLocalPlayer()
+		&& ThePartitionManager->getShroudStatusForPlayer(ThePlayerList->getLocalPlayer()->getPlayerIndex(), pos) == CELLSHROUD_CLEAR)
+	{
+		UASmoke_add(UASMOKE_GREY, pos->x, pos->y, min(0.42f, reach * 0.0022f), min(170.0f, 40.0f + reach * 0.5f));
+		if (TheTerrainLogic && pos->z < TheTerrainLogic->getGroundHeight(pos->x, pos->y) + 20.0f)
+		{
+			UASmoke_add(UASMOKE_DUST, pos->x, pos->y, min(0.45f, reach * 0.0026f), min(150.0f, 35.0f + reach * 0.4f));
+			UASmoke_add(UASMOKE_BURNT, pos->x, pos->y, min(0.75f, reach * 0.0040f), min(70.0f, 14.0f + reach * 0.22f));
+		}
+	}
+
 	W3DDynamicLight * theDynamicLight = m_3DScene->getADynamicLight();
 	// turn it on.
 	theDynamicLight->setEnabled(true);

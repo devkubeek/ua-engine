@@ -55,7 +55,9 @@ enum
 //         Includes
 //-----------------------------------------------------------------------------
 
+#include "W3DDevice/GameClient/W3DPostProcess.h"
 #include "W3DDevice/GameClient/W3DTreeBuffer.h"
+#include "Common/UASpike.h"
 
 #include <WW3D2/assetmgr.h>
 #include <WW3D2/texture.h>
@@ -304,6 +306,12 @@ static Bool treeSilhouetteShadows(DWORD treeVertexShader)
 		&& TheW3DShadowManager != nullptr;
 }
 
+/// UA build: the shadow map of the sun is in use, so nothing is laid on the ground by hand
+static Bool treeSunMap()
+{
+	return TheW3DPostProcess != nullptr && TheW3DPostProcess->haveSunMap();
+}
+
 static Bool treeShadowStretch(Real &stretchX, Real &stretchY)
 {
 	stretchX = 0.0f;
@@ -386,11 +394,34 @@ void W3DTreeBuffer::cull(const CameraClass * camera)
 	Real stretchX = 0.0f;
 	Real stretchY = 0.0f;
 	// GeneralsX @bugfix fbraz3 13/11/2026 Use clamped silhouette shadow stretch reach instead of unclamped volumeShadowCanReachView
-	const Bool castsSilhouette = treeSilhouetteShadows(m_dwTreeVertexShader) && treeShadowStretch(stretchX, stretchY);
+	const Bool sunMap = treeSunMap();
+	const Bool castsSilhouette = !sunMap && treeSilhouetteShadows(m_dwTreeVertexShader) && treeShadowStretch(stretchX, stretchY);
+
+	if (sunMap && m_loadedForSunMap && !m_anythingChanged) {
+		// UA build: more trees are loaded than the picture shows, so while the camera moves the buffers are seldom filled again.
+		// The nearer margin is for trees outside of the picture whose shadow falls into it.
+		Bool allThere = true;
+		for (curTree=0; curTree<m_numTrees && allThere; curTree++) {
+			if (m_trees[curTree].visible) {
+				continue;
+			}
+			SphereClass near_ = m_trees[curTree].bounds;
+			near_.Radius += 70.0f;
+			allThere = camera->Cull_Sphere(near_);
+		}
+		if (allThere) {
+			m_updateAllKeys = false;
+			return;
+		}
+	}
 
 	for (curTree=0; curTree<m_numTrees; curTree++) {
 		Bool doKey = false;	// We calculate the key when a tree becomes visible.
-		Bool visible = !camera->Cull_Sphere(m_trees[curTree].bounds);
+		SphereClass around = m_trees[curTree].bounds;
+		if (sunMap) {
+			around.Radius += 230.0f;
+		}
+		Bool visible = !camera->Cull_Sphere(around);
 		if (!visible && castsSilhouette) {
 			Int type = m_trees[curTree].treeType;
 			if (type >= 0 && type < m_numTreeTypes && (m_treeTypes[type].m_doShadow || (TheGlobalData && TheGlobalData->isShadowsForProps()))) {
@@ -714,6 +745,24 @@ void W3DTreeBuffer::setTextureLOD(Int lod)
 		((W3DTreeTextureClass*)m_treeTexture)->setLOD(lod);
 }
 
+// Leafy trees have a few hundred vertices each and all visible ones are lit again when the view moves,
+// so the light direction is only normalized when the light itself changes.
+static const Vector3 &treeLightRay(Int light, const Coord3D &pos)
+{
+	static Coord3D lastPos[MAX_GLOBAL_LIGHTS];
+	static Vector3 ray[MAX_GLOBAL_LIGHTS];
+	static Bool known[MAX_GLOBAL_LIGHTS];
+	Coord3D &last = lastPos[light];
+	if (!known[light] || last.x != pos.x || last.y != pos.y || last.z != pos.z) {
+		Vector3 direction(pos.x, pos.y, pos.z);
+		direction.Normalize();
+		ray[light].Set(-direction.X, -direction.Y, -direction.Z);
+		last = pos;
+		known[light] = true;
+	}
+	return ray[light];
+}
+
 //=============================================================================
 // W3DTreeBuffer::doLighting
 //=============================================================================
@@ -732,9 +781,7 @@ UnsignedInt W3DTreeBuffer::doLighting(const Vector3 *normal,
 
 	Int i;
 	for	(i=0; i<MAX_GLOBAL_LIGHTS; i++) {
-		Vector3 lightDirection(objectLighting[i].lightPos.x, objectLighting[i].lightPos.y, objectLighting[i].lightPos.z);
-		lightDirection.Normalize();
-		Vector3 lightRay(-lightDirection.X, -lightDirection.Y, -lightDirection.Z);
+		const Vector3 &lightRay = treeLightRay(i, objectLighting[i].lightPos);
 		shade = Vector3::Dot_Product(lightRay, *normal);
 
 		if (shade > 1.0) shade = 1.0;
@@ -773,6 +820,46 @@ UnsignedInt W3DTreeBuffer::doLighting(const Vector3 *normal,
 }
 
 //=============================================================================
+// W3DTreeBuffer::lightChanged
+//=============================================================================
+/** UA build: the light is baked into the vertices, so evening and morning have to reach the trees also when nothing else changes. */
+//=============================================================================
+Bool W3DTreeBuffer::lightChanged()
+{
+	const unsigned char *light = (const unsigned char *)TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay];
+	const size_t size = MAX_GLOBAL_LIGHTS * sizeof(GlobalData::TerrainLighting);
+	if (m_litBy.size() == size && memcmp(m_litBy.data(), light, size) == 0) {
+		return false;
+	}
+	m_litBy.assign(light, light + size);
+	m_lightNumber++;
+	return true;
+}
+
+//=============================================================================
+// W3DTreeBuffer::checkReady
+//=============================================================================
+/** UA build: the finished vertices are good as long as the places in the texture are the same; a new light comes to them a few trees at a time. */
+//=============================================================================
+void W3DTreeBuffer::checkReady()
+{
+	std::vector<unsigned char> now;
+	const Int texture[3] = { m_textureWidth, m_textureHeight, m_numTreeTypes };
+	now.insert(now.end(), (const unsigned char *)texture, (const unsigned char *)(texture + 3));
+	for (Int i=0; i<m_numTreeTypes; i++) {
+		const Int place[4] = { m_treeTypes[i].m_textureOrigin.x, m_treeTypes[i].m_textureOrigin.y, m_treeTypes[i].m_tileWidth, m_treeTypes[i].m_halfTile };
+		now.insert(now.end(), (const unsigned char *)place, (const unsigned char *)(place + 4));
+		const MeshClass *mesh = m_treeTypes[i].m_mesh;
+		now.insert(now.end(), (const unsigned char *)&mesh, (const unsigned char *)(&mesh + 1));
+	}
+	if (now != m_readyFor) {
+		m_readyFor.swap(now);
+		m_ready.clear();
+	}
+	m_ready.resize(m_numTrees);
+}
+
+//=============================================================================
 // W3DTreeBuffer::loadTreesInVertexAndIndexBuffers
 //=============================================================================
 /** Loads the trees into the vertex buffer for drawing. */
@@ -795,6 +882,14 @@ Bool W3DTreeBuffer::loadTreesInVertexAndIndexBuffers(RefRenderObjListIterator *p
 		shadowInfo.m_sizeY=20;
 		m_shadow = TheW3DProjectedShadowManager->createDecalShadow(&shadowInfo);
 	}
+
+	UASpike spike("filling the tree buffers");
+	checkReady();
+	lightChanged();
+	m_oldLight = false;
+	Int relight = 30000;	// vertices that may get the new light in this picture, the others follow in the next ones
+	const Bool sunMap = treeSunMap();
+	m_loadedForSunMap = sunMap;
 
 	// TheSuperHackers @bugfix Reset bufferNdx so updateVertexBuffer skips trees absent from this rebuild.
 	for (Int t = 0; t < m_numTrees; t++) {
@@ -932,8 +1027,36 @@ Bool W3DTreeBuffer::loadTreesInVertexAndIndexBuffers(RefRenderObjListIterator *p
 				VOffset += (TILE_PIXEL_EXTENT/2) / (Real)m_textureHeight;
 			}
 			const Bool castsShadow = haveSun && (m_treeTypes[type].m_doShadow || (TheGlobalData && TheGlobalData->isShadowsForProps()));
-			for (i=0; i<numVertex; i++) {
-				if (m_curNumTreeVertices[bNdx] >= MAX_TREE_VERTEX)
+
+			// UA build: with the shadow map a tree that stands still is made once and then only copied
+			VertexFormatXYZNDUV1 *const place = curVb;
+			UAReady &ready = m_ready[curTree];
+			const Bool still = sunMap && m_trees[curTree].m_toppleState == TOPPLE_UPRIGHT && m_trees[curTree].pushAside <= 0.0f;
+			Bool made = still && (Int)ready.vertices.size() == numVertex && ready.type == type && ready.location == loc
+				&& ready.scale == scale && ready.sin == theSin && ready.cos == theCos && ready.swayType == m_trees[curTree].swayType;
+			if (made && ready.light != m_lightNumber) {
+				if (relight > 0) {
+					relight -= numVertex;
+					made = false;
+				} else {
+					m_oldLight = true;
+				}
+			}
+			if (still && !made) {
+				ready.vertices.resize(numVertex);
+				ready.type = type;
+				ready.location = loc;
+				ready.scale = scale;
+				ready.sin = theSin;
+				ready.cos = theCos;
+				ready.swayType = m_trees[curTree].swayType;
+				ready.light = m_lightNumber;
+			}
+			if (still) {
+				curVb = ready.vertices.data();
+			}
+			for (i=0; i<numVertex && !made; i++) {
+				if (m_curNumTreeVertices[bNdx] + i >= MAX_TREE_VERTEX)
 					break;
 
 				// Update the uv values.  The W3D models each have their own texture, and
@@ -999,12 +1122,18 @@ Bool W3DTreeBuffer::loadTreesInVertexAndIndexBuffers(RefRenderObjListIterator *p
 				} else {
 					curVb->diffuse = diffuse;
 				}
-				writeTreeShadowVertex(curShadowVb, vLoc, loc.Z, stretchX, stretchY, castsShadow,
-					m_trees[curTree].swayType, curVb->u1, curVb->v1);
+				if (!sunMap) {
+					writeTreeShadowVertex(curShadowVb + i, vLoc, loc.Z, stretchX, stretchY, castsShadow,
+						m_trees[curTree].swayType, curVb->u1, curVb->v1);
+				}
 				curVb++;
-				curShadowVb++;
-				m_curNumTreeVertices[bNdx]++;
 			}
+			if (still) {
+				memcpy(place, ready.vertices.data(), numVertex * sizeof(VertexFormatXYZNDUV1));
+			}
+			curVb = place + numVertex;
+			curShadowVb += numVertex;
+			m_curNumTreeVertices[bNdx] += numVertex;
 			m_trees[curTree].pushAsideDirty = false;
 
 			for (i=0; i<numIndex; i++) {
@@ -1123,8 +1252,10 @@ void W3DTreeBuffer::updateVertexBuffer()
 				curVb->y = vLoc.Y;
 				curVb->z = vLoc.Z;
 				curVb->ny = 1.0f - m_treeTypes[type].m_data->m_darkening*m_trees[curTree].pushAside;
-				writeTreeShadowVertex(curShadowVb, vLoc, loc.Z, stretchX, stretchY, castsShadow,
-					m_trees[curTree].swayType, curShadowVb->u1, curShadowVb->v1);
+				if (!m_loadedForSunMap) {
+					writeTreeShadowVertex(curShadowVb, vLoc, loc.Z, stretchX, stretchY, castsShadow,
+						m_trees[curTree].swayType, curShadowVb->u1, curShadowVb->v1);
+				}
 				curVb++;
 				curShadowVb++;
 			}
@@ -1176,6 +1307,9 @@ W3DTreeBuffer::W3DTreeBuffer()
 	m_lastShadowStretchX = 0.0f;
 	m_lastShadowStretchY = 0.0f;
 	m_lastShadowHaveSun = false;
+	m_loadedForSunMap = false;
+	m_lightNumber = 0;
+	m_oldLight = false;
 	m_treeTexture = nullptr;
 	m_dwTreeVertexShader = 0;
 	m_dwTreePixelShader = 0;
@@ -1789,7 +1923,7 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 		updateTexture();
 	}
 
-	const Bool drawShadows = !isMirrorPass && TheGlobalData && (TheGlobalData->m_useShadowDecals || TheGlobalData->m_useShadowVolumes);
+	const Bool drawShadows = !isMirrorPass && !treeSunMap() && TheGlobalData && (TheGlobalData->m_useShadowDecals || TheGlobalData->m_useShadowVolumes);
 	const Bool silhouetteShadows = drawShadows && treeSilhouetteShadows(m_dwTreeVertexShader);
 	Real stretchX = 0.0f;
 	Real stretchY = 0.0f;
@@ -1801,8 +1935,15 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 		}
 		return;
 	}
+	if (!isMirrorPass && m_loadedForSunMap != treeSunMap()) {
+		m_anythingChanged = true;	// UA build: the shadow map came or went, and with it the shadows laid on the ground
+		m_updateAllKeys = true;
+	}
 	if (m_updateAllKeys && !isMirrorPass) {
 		cull(camera);
+	}
+	if (!isMirrorPass && (lightChanged() || m_oldLight)) {
+		m_anythingChanged = true;	// UA build: without this the trees keep the light of the day at night
 	}
 
 	Int curTree;
@@ -1981,8 +2122,8 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 			// Setup shroud texture info [6/6/2003]
 			float xoffset = 0;
 			float yoffset = 0;
-			Real width=shroud->getCellWidth();
-			Real height=shroud->getCellHeight();
+			Real width=shroud->getTexelWidth();
+			Real height=shroud->getTexelHeight();
 
 			xoffset = -(float)shroud->getDrawOriginX() + width;
 			yoffset = -(float)shroud->getDrawOriginY() + height;
@@ -2019,6 +2160,7 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 		// c8 - c8+MAX_SWAY_TYPES - the sway amount.
 		for	(i=0; i<MAX_SWAY_TYPES; i++) {
 			Vector4 sway4(swayFactor[i].X, swayFactor[i].Y, swayFactor[i].Z, 0);
+			m_lastSway[i] = sway4;
 			DX8Wrapper::_Get_D3D_Device8()->SetVertexShaderConstant(  9+i, &sway4,  1 );
 		}
 
@@ -2047,6 +2189,43 @@ void W3DTreeBuffer::drawTrees(CameraClass * camera, RefRenderObjListIterator *pD
 		drawModelShadows(camera, stretchX, stretchY);
 	}
 
+}
+
+//-------------------------------------------------------------------------------------------------
+/** UA build: the trees as the sun sees them, for the shadow map. Draws what the last picture has loaded. */
+//-------------------------------------------------------------------------------------------------
+void W3DTreeBuffer::drawTreesFromSun()
+{
+	if (m_treeTexture == nullptr || m_curNumTreeIndices[0] == 0 || m_needToUpdateTexture) {
+		return;
+	}
+	Renderer::Set_Transform(RenderTransform_World, Matrix3D(true));
+	if (m_dwTreeVertexShader) {
+		DX8Wrapper::Apply_Render_State_Changes();
+		Matrix4x4 mat, matProj, matView;
+		DX8Wrapper::_Get_DX8_Transform(D3DTS_VIEW, matView);
+		DX8Wrapper::_Get_DX8_Transform(D3DTS_PROJECTION, matProj);
+		D3DXMatrixMultiply( (D3DXMATRIX*)&mat, (D3DXMATRIX*)&matView, (D3DXMATRIX*)&matProj );
+		D3DXMatrixTranspose( (D3DXMATRIX*)&mat, (D3DXMATRIX*)&mat );
+		LPDIRECT3DDEVICE8 dev = DX8Wrapper::_Get_D3D_Device8();
+		const Vector4 none(0.0f, 0.0f, 0.0f, 0.0f);
+		dev->SetVertexShaderConstant(4, &mat, 4);
+		dev->SetVertexShaderConstant(8, &none, 1);
+		dev->SetVertexShaderConstant(32, &none, 1);
+		dev->SetVertexShaderConstant(33, &none, 1);
+		for (Int i=0; i<MAX_SWAY_TYPES; i++) {
+			dev->SetVertexShaderConstant(9+i, &m_lastSway[i], 1);
+		}
+		DX8Wrapper::Set_Vertex_Shader(m_dwTreeVertexShader);
+	} else {
+		DX8Wrapper::Set_Vertex_Shader(DX8_FVF_XYZNDUV1);
+	}
+
+	drawTreeBuffers(false);
+
+	DX8Wrapper::Set_Vertex_Shader(DX8_FVF_XYZNDUV1);
+	DX8Wrapper::Set_Pixel_Shader(0);
+	Renderer::Invalidate_Cached_Render_States();
 }
 
 //-------------------------------------------------------------------------------------------------

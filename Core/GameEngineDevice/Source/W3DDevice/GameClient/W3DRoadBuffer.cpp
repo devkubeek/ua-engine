@@ -47,6 +47,7 @@
 //-----------------------------------------------------------------------------
 
 #include "W3DDevice/GameClient/W3DRoadBuffer.h"
+#include "Common/UASpike.h"
 
 #include <WW3D2/assetmgr.h>
 #include <WW3D2/texture.h>
@@ -1225,6 +1226,7 @@ void W3DRoadBuffer::preloadRoadsInVertexAndIndexBuffers()
 //=============================================================================
 void W3DRoadBuffer::loadRoadsInVertexAndIndexBuffers()
 {
+	UASpike spike("roads");
 	if ( !m_initialized) {
 		return;
 	}

@@ -59,6 +59,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/Eva.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/UAAnnounce.h"
 #include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
 #include "GameClient/InGameUI.h"
@@ -2699,6 +2700,7 @@ void Object::setTriggerAreaFlagsForChangeInPosition()
 	if (!isKindOf(KINDOF_IMMOBILE)) {
 		if (isKindOf(KINDOF_INFANTRY) || isKindOf(KINDOF_VEHICLE) ) {
 			TheGameClient->notifyTerrainObjectMoved(this);
+			UASight_moved(this);		// UA build
 		}
 	}
 
@@ -3011,6 +3013,7 @@ void Object::scoreTheKill( const Object *victim )
 	// Do stuff that has nothing to do with experience points here, like tell our Player we killed something
 	/// @todo Multiplayer score hook location?
 	UAFeed_destroyed( victim );
+	UAAnnounce_killed( this, victim );
 
 	Player* victimController = victim->getControllingPlayer();
 	// if the other player is not a playable side (i.e. they are civilian, observer, whatever)
@@ -5183,7 +5186,11 @@ void Object::look()
 				}
 
 				Coord3D pos = *getPosition();
-				ThePartitionManager->doShroudReveal( pos.x, pos.y, shroudClearingRange, lookingMask );
+				// UA build: woods and hills close the view on the Rubizh map
+				if( UASight_isBlocked( this ) )
+					ThePartitionManager->doSight( this, &pos, shroudClearingRange, lookingMask, &m_partitionLastLook->m_seen );
+				else
+					ThePartitionManager->doShroudReveal( pos.x, pos.y, shroudClearingRange, lookingMask );
 
 				m_partitionLastLook->m_where = pos;
 				m_partitionLastLook->m_forWhom = lookingMask;
@@ -5233,11 +5240,7 @@ void Object::unlook()
 		return;
 	}
 
-	ThePartitionManager->queueUndoShroudReveal(m_partitionLastLook->m_where.x,
-																				m_partitionLastLook->m_where.y,
-																				m_partitionLastLook->m_howFar,
-																				m_partitionLastLook->m_forWhom
-																				);
+	ThePartitionManager->queueUndoSight(m_partitionLastLook);		// UA build: with the squares that were seen
 
 //			DEBUG_LOG(( "A %s queues an unlook at %f, %f for %x at range %f",
 //									getTemplate()->getName().str(),

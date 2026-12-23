@@ -27,6 +27,7 @@
 // Author: Michael S. Booth, October 2001
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/UASpike.h"
 #include "WWMath/wwmath.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/Pathfinder/PathfindConstants.h"
@@ -2175,9 +2176,11 @@ void Pathfinder::processPathfindQueue()
 #endif
 
 	if (m_zoneManager.needToCalculateZones()) {
+		UASpike spike("ai: zones of the map", 3.0);
 		m_zoneManager.calculateZones(m_map, m_layers, m_extent);
 		return;
 	}
+	UASpike spike("ai: ways in the queue", 3.0);
 
 	// Get the current logical extent.
 	Region3D terrainExtent;
@@ -2200,7 +2203,15 @@ void Pathfinder::processPathfindQueue()
 		if (obj) {
 			AIUpdateInterface *ai = obj->getAIUpdateInterface();
 			if (ai) {
+				const Int before = m_cumulativeCellsAllocated;
+				const UASpike::Clock::time_point began = UASpike::Clock::now();
 				ai->doPathfind(this);
+				if (UASpike::on())
+				{
+					const double ms = std::chrono::duration<double, std::milli>(UASpike::Clock::now() - began).count();
+					if (ms > 5.0)
+						fprintf(stderr, "[SPIKE] ai: one way of %s, %d cells %.1f ms\n", obj->getTemplate()->getName().str(), m_cumulativeCellsAllocated - before, ms);
+				}
 				pathsFound++;
 			}
 		}

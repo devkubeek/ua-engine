@@ -567,14 +567,20 @@ set(GAMEENGINE_SRC
     Include/GameNetwork/networkutil.h
     Include/GameNetwork/RankPointValue.h
     Include/GameNetwork/Transport.h
+    Include/GameClient/UACamera.h
     Include/GameClient/UAHud.h
     Include/GameClient/UAHudLayout.h
     Include/GameClient/UAStyle.h
     Include/GameClient/UAFeed.h
+    Include/GameClient/UAAnnounce.h
     Include/GameLogic/UASuperReset.h
     Include/GameLogic/UACage.h
+    Include/GameLogic/UASalvo.h
     Include/GameLogic/UACivil.h
     Include/GameLogic/UABlackout.h
+    Include/GameLogic/UASight.h
+    Include/GameLogic/UAMud.h
+    Include/GameLogic/UASightGrid.h
     Include/GameClient/UALights.h
     Include/GameClient/UAWeather.h
     Include/GameNetwork/UARelay.h
@@ -1186,14 +1192,18 @@ set(GAMEENGINE_SRC
     Source/GameClient/GUI/UAHud.cpp
     Source/GameClient/GUI/UAStyle.cpp
     Source/GameClient/UAFeed.cpp
+    Source/GameClient/UAAnnounce.cpp
     Source/GameLogic/System/UASuperReset.cpp
     Source/GameLogic/System/UACage.cpp
+    Source/GameLogic/System/UASalvo.cpp
     Source/GameLogic/System/UATraffic.cpp
     Source/GameLogic/System/UACivil.cpp
     Source/GameLogic/System/UAAirfield.cpp
     Source/GameLogic/System/UADroneExport.cpp
     Source/GameLogic/System/UAOtaman.cpp
     Source/GameLogic/System/UABlackout.cpp
+    Source/GameLogic/System/UASight.cpp
+    Source/GameLogic/System/UAMud.cpp
     Source/GameClient/UALights.cpp
     Source/GameClient/UAWeather.cpp
     Source/GameNetwork/UARelay.cpp

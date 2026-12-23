@@ -36,6 +36,7 @@
 #include "Common/GameAudio.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
+#include "GameLogic/UAMud.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/PhysicsUpdate.h"
@@ -367,7 +368,7 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 	{
 		PhysicsTurningType turn=physics->getTurning();
 		Real offset_u;
-		Real treadScrollSpeed=getW3DTankDrawModuleData()->m_treadAnimationRate;
+		Real treadScrollSpeed=getW3DTankDrawModuleData()->m_treadAnimationRate * (UAMud_spins(obj) ? 1.7f : 1.0f);
 		TreadObjectInfo *pTread=m_treads;
 		Real maxSpeed=obj->getAIUpdateInterface()->getCurLocomotorSpeed();
 

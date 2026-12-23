@@ -30,6 +30,8 @@
 #include "GraphicsDriver/GpuSelection.h"
 #include "GraphicsDriver/GraphicsDriver.h"
 
+#include "../../../../GameEngine/Include/Common/UASpike.h"
+
 #ifdef SAGE_USE_SDL3
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_metal.h>
@@ -3014,7 +3016,11 @@ bool MetalBackend::beginPass(
 		bool acquiredSemThisCall = false;
 		if (!m_impl->frameStarted)
 		{
-			dispatch_semaphore_wait(m_impl->inFlightSemaphore, DISPATCH_TIME_FOREVER);
+			{
+				static UASpike::Tally s_wait;
+				UASpike spike("waiting for the graphics card", 8.0, &s_wait);
+				dispatch_semaphore_wait(m_impl->inFlightSemaphore, DISPATCH_TIME_FOREVER);
+			}
 			acquiredSemThisCall = true;
 			FrameRingResources &ring = m_impl->frameRings[m_impl->frameIndex];
 			ring.uniformOffset = 0u;
@@ -3092,6 +3098,8 @@ bool MetalBackend::beginPass(
 					if (!m_impl->currentDrawable)
 					{
 						m_impl->refreshDrawableSize();
+						static UASpike::Tally s_wait;
+						UASpike spike("waiting for the screen", 8.0, &s_wait);
 						m_impl->currentDrawable = [m_impl->metalLayer nextDrawable];
 						if (!m_impl->currentDrawable)
 						{

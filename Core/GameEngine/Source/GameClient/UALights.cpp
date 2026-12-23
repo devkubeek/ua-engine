@@ -19,6 +19,8 @@
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/UABlackout.h"
 
+#include <unordered_map>
+
 namespace
 {
 	enum Kind { STEADY, FIRE, BLINK, WINDOW };	// only the kitchen fire, the radio mast and one street lamp are not quite still
@@ -111,7 +113,7 @@ namespace
 	const char *HOUSES[] = { "StanApartment02", "GermanTownHouse1", "AsianApartmentSingle01", "GermanTownHouse2", "StanApartment01", "AsianRetailStore01",
 		"ConvienceStore", "AsianOffice01", "SovietBuilding", "GasStation", "FarmHouse", "RiverHouse01", "RiverHouse02",
 		"UA_TwBlock5", "UA_TwBlockS", "UA_TwBlockHit", "UA_TwTower9", "UA_TwOldA", "UA_TwShop", "UA_TwFood", "UA_TwPharm", "UA_TwPost", "UA_TwHall", "UA_TwGas",
-		"UA_TwHut", "UA_TwHutB", "UA_TwHutC" };
+		"UA_TwHut", "UA_TwHutB", "UA_TwHutC", "UA_TwHutT", "UA_TwHutU" };
 
 	struct Source
 	{
@@ -145,6 +147,33 @@ namespace
 		return FALSE;
 	}
 
+	/// What the tables say about a kind of thing. It is asked once a second for every thing on the map, so the names are
+	/// compared only the first time (that comparing took 20 ms, a visible jerk every second).
+	enum What { NOTHING, CRATE, SPEC, HOUSE, MACHINE };	///< MACHINE: any other building or vehicle
+	std::unordered_map<const ThingTemplate *, What> s_what;
+	struct MapLamp { const char *name; Coord3D at; Real angle; };	///< a copy, so nothing hangs when the map goes away
+	std::vector<MapLamp> s_mapLamps;	///< lamps that are only a part of the map
+	Bool s_mapRead = FALSE;
+
+	What whatOf( const ThingTemplate *t )
+	{
+		const auto found = s_what.find(t);
+		if (found != s_what.end())
+			return found->second;
+		const char *name = t->getName().str();
+		What w = NOTHING;
+		if (strncmp(name, "UA_Drop", 7) == 0 || strncmp(name, "UA_AfCrate", 10) == 0)
+			w = CRATE;
+		else if (specOf(name))
+			w = SPEC;
+		else if (isHouse(name))
+			w = HOUSE;
+		else if (t->isKindOf(KINDOF_STRUCTURE) || t->isKindOf(KINDOF_VEHICLE))
+			w = MACHINE;
+		s_what[t] = w;
+		return w;
+	}
+
 	void put( const Spec& s, const Coord3D& at, Real angle, ObjectID owner, Bool secret )
 	{
 		Source q;
@@ -176,36 +205,45 @@ namespace
 		// lamps and decorations that the game keeps as pictures, not as things: they are known only from the map
 		std::vector<const Object *> buildings;
 		for (const Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
-			if (obj->isKindOf(KINDOF_STRUCTURE) && !obj->isEffectivelyDead())
+			if (obj->isKindOf(KINDOF_STRUCTURE) && !obj->isEffectivelyDead() && UAHud_sideOfObject(obj) != 0)
 				buildings.push_back(obj);
-		for (MapObject *m = MapObject::getFirstMapObject(); m; m = m->getNext())
+		if (!s_mapRead)
 		{
-			const ThingTemplate *t = m->getThingTemplate();
-			if (!t || !(t->isKindOf(KINDOF_CLEARED_BY_BUILD) || t->isKindOf(KINDOF_PROP)))
-				continue;
-			if (!specOf(t->getName().str()))
-				continue;
-			Coord3D at = *m->getLocation();
+			s_mapRead = TRUE;
+			for (MapObject *m = MapObject::getFirstMapObject(); m; m = m->getNext())
+			{
+				const ThingTemplate *t = m->getThingTemplate();
+				const Spec *spec = t && (t->isKindOf(KINDOF_CLEARED_BY_BUILD) || t->isKindOf(KINDOF_PROP)) ? specOf(t->getName().str()) : nullptr;
+				if (spec)
+					s_mapLamps.push_back({ spec->name, *m->getLocation(), m->getAngle() });
+			}
+		}
+		for (const MapLamp& m : s_mapLamps)
+		{
+			Coord3D at = m.at;
 			// somebody has built over it
 			Bool gone = FALSE;
 			for (const Object *b : buildings)
 			{
 				const Real dx = b->getPosition()->x - at.x, dy = b->getPosition()->y - at.y, r = b->getGeometryInfo().getMajorRadius();
-				if (UAHud_sideOfObject(b) != 0 && dx * dx + dy * dy < r * r) { gone = TRUE; break; }
+				if (dx * dx + dy * dy < r * r) { gone = TRUE; break; }
 			}
 			if (gone)
 				continue;
 			at.z += TheTerrainLogic->getGroundHeight(at.x, at.y);
-			putAll(t->getName().str(), at, m->getAngle(), INVALID_ID, FALSE);
+			putAll(m.name, at, m.angle, INVALID_ID, FALSE);
 		}
 
 		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 		{
 			if (!obj->getTemplate())
 				continue;
+			const What what = whatOf(obj->getTemplate());
+			if (what == NOTHING)
+				continue;
 			const char *name = obj->getTemplate()->getName().str();
 			// a crate has no health: the game counts it as dead from the start
-			if (strncmp(name, "UA_Drop", 7) == 0 || strncmp(name, "UA_AfCrate", 10) == 0)
+			if (what == CRATE)
 			{
 				put(CRATE_SPEC, *obj->getPosition(), 0.0f, obj->getID(), FALSE);
 				const Spec beat = { name, 0.0f, 0.0f, CRATE_BULB.up, 0.0f, CRATE_BULB.r, CRATE_BULB.g, CRATE_BULB.b, CRATE_BULB.halo, BLINK };
@@ -217,7 +255,7 @@ namespace
 			if (obj->isEffectivelyDead() || obj->getStatusBits().test(OBJECT_STATUS_UNDER_CONSTRUCTION))
 				continue;
 			const Int side = UAHud_sideOfObject(obj);
-			if (specOf(name))
+			if (what == SPEC)
 			{
 				putAll(name, *obj->getPosition(), obj->getOrientation(), obj->getID(), side != 0);
 				if (strcmp(name, EXPORT_NAME) == 0)
@@ -231,7 +269,7 @@ namespace
 				continue;
 			}
 			const Real size = obj->getGeometryInfo().getMajorRadius();
-			if (isHouse(name))
+			if (what == HOUSE)
 			{
 				// light falls out of the windows on two sides; some people sleep, some watch television
 				const UnsignedInt h = obj->getID() * 2654435761u;
@@ -270,6 +308,9 @@ namespace
 void UALights_forget()
 {
 	s_sources.clear();
+	s_what.clear();
+	s_mapLamps.clear();
+	s_mapRead = FALSE;
 	s_when = 0;
 }
 
@@ -283,6 +324,8 @@ Int UALights_collect( Real night, UALight *out, Int most )
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	if (s_when == 0 || frame + 1 < s_when || frame >= s_when + LOGICFRAMES_PER_SECOND)
 	{
+		if (frame + 1 < s_when)
+			UALights_forget();	// another match
 		s_when = frame + 1;
 		look();
 	}

@@ -8,6 +8,7 @@
 
 #include "Common/AudioEventRTS.h"
 #include "Common/GameAudio.h"
+#include "Common/GameLOD.h"
 #include "Common/GlobalData.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -34,6 +35,7 @@
 #include "GameLogic/UAAirfield.h"
 #include "GameLogic/UADroneExport.h"
 #include "GameLogic/UAOtaman.h"
+#include "GameLogic/UASalvo.h"
 #include "GameLogic/UASuperReset.h"
 #include "GameLogic/UATraffic.h"
 
@@ -43,6 +45,7 @@ namespace
 	const Real NIGHT_VISION = 0.7f;
 
 	Bool s_on = FALSE, s_night = FALSE, s_mud = FALSE;
+	Real s_forceNight = -1.0f, s_forceRain = -1.0f, s_forceHour = -1.0f;	// only the self-test sets these
 
 	UnsignedInt hash( UnsignedInt a, UnsignedInt b )
 	{
@@ -85,9 +88,10 @@ void UAWeather_logicUpdate()
 	s_night = s_on && nightAt(frame);
 	UABlackout_logicUpdate();
 	UACage_logicUpdate();
+	UASalvo_logicUpdate();
 	UATraffic_logicUpdate();
 	UACivil_logicUpdate();
-	s_mud = s_on && rainAt(frame, MUD_DELAY);	// the ground gets wet a little later and dries a little later
+	s_mud = s_on && (s_forceRain >= 0.0f ? s_forceRain > 0.5f : rainAt(frame, MUD_DELAY));	// the ground gets wet a little later and dries a little later
 	if (!s_on)
 		return;
 
@@ -136,11 +140,14 @@ Real UAWeather_speed( Int appearance )
 		return 1.0f;
 	switch (appearance)
 	{
-		case LOCO_TREADS: return 0.7f;
-		case LOCO_WHEELS_FOUR: case LOCO_MOTORCYCLE: return 0.8f;
 		case LOCO_LEGS_TWO: case LOCO_CLIMBER: return 0.9f;
 		default: return 1.0f;
 	}
+}
+
+Bool UAWeather_mud()
+{
+	return s_mud;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -161,7 +168,11 @@ namespace
 	Real clamp01( Real x ) { return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; }
 
 	/// 0 = full day, 1 = full night; the change is spread around the moment it counts for the game
-	Real s_forceNight = -1.0f, s_forceRain = -1.0f, s_forceHour = -1.0f;	// only the self-test sets these
+	// only the self-test sets these
+	enum { FORCED = 5 };
+	const char *const FORCE_NAMES[FORCED] = { "fog", "cloudy", "gold", "dusk", "flash" };
+	Real s_forceMood[FORCED] = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
+	Real smooth01( Real x ) { x = clamp01(x); return x * x * (3.0f - 2.0f * x); }
 	Real s_shadow = 1.0f;
 
 	Real darkness()
@@ -286,6 +297,66 @@ Bool UAWeather_shadowColor( UnsignedInt *colour )
 	return TRUE;
 }
 
+void UAWeather_forceMood( const char *name, Real value )
+{
+	for (Int i = 0; i < FORCED; ++i)
+		if (strcmp(name, FORCE_NAMES[i]) == 0)
+			s_forceMood[i] = value;
+}
+
+Real UAWeather_way() { return UAWeather_active() ? way() : 0.5f; }
+
+void UAWeather_mood( UAMood *m )
+{
+	UAWeather_look(&m->night, &m->rain);
+	m->fog = m->cloudy = m->gold = m->dusk = m->flash = 0.0f;
+	if (!UAWeather_active() || !UALook_on(UALOOK_MOOD))
+		return;
+	const Real t = seconds(), phase = (Real)PHASE_SECONDS;
+	const Int n = (Int)(t / phase);
+	const Bool day = s_forceNight >= 0.0f ? s_forceNight < 0.5f : (n & 1) == 0;
+	const Real at = way();		// 0..1 of this day or night
+
+	// the sky closes before the rain and opens after it; some dry times are grey too
+	for (Int slot = max(0, (Int)(t / RAIN_SLOT_SECONDS) - 1), last = slot + 2; slot <= last; ++slot)
+	{
+		Int from, to;
+		Real k = 0.0f;
+		if (rainOf(slot, &from, &to))
+			k = min(clamp01((t - from + 32.0f) / 28.0f), clamp01((to + 26.0f - t) / 26.0f));
+		else if (hash(GetGameLogicRandomSeed() + 7u, slot) % 100 < 30)
+			k = 0.85f * min(clamp01((t - slot * RAIN_SLOT_SECONDS) / 25.0f), clamp01(((slot + 1) * RAIN_SLOT_SECONDS - t) / 25.0f));
+		m->cloudy = max(m->cloudy, smooth01(k));
+	}
+	if (day)
+	{
+		m->gold = max(smooth01((at - 0.62f) / 0.20f), 0.7f * smooth01(1.0f - at / 0.12f));
+		m->dusk = smooth01((at - 0.88f) / 0.10f);
+		m->gold *= 1.0f - 0.85f * m->cloudy;
+		m->dusk *= 1.0f - 0.85f * m->cloudy;
+	}
+	// fog comes in the last minute of some nights and goes when the sun is up
+	{
+		const Int morning = (n + 1) / 2;		// night n = 1 leads to morning 1
+		const Real since = t - morning * 2 * phase;
+		if (hash(GetGameLogicRandomSeed() + 13u, morning) % 100 < 65)
+			m->fog = smooth01((since + 45.0f) / 40.0f) * smooth01((100.0f - since) / 45.0f) * (1.0f - m->rain);
+	}
+	// lightning: at most one in a dozen seconds, two soft beats
+	if (m->rain > 0.6f)
+	{
+		const Int k = (Int)(t / 12.0f);
+		const UnsignedInt h = hash(GetGameLogicRandomSeed() + 29u, k);
+		const Real late = t - k * 12.0f - 1.0f - (Real)((h >> 8) % 900) / 100.0f;
+		if (h % 100 < 55 && late > 0.0f && late < 1.5f)
+			m->flash = min(1.0f, late / 0.06f) * (0.7f * exp(-late * 7.0f) + (late > 0.28f ? exp(-(late - 0.28f) * 5.0f) : 0.0f));
+	}
+	Real *part[FORCED] = { &m->fog, &m->cloudy, &m->gold, &m->dusk, &m->flash };
+	for (Int i = 0; i < FORCED; ++i)
+		if (s_forceMood[i] >= 0.0f)
+			*part[i] = s_forceMood[i];
+}
+
 void UAWeather_look( Real *night, Real *rain )
 {
 	const Bool on = s_on && s_captured && TheGameLogic && TheGameLogic->isInGame();
@@ -293,11 +364,23 @@ void UAWeather_look( Real *night, Real *rain )
 	*rain = on ? rainPower() : 0.0f;
 }
 
+Bool UAWeather_active()
+{
+	return s_on && s_captured && TheGameLogic && TheGameLogic->isInGame();
+}
+
+void UAWeather_loaded()
+{
+	s_captured = FALSE;		// the map has brought its own light again: take it as the day and find the lamps anew
+}
+
 void UAWeather_drawWorld()
 {
 	const UnsignedInt frame = TheGameLogic ? TheGameLogic->getFrame() : 0;
 	if (!s_on || !TheGameLogic->isInGame() || !TheDisplay || !UAHud_on())
 	{
+		if (s_captured)
+			UALights_forget();
 		s_captured = FALSE;
 		sound(FALSE);
 		return;
@@ -344,9 +427,10 @@ void UAWeather_drawWorld()
 	sound(rain > 0.25f);
 
 	const Int w = TheDisplay->getWidth(), h = TheDisplay->getHeight();
-	if (d > 0.01f)
+	const Bool shaded = UALook_on(UALOOK_SUN) && TheGlobalData->m_enablePostProcessing;	// then the light itself has changed
+	if (d > 0.01f && !shaded)
 		TheDisplay->drawFillRect(0, 0, w, h, GameMakeColor(5, 9, 28, (Int)(40 * d)));
-	if (rain > 0.01f)
+	if (rain > 0.01f && !shaded)
 		TheDisplay->drawFillRect(0, 0, w, h, GameMakeColor(70, 80, 92, (Int)(34 * rain)));
 
 	// the shine around the lamps themselves; what they light up is made by the shaders
@@ -398,19 +482,20 @@ void UAWeather_drawSky( const IRegion2D& r )
 	UnicodeString hint;
 	hint.format(s_night ? L"\u041d\u0456\u0447: \u0443\u0441\u0456 \u0431\u0430\u0447\u0430\u0442\u044c \u043d\u0430 30%% \u0431\u043b\u0438\u0436\u0447\u0435, \u043a\u0440\u0456\u043c \u0434\u0440\u043e\u043d\u0430 \u0437 \u0442\u0435\u043f\u043b\u043e\u0432\u0456\u0437\u043e\u0440\u043e\u043c\n\u0414\u043e \u0440\u0430\u043d\u043a\u0443 %d:%02d" : L"\u0414\u0435\u043d\u044c: \u0432\u0438\u0434\u043d\u043e \u043d\u0430 \u043f\u043e\u0432\u043d\u0443\n\u0414\u043e \u043d\u043e\u0447\u0456 %d:%02d", left / 60, left % 60);
 	if (rain > 0.0f || s_mud)
-		hint.concat(L"\n\u0414\u043e\u0449: \u0442\u0430\u043d\u043a\u0438 \u043f\u043e\u0432\u0456\u043b\u044c\u043d\u0456\u0448\u0456 \u043d\u0430 30%, \u043a\u043e\u043b\u0435\u0441\u0430 \u043d\u0430 20%, \u043f\u0456\u0445\u043e\u0442\u0430 \u043d\u0430 10%");
+		hint.concat(L"\n\u0414\u043e\u0449: \u043d\u0430 \u0491\u0440\u0443\u043d\u0442\u0456 \u0433\u0443\u0441\u0435\u043d\u0438\u0446\u0456 \u043f\u043e\u0432\u0456\u043b\u044c\u043d\u0456\u0448\u0456 \u043d\u0430 30%, \u043a\u043e\u043b\u0435\u0441\u0430 \u043d\u0430 20% \u0456 \u0431\u0443\u043a\u0441\u0443\u044e\u0442\u044c, \u043d\u0430 \u0434\u043e\u0440\u043e\u0433\u0430\u0445 \u043d\u0456; \u043f\u0456\u0445\u043e\u0442\u0430 \u043d\u0430 10%");
 	UAHud_hint(r, hint);
 }
 
 //-------------------------------------------------------------------------------------------------
 namespace
 {
-	Int s_look[UALOOK_COUNT] = { -1, -1 };
+	Int s_look[UALOOK_COUNT] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 }
 
 const char *UALook_name( Int what )
 {
-	return what == UALOOK_CORNERS ? "UACornerShadows" : "UAGlow";
+	static const char *NAMES[UALOOK_COUNT] = { "UACornerShadows", "UAGlow", "UASun", "UAAir", "UAPuddles", "UAGround", "UAShadows", "UAMood" };
+	return NAMES[what];
 }
 
 Bool UALook_on( Int what )
@@ -419,7 +504,11 @@ Bool UALook_on( Int what )
 	{
 		OptionPreferences prefs;
 		for (Int i = 0; i < UALOOK_COUNT; ++i)
-			s_look[i] = prefs.getBool(UALook_name(i), TRUE) ? 1 : 0;
+		{
+			// a slow computer starts without the heavy new part; Options.ini can still ask for it
+			const Bool strong = i < UALOOK_BOXES || !TheGameLODManager || TheGameLODManager->getStaticLODLevel() >= STATIC_GAME_LOD_HIGH;
+			s_look[i] = prefs.getBool(UALook_name(i), strong) ? 1 : 0;
+		}
 	}
 	return s_look[what] != 0;
 }

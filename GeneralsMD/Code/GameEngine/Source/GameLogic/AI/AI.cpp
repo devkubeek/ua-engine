@@ -635,6 +635,16 @@ Object *AI::findClosestEnemy( const Object *me, Real range, UnsignedInt qualifie
 	// (optional) only stuff clear of fog
 	PartitionFilterFreeOfFog filterFogged(me->getControllingPlayer()->getPlayerIndex());
 
+	struct FilterHidden : public PartitionFilter
+	{
+		const Object *m_me;
+		FilterHidden(const Object *me) : m_me(me) {}
+		virtual Bool allow(Object *other) override { return !UASight_hides(m_me, other); }
+#if defined(RTS_DEBUG)
+		virtual const char* debugGetName() override { return "FilterHidden"; }
+#endif
+	} filterHidden(me);
+
 	PartitionFilter *filters[16];
 	Int numFilters = 0;
 
@@ -667,6 +677,10 @@ Object *AI::findClosestEnemy( const Object *me, Real range, UnsignedInt qualifie
 
 	if (qualifiers & UNFOGGED)
 		filters[numFilters++] = &filterFogged;
+
+	// UA build: bots and waves do not see through the woods either
+	if (UASight_isBlocked(me))
+		filters[numFilters++] = &filterHidden;
 
 	if (qualifiers & IGNORE_INSIGNIFICANT_BUILDINGS)
 		filters[numFilters++] = &filterInsignificant;

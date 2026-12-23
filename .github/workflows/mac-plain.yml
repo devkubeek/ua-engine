@@ -1,0 +1,16 @@
+name: Mac build
+on:
+  push:
+    branches: [fix141]
+concurrency:
+  group: mac-plain
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  mac:
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      preset: macos-vulkan
+      runner: github

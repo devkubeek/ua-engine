@@ -47,6 +47,7 @@
 //-----------------------------------------------------------------------------
 
 #include "W3DDevice/GameClient/W3DPropBuffer.h"
+#include "Common/GameLOD.h"
 
 #include <WW3D2/assetmgr.h>
 #include "Common/GameUtility.h"
@@ -126,10 +127,21 @@ W3DPropBuffer::W3DPropBuffer()
 
 
 
-/// UA build: the sculpted cliffs and mountains (models UA_Rk...)
+/// UA build: the baked details of a map sector: 't' solid things, 'p' plants, 'm' flat marks (models UA_Dt.., UA_Dp.., UA_Dm..), else 0
+static char UA_detail(const AsciiString &modelName)
+{
+	const char *s = modelName.str();	// the game may have made the name lower case
+	if (strnicmp(s, "UA_D", 4) != 0 || s[4] == 0 || s[5] != '_') {
+		return 0;
+	}
+	const char c = s[4] | 0x20;
+	return c == 't' || c == 'p' || c == 'm' ? c : 0;
+}
+
+/// UA build: the sculpted cliffs (models UA_Rk...) and the baked details: far bigger than one shroud cell and never in the way of a building
 static Bool UA_isRock(const AsciiString &modelName)
 {
-	return strnicmp(modelName.str(), "UA_Rk", 5) == 0;	// the game may have made the name lower case
+	return strnicmp(modelName.str(), "UA_Rk", 5) == 0 || UA_detail(modelName) != 0;
 }
 
 //=============================================================================
@@ -363,12 +375,17 @@ void W3DPropBuffer::drawProps(RenderInfoClass &rinfo)
 			lightEnv.Add_Light(*m_light);
 	}
 
+	const Bool lowDetail = TheGameLODManager && TheGameLODManager->getStaticLODLevel() == STATIC_GAME_LOD_LOW;	// UA build: no small plants then
+
 	rinfo.light_environment = &lightEnv;
 	for	(i=0; i<m_numProps; i++) {
 		if (!m_props[i].visible) {
 			continue;
 		}
 		if (m_props[i].m_robj==nullptr) {
+			continue;
+		}
+		if (lowDetail && UA_detail(m_propTypes[m_props[i].propType].m_robjName) == 'p') {
 			continue;
 		}
 		if (!ThePlayerList || !ThePartitionManager) {
@@ -401,6 +418,38 @@ void W3DPropBuffer::drawProps(RenderInfoClass &rinfo)
 
 }
 
+//=============================================================================
+/** UA build: the props whose shadow can be in the picture. Their own state of the last picture stays as it is.
+Begins with the prop 'first' and stops when the triangles of the budget are used up. Returns where to go on, -1: all done. */
+//=============================================================================
+Int W3DPropBuffer::drawPropsFromSun(RenderInfoClass &rinfo, Int first, Int budget)
+{
+	const Real smallest = 9.0f;		// stones and bins get their contact shade from the picture itself
+	const Bool steps = budget < 1000000;
+	const UnsignedInt begun = timeGetTime();
+	for (Int i=first; i<m_numProps; i++) {
+		if (budget <= 0 || (steps && i > first && timeGetTime() - begun >= 2)) {
+			return i;
+		}
+		if (m_props[i].m_robj==nullptr || m_props[i].bounds.Radius < smallest || rinfo.Camera.Cull_Sphere(m_props[i].bounds)) {
+			continue;
+		}
+		const char detail = UA_detail(m_propTypes[m_props[i].propType].m_robjName);
+		if (detail == 'm' || detail == 'p') {
+			continue;		// flat marks throw no shadow, and that of small plants is not worth its cost
+		}
+		// the same question to the fog of war as in drawProps, which comes later in this frame and keeps the answer
+		if (m_props[i].ss == OBJECTSHROUD_INVALID && ThePlayerList && ThePartitionManager) {
+			m_props[i].ss = ThePartitionManager->getPropShroudStatusForPlayer(rts::getObservedOrLocalPlayerIndex_Safe(), &m_props[i].location);
+		}
+		if (m_props[i].ss < OBJECTSHROUD_SHROUDED || UA_isRock(m_propTypes[m_props[i].propType].m_robjName)) {
+			m_props[i].m_robj->Render(rinfo);
+			budget -= m_props[i].m_robj->Get_Num_Polys() + 400;		// every drawing call costs something too
+		}
+	}
+	return -1;
+}
+
 
 // ------------------------------------------------------------------------------------------------
 /** CRC */
@@ -419,10 +468,31 @@ void W3DPropBuffer::xfer( Xfer *xfer )
 {
 
 	// version
-	XferVersion currentVersion = 1;
+	// 2: UA build: which props are still there
+	XferVersion currentVersion = 2;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
+	if (version >= 2)
+	{
+		Int count = m_numProps;
+		xfer->xferInt( &count );
+		for (Int i = 0; i < count; ++i)
+		{
+			Bool there = i < m_numProps && m_props[i].m_robj != nullptr;
+			const Bool here = there;
+			xfer->xferBool( &there );
+			if (xfer->getXferMode() == XFER_LOAD && here && !there && count == m_numProps)
+			{
+				REF_PTR_RELEASE(m_props[i].m_robj);
+				m_props[i].location.set(0,0,0);
+				m_props[i].propType = -1;
+				m_props[i].bounds.Center = Vector3(0,0,0);
+				m_props[i].bounds.Radius = 1;
+				m_anythingChanged = true;
+			}
+		}
+	}
 
 }
 

@@ -1444,7 +1444,10 @@ void SkirmishGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		gSlot.setState(SLOT_EASY_AI);
 	TheSkirmishGameInfo->setSlot(1, gSlot);
 
-	ParseAsciiStringToGameInfo(TheSkirmishGameInfo, prefs.getSlotList());
+	const AsciiString slots = prefs.getSlotList();
+	ParseAsciiStringToGameInfo(TheSkirmishGameInfo, slots);
+	if (!strstr(slots.str(), "TV="))
+		TheSkirmishGameInfo->setSight(TRUE);		// UA build: saved before there was this switch
 	TheSkirmishGameInfo->setSeed(GetTickCount());
 
 	UnsignedInt isPreorder = 0;

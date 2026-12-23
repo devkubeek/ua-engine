@@ -160,6 +160,8 @@ public:
 	void removeTree(DrawableID id);
 	Bool updateTreePosition(DrawableID id, Coord3D location, Real angle);
 	void renderTrees(CameraClass * camera); ///< renders the tree buffer.
+	Int uaPropsFromSun(RenderInfoClass &rinfo, Int first, Int budget);	///< UA build: for the shadow map
+	void uaTreesFromSun();
 
 	void addProp(Int id, Coord3D location, Real angle, Real scale, const AsciiString &modelName);
 	void removeProp(Int id);

@@ -39,6 +39,7 @@
 #include "Common/OptionPreferences.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameClient/UACamera.h"
 #include "GameClient/UAHud.h"
 #include "GameClient/Display.h"
 #include "GameClient/GameText.h"
@@ -145,14 +146,17 @@ LookAtTranslator::LookAtTranslator() :
 	m_middleButtonDownTimeMsec(0),
 	m_lastPlaneID(INVALID_DRAWABLE_ID),
 	m_lastMouseMoveTimeMsec(0),
-	m_scrollType(SCROLL_NONE)
+	m_scrollType(SCROLL_NONE),
+	m_scrollStopTime(UACamera::SCROLL_STOP)
 {
+	m_scrollSpeed.x = m_scrollSpeed.y = 0.0f;
 	m_anchor.x = m_anchor.y = 0;
 	m_currentPos.x = m_currentPos.y = 0;
 	m_originalAnchor.x = m_originalAnchor.y = 0;
 
 	OptionPreferences prefs;
 	m_screenEdgeScrollMode = prefs.getScreenEdgeScrollMode();
+	UACamera::s_on = prefs.getSmoothCamera();
 
 	DEBUG_ASSERTCRASH(!TheLookAtTranslator, ("Already have a LookAtTranslator - why do you need two?"));
 	TheLookAtTranslator = this;
@@ -504,8 +508,13 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 		{
 			Coord2D offset = {0, 0};
 
+			// UA build: nothing glides on when the camera was taken from the player
+			if (!TheInGameUI->getInputEnabled() || TheInGameUI->isCameraTrackingDrawable() || (TheShell && TheShell->isShellActive()))
+				stopGliding();
+
 			if (m_isScrolling && !TheInGameUI->isScrolling())
 			{
+				stopGliding();
 				// If we've been forced to stop scrolling (script action?)
 				TheInGameUI->setScrollAmount(offset);
 				TheTacticalView->scrollBy(&offset);
@@ -515,7 +524,8 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 			{
 				// Scroll the view
 				// TheSuperHackers @bugfix Mauller 07/06/2025 The camera scrolling is now decoupled from the render update.
-				const Real fpsRatio = TheFramePacer->getBaseOverUpdateFpsRatio();
+				// UA build: the smooth camera wants the speed in 1/30 s here, scrollSmoothly() turns it into the way of this frame.
+				const Real fpsRatio = UACamera::s_on ? 1.0f : TheFramePacer->getBaseOverUpdateFpsRatio();
 
 				switch (m_scrollType)
 				{
@@ -594,7 +604,30 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 				}
 
 				TheInGameUI->setScrollAmount(offset);
-				TheTacticalView->userScrollBy( &offset );
+
+				if (UACamera::s_on)
+				{
+					const Bool isDrag = m_scrollType == SCROLL_RMB || m_scrollType == SCROLL_COMMAND_LMB;
+					if (!isDrag && offset.x != 0.0f && offset.y != 0.0f)
+					{
+						// two keys at once must not be faster than one
+						offset.x *= 0.70710678f;
+						offset.y *= 0.70710678f;
+					}
+					m_scrollStopTime = isDrag ? UACamera::SCROLL_DRAG : UACamera::SCROLL_STOP;
+					const Bool slowsDown = offset.lengthSqr() < m_scrollSpeed.lengthSqr();
+					scrollSmoothly( offset, isDrag || slowsDown ? m_scrollStopTime : UACamera::SCROLL_START );
+				}
+				else
+				{
+					TheTacticalView->userScrollBy( &offset );
+				}
+			}
+			else if (m_scrollSpeed.x != 0.0f || m_scrollSpeed.y != 0.0f)
+			{
+				// UA build: the key is up, the camera rolls out
+				TheInGameUI->setScrollAmount(offset);
+				scrollSmoothly( offset, m_scrollStopTime );
 			}
 			else
 			{
@@ -759,6 +792,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 			Int slot = t - GameMessage::MSG_META_VIEW_VIEW1 + 1;
 			if ( slot > 0 && slot <= MAX_VIEW_LOCS )
 			{
+				stopGliding();
 				TheTacticalView->userSetLocation( &m_viewLocation[slot-1] );
 			}
 			disp = DESTROY_MESSAGE;
@@ -835,8 +869,33 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 
 }
 
+//-----------------------------------------------------------------------------
+// UA build: target is the wanted scroll amount per 1/30 s, time says how fast the camera takes that speed.
+void LookAtTranslator::scrollSmoothly( const Coord2D &target, Real time )
+{
+	constexpr const Real STANDS = 0.5f;		// full speed of the keys is about 100
+
+	const Real dt = UACamera::frameTime();
+	Coord2D way;
+	way.x = UACamera::glide(m_scrollSpeed.x, target.x * BaseFps, time, dt);
+	way.y = UACamera::glide(m_scrollSpeed.y, target.y * BaseFps, time, dt);
+
+	if (target.x == 0.0f && target.y == 0.0f && m_scrollSpeed.length() < STANDS * BaseFps)
+		stopGliding();
+
+	if (!TheTacticalView->userScrollBy( &way ))
+		stopGliding();
+}
+
+//-----------------------------------------------------------------------------
+void LookAtTranslator::stopGliding()
+{
+	m_scrollSpeed.x = m_scrollSpeed.y = 0.0f;
+}
+
 void LookAtTranslator::resetModes()
 {
+	stopGliding();
 	m_isScrolling = FALSE;
 	m_isRotating = FALSE;
 	m_isPitching = FALSE;

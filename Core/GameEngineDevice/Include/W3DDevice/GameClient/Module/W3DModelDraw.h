@@ -297,6 +297,8 @@ public:
 #endif
 	Int																m_defaultState;
 	Int																m_projectileBoneFeedbackEnabledSlots;	///< Hide and show the launch bone geometries according to clip status adjustments.
+	Bool															m_uaVolleyLauncher = FALSE;	///< UA build: tubes shared by several weapons, filled one by one while the launcher lies down to reload
+	Real															m_uaReloadPitch = 0.0f;			///< UA build: pitch of a volley launcher while it reloads (picture only)
 	SimulationRateValue<Real>															m_initialRecoil;
 	Real															m_maxRecoil;
 	Real															m_recoilDamping;
@@ -515,6 +517,8 @@ private:
 	Bool													m_shadowEnabled;	///< cached state of shadow.  Used to determine if shadows should be enabled via options screen.
 	Bool													m_hasModelShadow;	///< this drawable's shape is being cast by the tree buffer, so it wants no decal of its own
 	RenderObjClass*								m_uaCage = nullptr;	///< UA build: the cage against drones over the turret
+	Int														m_uaTubesShown = -1;	///< UA build: covers of a volley launcher in the picture now, -1 = not set yet
+	Real													uaUpdateVolley();
 	void													uaUpdateCage();
 	void													uaDropCage();
 	RenderObjClass*								m_renderObject;										///< W3D Render object for this drawable

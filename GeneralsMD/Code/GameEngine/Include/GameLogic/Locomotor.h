@@ -260,6 +260,9 @@ public:
 	Bool locoUpdate_maintainCurrentPosition(Object* obj);
 
 	void uaSetLoad(Real k) { m_uaLoad = k; }		///< UA build: a machine with extra armour is slower
+	void uaSetGrip(Real now, Real usual) { m_uaGrip = now; m_uaUsualGrip = usual; }	///< UA build: mud (UAMud.h)
+	Real uaMaxSpeed(BodyDamageType condition, Real grip) const;
+	Real uaUsualSpeed(BodyDamageType condition) const { return uaMaxSpeed(condition, m_uaGrip < m_uaUsualGrip ? m_uaUsualGrip : m_uaGrip); }	///< without a moment of spinning wheels
 	Real getMaxSpeedForCondition(BodyDamageType condition) const;  ///< get max speed given condition
 	Real getMaxTurnRate(BodyDamageType condition) const;  ///< get max turning rate given condition
 	Real getMaxAcceleration(BodyDamageType condition) const;  ///< get acceleration given condition
@@ -465,6 +468,8 @@ private:
 	Real				m_maxLift;
 	Real				m_maxSpeed;
 	Real				m_uaLoad = 1.0f;
+	Real				m_uaGrip = 1.0f;
+	Real				m_uaUsualGrip = 1.0f;
 	Real				m_maxAccel;
 	Real				m_maxBraking;
 	Real				m_maxTurnRate;

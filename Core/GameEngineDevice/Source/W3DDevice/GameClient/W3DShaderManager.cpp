@@ -1267,8 +1267,8 @@ Int ShroudTextureShader::set(Int stage)
 
 		float xoffset = 0;
 		float yoffset = 0;
-		Real width=shroud->getCellWidth();
-		Real height=shroud->getCellHeight();
+		Real width=shroud->getTexelWidth();
+		Real height=shroud->getTexelHeight();
 
 		if (TheTerrainRenderObject->getMap())
 		{
@@ -1360,8 +1360,8 @@ Int FlatShroudTextureShader::set(Int stage)
 
 		float xoffset = 0;
 		float yoffset = 0;
-		Real width=shroud->getCellWidth();
-		Real height=shroud->getCellHeight();
+		Real width=shroud->getTexelWidth();
+		Real height=shroud->getTexelHeight();
 
 		if (TheTerrainRenderObject->getMap())
 		{
@@ -2771,6 +2771,12 @@ void W3DShaderManager::shutdown()
 }
 
 //=============================================================================
+void W3DShaderManager::getCloudOffset(float *x, float *y)
+{
+	*x = terrainShader2Stage.m_xOffset;
+	*y = terrainShader2Stage.m_yOffset;
+}
+
 void W3DShaderManager::updateCloud()
 {
 	terrainShader2Stage.updateCloud();
@@ -3358,8 +3364,8 @@ Int W3DShaderManager::setShroudTex(Int stage)
 
 		float xoffset = 0;
 		float yoffset = 0;
-		Real width=shroud->getCellWidth();
-		Real height=shroud->getCellHeight();
+		Real width=shroud->getTexelWidth();
+		Real height=shroud->getTexelHeight();
 
 		if (TheTerrainRenderObject->getMap())
 		{
@@ -3477,8 +3483,8 @@ Int FlatTerrainShader2Stage::set(Int pass)
 
 					float xoffset = 0;
 					float yoffset = 0;
-					Real width=shroud->getCellWidth();
-					Real height=shroud->getCellHeight();
+					Real width=shroud->getTexelWidth();
+					Real height=shroud->getTexelHeight();
 
 					if (TheTerrainRenderObject->getMap())
 					{
@@ -3748,8 +3754,8 @@ Int FlatTerrainShaderPixelShader::set(Int pass)
 
 			float xoffset = 0;
 			float yoffset = 0;
-			Real width=shroud->getCellWidth();
-			Real height=shroud->getCellHeight();
+			Real width=shroud->getTexelWidth();
+			Real height=shroud->getTexelHeight();
 
 			if (TheTerrainRenderObject->getMap())
 			{

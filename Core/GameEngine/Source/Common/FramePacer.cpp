@@ -19,6 +19,7 @@
 
 #include "Common/FramePacer.h"
 
+#include "GameClient/UACamera.h"
 #include "GameClient/View.h"
 
 #include "GameLogic/GameLogic.h"
@@ -92,6 +93,7 @@ void FramePacer::update()
 	const UnsignedInt maxFps = getActualFramesPerSecondLimit();
 	m_updateTime = m_frameRateLimit.wait(maxFps);
 #endif
+	UACamera::tick(m_updateTime);
 
 	if (TheGameLogic != nullptr)
 	{

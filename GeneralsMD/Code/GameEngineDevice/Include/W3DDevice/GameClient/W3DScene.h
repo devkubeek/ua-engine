@@ -96,6 +96,8 @@ public:
 	virtual void draw() override;
 	virtual void reset() override {}
 	void doRender(CameraClass * cam);
+	/// UA build: queues and draws all that throws a shadow. seen: a camera that looks from the sun, only to leave out what is outside
+	Int uaDrawFromSun(CameraClass &seen, Int *still, Int budget, UnsignedInt *standing = nullptr);
 
 protected:
 	void renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, Int localPlayerIndex);

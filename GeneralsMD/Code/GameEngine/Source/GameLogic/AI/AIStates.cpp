@@ -5656,6 +5656,13 @@ StateReturnType AIAttackState::update()
 			return STATE_SUCCESS;	// my, that was easy
 		}
 
+		// UA build: he has gone into the woods and nobody of our side sees him there
+		if (UASight_hides(source, victim))
+		{
+			source->getAI()->setCurrentVictim(nullptr);
+			return STATE_FAILURE;
+		}
+
 		if (victim)
 		{
 			source->getAI()->setCurrentVictim(victim);

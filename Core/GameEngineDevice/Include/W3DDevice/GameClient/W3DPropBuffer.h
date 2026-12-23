@@ -120,6 +120,8 @@ public:
 	void clearAllProps();
 	/// Draws the props.  Uses camera for culling.
 	void drawProps(RenderInfoClass &rinfo);
+	/// UA build: queues the props that the sun sees, for the shadow map
+	Int drawPropsFromSun(RenderInfoClass &rinfo, Int first, Int budget);
 	/// Called when the view changes, and sort key needs to be recalculated.
 	void doFullUpdate() {m_doCull = true;};
 
@@ -131,7 +133,7 @@ protected:
 
 protected:
 	enum { MAX_PROPS=4000};
-	enum {MAX_TYPES = 512};	///< UA build: was 64, the rock of the Rubizh map alone is about a hundred models
+	enum {MAX_TYPES = 1024};	///< UA build: was 64, the rock and the baked details of the Rubizh map are about 600 models
 
 	TProp	m_props[MAX_PROPS];			///< The prop buffer.  All props are stored here.
 	Int			m_numProps;						///< Number of props in m_props.

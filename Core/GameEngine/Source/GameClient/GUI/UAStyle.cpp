@@ -89,7 +89,9 @@ void UAStyle_field( Int x0, Int y0, Int x1, Int y1, UAStyleState state, Unsigned
 
 void UAStyle_row( Int x0, Int y0, Int x1, Int y1, Bool selected )
 {
-	TheDisplay->drawFillRect(x0, y0, x1 - x0, y1 - y0, selected ? GameMakeColor(242, 181, 58, 90) : GameMakeColor(159, 179, 122, 60));
+	TheDisplay->drawFillRect(x0, y0, x1 - x0, y1 - y0, selected ? GameMakeColor(242, 181, 58, 56) : GameMakeColor(159, 179, 122, 61));
+	if (selected)	// the accent mark of the chosen row
+		TheDisplay->drawFillRect(x0, y0, (Int)(3.0f * uaLine()), y1 - y0, GameMakeColor(242, 181, 58, 255));
 }
 
 void UAStyle_frame( Int x0, Int y0, Int x1, Int y1 )
@@ -99,7 +101,13 @@ void UAStyle_frame( Int x0, Int y0, Int x1, Int y1 )
 
 Bool UAStyle_isPrimary( const AsciiString& windowName )
 {
-	return windowName.endsWithNoCase(":ButtonStart") || windowName.endsWithNoCase(":ButtonHost");
+	// one per screen: the thing the player came here to do
+	static const char *const MAIN[] = { ":ButtonStart", "LanLobbyMenu.wnd:ButtonJoin", ":ButtonAccept", ":ButtonLoad", ":ButtonLoadReplay",
+		":ButtonLoadConfirm", ":ButtonSaveDescConfirm", ":ButtonReturn", ":ButtonContinue", "MessageBox.wnd:ButtonOk", "MessageBox.wnd:ButtonYes" };
+	for (Int i = 0; i < ARRAY_SIZE(MAIN); ++i)
+		if (windowName.endsWithNoCase(MAIN[i]))
+			return TRUE;
+	return FALSE;
 }
 
 void UAStyle_squareMap( GameWindow *map, GameWindow *label )
@@ -165,6 +173,19 @@ static Color uaGlyphColor( UAStyleState state, UnsignedByte alpha )
 	return (state == UASTYLE_NORMAL) ? uaMix(200, 212, 172, 255, alpha) : uaMix(242, 181, 58, 255, alpha);
 }
 
+Bool UAStyle_backdrop()
+{
+	const Image *map = TheMappedImageCollection ? TheMappedImageCollection->findImageByName("UA_MenuMap") : nullptr;
+	if (!map)
+		return FALSE;
+	// 16:9, covers the screen and keeps to the right side, as in the main menu
+	const Int w = TheDisplay->getWidth(), h = TheDisplay->getHeight();
+	const Int mw = max(w, h * 16 / 9), mh = max(h, w * 9 / 16);
+	TheDisplay->drawImage(map, w - mw, (h - mh) / 2, w, (h - mh) / 2 + mh);
+	TheDisplay->drawFillRect(0, 0, w, h, GameMakeColor(5, 8, 5, 190));
+	return TRUE;
+}
+
 Bool UAStyle_image( const Image *image, Int x0, Int y0, Int x1, Int y1, Color color )
 {
 	if (!image || !UAStyle_on())
@@ -176,7 +197,7 @@ Bool UAStyle_image( const Image *image, Int x0, Int y0, Int x1, Int y1, Color co
 	// quick way out for everything that is not a menu part
 	switch (name[0])
 	{
-		case 'A': case 'a': case 'B': case 'b': case 'C': case 'D': case 'd': case 'h': case 'l':
+		case 'G': case 'A': case 'a': case 'B': case 'b': case 'C': case 'D': case 'd': case 'h': case 'l':
 		case 'L': case 'M': case 'P': case 'R': case 'S': case 'T': case 'V':
 			break;
 		default:
@@ -189,6 +210,8 @@ Bool UAStyle_image( const Image *image, Int x0, Int y0, Int x1, Int y1, Color co
 
 	if (uaStarts(name, "MainMenuBackdrop"))
 	{
+		if (UAStyle_backdrop())
+			return TRUE;
 		const Image *bg = TheMappedImageCollection->findImageByName("UA_MenuBg");
 		if (!bg)
 			return FALSE;
@@ -255,6 +278,14 @@ Bool UAStyle_image( const Image *image, Int x0, Int y0, Int x1, Int y1, Color co
 		}
 		return TRUE;
 	}
+	if (stricmp(name, "BlackSquare") == 0 && (w < TheDisplay->getWidth() || h < TheDisplay->getHeight()))
+	{
+		// the black boxes of the stock screens are our panels
+		uaBox(x0, y0, x1, y1, uaMix(10, 14, 8, 224, alpha), uaMix(86, 99, 66, 255, alpha));
+		return TRUE;
+	}
+	if (stricmp(name, "GeneralsLogo") == 0)
+		return TRUE;	// the logo of the stock pause menu
 	if (stricmp(name, "hilightedbox") == 0)
 	{
 		TheDisplay->drawFillRect(x0, y0, w, h, uaMix(159, 179, 122, 255, alpha));

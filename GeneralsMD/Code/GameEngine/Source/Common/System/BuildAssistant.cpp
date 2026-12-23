@@ -1526,6 +1526,7 @@ void BuildAssistant::clearRemovableForConstruction( const ThingTemplate *whatToB
 
 	}
 	TheTerrainVisual->removeTreesAndPropsForConstruction(pos, whatToBuild->getTemplateGeometryInfo(), angle);
+	UASight_built(pos, whatToBuild->getTemplateGeometryInfo(), angle);	// UA build
 
 }
 

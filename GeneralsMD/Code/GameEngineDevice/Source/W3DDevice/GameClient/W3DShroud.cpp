@@ -41,7 +41,9 @@
 #include "W3DDevice/GameClient/W3DShroud.h"
 #include "WW3D2/textureloader.h"
 #include "Common/GlobalData.h"
+#include "Common/OptionPreferences.h"
 #include "GameLogic/PartitionManager.h"
+#include <chrono>
 
 
 //-----------------------------------------------------------------------------
@@ -71,8 +73,7 @@
 //-----------------------------------------------------------------------------
 W3DShroud::W3DShroud()
 {
-	m_finalFogData=nullptr;
-	m_currentFogData=nullptr;
+	m_fogVersion=0;
 	m_pDstTexture=nullptr;
 	m_shroudData=nullptr;
 	m_dstTextureWidth=m_numMaxVisibleCellsX=0;
@@ -93,9 +94,6 @@ W3DShroud::~W3DShroud()
 	ReleaseResources();
 
 	delete [] m_shroudData;
-
-	delete [] m_finalFogData;
-	delete [] m_currentFogData;
 
 	m_drawFogOfWar=FALSE;
 }
@@ -126,8 +124,8 @@ void W3DShroud::init(WorldHeightMap *pMap, Real worldCellSizeX, Real worldCellSi
 		dstTextureWidth=m_numMaxVisibleCellsX=REAL_TO_INT_FLOOR((Real)(pMap->getDrawWidth()-1)*MAP_XY_FACTOR/m_cellWidth)+1;
 		dstTextureHeight=m_numMaxVisibleCellsY=REAL_TO_INT_FLOOR((Real)(pMap->getDrawHeight()-1)*MAP_XY_FACTOR/m_cellHeight)+1;
 
-		dstTextureWidth = m_numCellsX;
-		dstTextureHeight = m_numCellsY;
+		dstTextureWidth = m_numCellsX*UAFog::FINE;
+		dstTextureHeight = m_numCellsY*UAFog::FINE;
 
 		dstTextureWidth += 2;	//enlarge by 2 pixels so we can have a border color all the way around.
 		unsigned int depth = 1;
@@ -141,13 +139,10 @@ void W3DShroud::init(WorldHeightMap *pMap, Real worldCellSizeX, Real worldCellSi
 	srcWidth=m_numCellsX;
 	srcHeight=m_numCellsY;
 
-#ifdef DO_FOG_INTERPOLATION
-	m_finalFogData = new W3DShroudLevel[srcWidth*srcHeight];
-	m_currentFogData = new W3DShroudLevel[srcWidth*srcHeight];
-	//Clear the fog to black
-	memset(m_currentFogData,0,srcWidth*srcHeight);
- 	memset(m_finalFogData,0,srcWidth*srcHeight);
-#endif
+	if (srcWidth != 0 && srcHeight != 0)
+		m_fog.init(srcWidth, srcHeight, TheGlobalData->m_fogAlpha);
+	OptionPreferences prefs;
+	s_uaPlainFog = !prefs.getBool("UAFog", TRUE);	// UA build: "UAFog = no" in Options.ini brings the stock look back, from the next match on
 
 	// both shroud formats use 16 bit pixels
 	if (srcWidth != 0 && srcHeight != 0)
@@ -185,11 +180,7 @@ void W3DShroud::reset()
 	delete [] m_shroudData;
 	m_shroudData=nullptr;
 
-	delete [] m_finalFogData;
-	m_finalFogData=nullptr;
-
-	delete [] m_currentFogData;
-	m_currentFogData=nullptr;
+	m_fog.clear();
 
 	m_clearDstTexture = TRUE;	//always refill the destination texture after a reset
 }
@@ -213,12 +204,8 @@ Bool W3DShroud::ReAcquireResources()
 		// Create destination texture.
 		// TheSuperHackers @bugfix arcticdolphin 08/10/2026 Use the managed pool so the texture can be locked and written directly.
 		// Filling a default pool texture with CopyRects every frame makes the NVIDIA driver exhaust the address space on device reset.
-#if defined(RTS_DEBUG)
-		if (TheGlobalData && TheGlobalData->m_fogOfWarOn)
-			m_pDstTexture = MSGNEW("TextureClass") TextureClass(m_dstTextureWidth,m_dstTextureHeight,WW3D_FORMAT_A4R4G4B4,MIP_LEVELS_1, TextureClass::POOL_MANAGED);
-		else
-#endif
-			m_pDstTexture = MSGNEW("TextureClass") TextureClass(m_dstTextureWidth,m_dstTextureHeight,WW3D_FORMAT_R5G6B5,MIP_LEVELS_1, TextureClass::POOL_MANAGED);
+		// UA build: 8 bits for each colour, with 5 or 6 a slow change goes in steps that one sees
+		m_pDstTexture = MSGNEW("TextureClass") TextureClass(m_dstTextureWidth,m_dstTextureHeight,WW3D_FORMAT_A8R8G8B8,MIP_LEVELS_1, TextureClass::POOL_MANAGED);
 
 		DEBUG_ASSERTCRASH( m_pDstTexture != nullptr, ("Failed ReAcquire of shroud texture"));
 
@@ -262,7 +249,7 @@ W3DShroudLevel W3DShroud::getShroudLevel(Int x, Int y)
 }
 
 //-----------------------------------------------------------------------------
-void W3DShroud::setShroudLevel(Int x, Int y, W3DShroudLevel level, Bool textureOnly)
+void W3DShroud::setShroudLevel(Int x, Int y, W3DShroudLevel level)
 {
 	DEBUG_ASSERTCRASH( m_shroudData != nullptr, ("Writing empty shroud.  Usually means that map failed to load."));
 
@@ -273,6 +260,7 @@ void W3DShroud::setShroudLevel(Int x, Int y, W3DShroudLevel level, Bool textureO
 	{
 		if (level < TheGlobalData->m_shroudAlpha)
 			level = TheGlobalData->m_shroudAlpha;
+		m_fog.want(x, y, level);
 
 #if defined(RTS_DEBUG)
 		if (TheGlobalData && TheGlobalData->m_fogOfWarOn)
@@ -292,10 +280,6 @@ void W3DShroud::setShroudLevel(Int x, Int y, W3DShroudLevel level, Bool textureO
 		else
 #endif
 		{
-#ifdef DO_FOG_INTERPOLATION
-			if (!textureOnly)
-				m_finalFogData[x+y*m_numCellsX]=level;
-#endif
 			UnsignedInt bluepixel = (UnsignedInt)((Real)level*((Real)(TheGlobalData->m_shroudColor.getAsInt()&0xff)/255.0f));
 			UnsignedInt greenpixel = (UnsignedInt)((Real)level*((Real)((TheGlobalData->m_shroudColor.getAsInt()&0xff00)>>8)/255.0f));
 			UnsignedInt redpixel = (UnsignedInt)((Real)level*((Real)((TheGlobalData->m_shroudColor.getAsInt()&0xff0000)>>16)/255.0f));
@@ -381,65 +365,28 @@ void W3DShroud::fillShroudData(W3DShroudLevel level)
 			*ptr++=pixel;
 	}
 
-#ifdef DO_FOG_INTERPOLATION
-	//Set the final shroud state.  May differe from current state because of time interpolation.
 	for (y=0; y<m_numCellsY; y++)
 	{
 		for (x=0; x<m_numCellsX; x++)
-			m_finalFogData[x+y*m_numCellsX]=level;
+			m_fog.want(x, y, level);
 	}
-#endif
 }
 
-void W3DShroud::fillBorderShroudData(W3DShroudLevel level, SurfaceClass* pDestSurface)
+Bool W3DShroud::s_uaPlainFog = FALSE;
+Real W3DShroud::s_uaFogStep = 0.0f;
+
+UnsignedInt W3DShroud::getPixel(Int level)
 {
-	Int x,y;
-	UnsignedShort pixel;
-
-	if (level < TheGlobalData->m_shroudAlpha)
-		level = TheGlobalData->m_shroudAlpha;
-
+	level = max(level, (Int)TheGlobalData->m_shroudAlpha);
+	const UnsignedInt color = TheGlobalData->m_shroudColor.getAsInt();
 #if defined(RTS_DEBUG)
-	//convert value to pixel format
-	if (TheGlobalData && TheGlobalData->m_fogOfWarOn)
-	{
-		Int redVal = TheGlobalData->m_shroudColor.red;
-		Int greenVal = TheGlobalData->m_shroudColor.green;
-		Int blueVal = TheGlobalData->m_shroudColor.blue;
-		Int alphaVal = 255 - level;
-
-		pixel=((blueVal>>4)&0xf) | (((greenVal>>4)&0xf)<<4) | (((redVal>>4)&0xf)<<8) | (((alphaVal>>4)&0xf)<<12);
-	}
-	else
+	if (TheGlobalData->m_fogOfWarOn)
+		return (color & 0xffffff) | ((255 - level) << 24);	//in this mode, alpha channel holds intensity
 #endif
-	{
-		UnsignedInt bluepixel = (UnsignedInt)((Real)level*((Real)(TheGlobalData->m_shroudColor.getAsInt()&0xff)/255.0f));
-		UnsignedInt greenpixel = (UnsignedInt)((Real)level*((Real)((TheGlobalData->m_shroudColor.getAsInt()&0xff00)>>8)/255.0f));
-		UnsignedInt redpixel = (UnsignedInt)((Real)level*((Real)((TheGlobalData->m_shroudColor.getAsInt()&0xff0000)>>16)/255.0f));
-
-		if (level == 255)
-		{
-			//unshrouded pixels should be fully lit
-			redpixel = 255;
-			greenpixel = 255;
-			bluepixel = 255;
-		}
-		pixel=( ((bluepixel&0xf8) >> 3) | ((greenpixel&0xfc)<<3) | ((redpixel&0xf8)<<8));
-	}
-
-	//Fill destination texture with border color
-	Int dstPitch = 0;
-	UnsignedShort *dstRow = (UnsignedShort *)pDestSurface->Lock(&dstPitch);
-	if (dstRow != nullptr)
-	{
-		for (y=0; y<m_dstTextureHeight; y++)
-		{
-			for (x=0; x<m_dstTextureWidth; x++)
-				dstRow[x]=pixel;
-			dstRow = (UnsignedShort *)((char *)dstRow + dstPitch);
-		}
-		pDestSurface->Unlock();
-	}
+	//unshrouded pixels should be fully lit
+	if (level >= 255)
+		return 0xffffffff;
+	return 0xff000000 | (((color >> 16) & 0xff) * level / 255 << 16) | (((color >> 8) & 0xff) * level / 255 << 8) | ((color & 0xff) * level / 255);
 }
 
 /**Set the shroud color within the border area of the map*/
@@ -606,98 +553,65 @@ void W3DShroud::render(CameraClass *cam)
 		pDestSurface=m_pDstTexture->Get_Surface_Level(0);
 	}
 
-	RECT	srcRect;
-	POINT	dstPoint={1,1};	//first row/column is reserved for border.
-
-	srcRect.left=visStartX;
-	srcRect.top=visStartY;
-	srcRect.right=visEndX;
-	srcRect.bottom=visEndY;
-
-#ifdef DO_FOG_INTERPOLATION
-	//interpolate current shroud state to the final one
-	interpolateFogLevels(&srcRect);
-#endif
-
+	// UA build: the edges glide by the clock of the player, not by the frames of the logic
+	static std::chrono::steady_clock::time_point s_last;
+	const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+	const Real seconds = s_uaFogStep > 0.0f ? s_uaFogStep : std::chrono::duration<Real>(now - s_last).count();
+	s_last = now;
+	m_fog.plain(s_uaPlainFog);
 	if (m_clearDstTexture)
+		m_fog.repaint();
+	const Bool changed = m_fog.step(seconds);
+
+	UnsignedInt colors[256];
+	if (changed || m_clearDstTexture)
+	{
+		for (Int level = 0; level < 256; ++level)
+			colors[level] = getPixel(level);
+	}
+
+	if (m_clearDstTexture && pDestSurface)
 	{
 		//we need to clear unused parts of the destination texture to a known
 		//color in order to keep map border in the state we want.
 		m_clearDstTexture=FALSE;
-
-		fillBorderShroudData(m_boderShroudLevel, pDestSurface);
-	}
-
-	{
-		//USE_PERF_TIMER(shroudCopy)
-		const Int copyWidth = min((Int)(srcRect.right - srcRect.left), (Int)(m_dstTextureWidth - dstPoint.x));
-		const Int copyHeight = min((Int)(srcRect.bottom - srcRect.top), (Int)(m_dstTextureHeight - dstPoint.y));
 		Int dstPitch = 0;
-		char *dst = (char *)pDestSurface->Lock(&dstPitch, Vector2i(dstPoint.x, dstPoint.y), Vector2i(dstPoint.x + copyWidth, dstPoint.y + copyHeight));
+		char *dst = (char *)pDestSurface->Lock(&dstPitch);
 		if (dst != nullptr)
 		{
-			const UnsignedShort *src = &m_shroudData[srcRect.left + srcRect.top*m_numCellsX];
-			for (Int row = 0; row < copyHeight; ++row)
-			{
-				memcpy(dst, src, copyWidth * sizeof(UnsignedShort));
-				dst += dstPitch;
-				src += m_numCellsX;
-			}
+			for (Int y = 0; y < m_dstTextureHeight; ++y, dst += dstPitch)
+				std::fill_n((UnsignedInt *)dst, m_dstTextureWidth, colors[m_boderShroudLevel]);
 			pDestSurface->Unlock();
 		}
 	}
 
-	REF_PTR_RELEASE (pDestSurface);
-}
-
-#define FOG_INTERPOLATION_RATE	(255.0f/1000.0f)	//take one second to go from black to fully lit.
-//-----------------------------------------------------------------------------
-void W3DShroud::interpolateFogLevels(RECT *rect)
-{
-	static UnsignedInt prevTime = timeGetTime();
-
-	UnsignedInt timeDiff=timeGetTime()-prevTime;
-
-	if (!timeDiff)
-		return;	//no time has elapsed
-
-	prevTime +=timeDiff;	//update for next frame
-
-	Int maxFogChange=FOG_INTERPOLATION_RATE * (Real)timeDiff;	//maximum amount of fog change allowed in frame.
-	if (maxFogChange > 255)
-		maxFogChange = 255;
-	W3DShroudLevel levelDelta = maxFogChange;
-
-	W3DShroudLevel *startLevel=m_currentFogData;
-	W3DShroudLevel *finalLevel=m_finalFogData;
-
-	for (Int j=0; j<m_numCellsY; j++)
+	if (changed && pDestSurface)
 	{
-		for (Int i=0; i<m_numCellsX; i++,startLevel++,finalLevel++)
-			if (*startLevel != *finalLevel)
+		//first row/column is reserved for border. Only the rows between the first and the last changed one are sent
+		Int first = 0, last = m_numCellsY - 1;
+		while (first < last && !m_fog.dirty(first))
+			++first;
+		while (last > first && !m_fog.dirty(last))
+			--last;
+		const Int fromY = first * UAFog::FINE, copyWidth = min(m_fog.width(), m_dstTextureWidth - 1);
+		const Int toY = min((last + 1) * UAFog::FINE, m_dstTextureHeight - 1);
+		Int dstPitch = 0;
+		char *dst = (char *)pDestSurface->Lock(&dstPitch, Vector2i(1, fromY + 1), Vector2i(1 + copyWidth, toY + 1));
+		if (dst != nullptr)
+		{
+			for (Int y = fromY; y < toY; ++y, dst += dstPitch)
 			{
-				//fog needs fading.
-				if (*startLevel == *finalLevel)
-					continue;
-				else
-				if (*finalLevel < *startLevel)
-				{
-					if ((*startLevel - *finalLevel) < levelDelta)
-						*startLevel = *finalLevel;	//change too large so clamp to final value.
-					else
-						*startLevel -= levelDelta;
-				}
-				else
-				if (*finalLevel > *startLevel)
-				{
-					if ((*finalLevel - *startLevel) < levelDelta)
-						*startLevel = *finalLevel;	//change too large so clamp to final value.
-					else
-						*startLevel += levelDelta;
-				}
-				setShroudLevel(i,j,*startLevel,TRUE);
+				const uint8_t *src = m_fog.row(y);
+				for (Int x = 0; x < copyWidth; ++x)
+					((UnsignedInt *)dst)[x] = colors[src[x]];
 			}
+			pDestSurface->Unlock();
+			m_fog.copied();
+			++m_fogVersion;
+		}
 	}
+
+	REF_PTR_RELEASE (pDestSurface);
 }
 
 //-----------------------------------------------------------------------------

@@ -53,6 +53,7 @@
 #include "GameClient/InGameUI.h"  // useful for printing quick debug strings when we need to
 
 #include "GameLogic/UACage.h"
+#include "GameLogic/UAMud.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/Locomotor.h"
@@ -794,8 +795,9 @@ WhichTurretType AIUpdateInterface::getWhichTurretForWeaponSlot(WeaponSlotType ws
 //=============================================================================
 Real AIUpdateInterface::getCurLocomotorSpeed() const
 {
+	// UA build: a group formed while one of its tanks spins in the mud must not keep that speed for the whole way
 	if (m_curLocomotor != nullptr)
-		return m_curLocomotor->getMaxSpeedForCondition(getObject()->getBodyModule()->getDamageState());
+		return m_curLocomotor->uaUsualSpeed(getObject()->getBodyModule()->getDamageState());
 
 	DEBUG_LOG(("no current locomotor!"));
 	return 0.0f;
@@ -2159,6 +2161,9 @@ UpdateSleepTime AIUpdateInterface::doLocomotor()
 	{
 		m_curLocomotor->setPhysicsOptions(getObject());
 		m_curLocomotor->uaSetLoad(UACage_speed(getObject()));
+		Real grip, usualGrip;
+		UAMud_speed(getObject(), m_curLocomotor->getAppearance(), &grip, &usualGrip);
+		m_curLocomotor->uaSetGrip(grip, usualGrip);
 
 		if (isAiInDeadState() && !m_curLocomotor->getLocomotorWorksWhenDead())
 		{

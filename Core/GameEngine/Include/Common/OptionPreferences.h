@@ -144,6 +144,7 @@ public:
 
 	Real getMaxCameraHeight() const;
 	// GeneralsX @feature grege117 20/11/2026 Expose the configurable wheel zoom step count.
+	Bool getSmoothCamera() const;
 	Int getWheelZoomStepCount() const;
 	Real getMinCameraHeight() const;
 	Real getCameraPitch() const;

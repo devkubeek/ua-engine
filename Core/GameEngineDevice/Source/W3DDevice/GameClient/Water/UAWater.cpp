@@ -2,9 +2,11 @@
 
 #include "W3DDevice/GameClient/UAWater.h"
 #include "WW3D2/dx8wrapper.h"
-#include "W3DDevice/GameClient/UAShaders.h"
+#include "W3DDevice/GameClient/UALightShaders.h"
 
+#include <algorithm>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include <vector>
 
@@ -83,6 +85,47 @@ namespace
 		return tex;
 	}
 
+	std::vector<unsigned char> s_heights;	///< a copy of the land, one byte a point
+	int s_size[2];
+	float s_cell;							///< the side of a cell in steps of the height
+	float s_shadeSun[3] = { 0.0f, 0.0f, 1.0f };
+
+	/// red: height of the land; green: up to this height the hills hide the sun. Both in the same steps.
+	void uploadGround()
+	{
+		const int w = s_size[0], h = s_size[1];
+		std::vector<float> shade(s_heights.begin(), s_heights.end());
+		const float sx = s_shadeSun[0], sy = s_shadeSun[1], flat = std::max(fabsf(sx), fabsf(sy));
+		if (flat > 0.05f && s_shadeSun[2] > 0.05f)
+		{
+			// line after line away from the sun: what hides it one step nearer hides it here too, only lower
+			const bool byX = fabsf(sx) >= fabsf(sy);
+			const int lines = byX ? w : h, along = byX ? h : w, step = (byX ? sx : sy) > 0.0f ? 1 : -1;
+			const float side = (byX ? sy : sx) / flat, drop = s_shadeSun[2] / flat * s_cell;
+			for (int k = 1; k < lines; ++k)
+			{
+				const int line = step > 0 ? lines - 1 - k : k, before = line + step;
+				for (int i = 0; i < along; ++i)
+				{
+					const float at = std::min(std::max(i + side, 0.0f), along - 1.001f);
+					const int i0 = (int)at;
+					const float f = at - i0;
+					const size_t a = byX ? (size_t)i0 * w + before : (size_t)before * w + i0, b = byX ? a + w : a + 1;
+					float &here = shade[byX ? (size_t)i * w + line : (size_t)line * w + i];
+					here = std::max(here, shade[a] + (shade[b] - shade[a]) * f - drop);
+				}
+			}
+		}
+		std::vector<unsigned char> px((size_t)w * h * 4);
+		for (size_t i = 0; i < s_heights.size(); ++i)
+		{
+			px[i * 4] = px[i * 4 + 2] = s_heights[i];
+			px[i * 4 + 1] = (unsigned char)(shade[i] + 0.5f);
+			px[i * 4 + 3] = 255;
+		}
+		s_ground = upload(px, w, h, false);
+	}
+
 	unsigned char byte( float v ) { return (unsigned char)(v < 0.0f ? 0 : v > 1.0f ? 255 : (int)(v * 255.0f + 0.5f)); }
 
 	void makeRipples()
@@ -96,8 +139,8 @@ namespace
 				const float u = (x + 0.5f) / n, v = (y + 0.5f) / n;
 				const float bu = u + (layers(u, v, 4, 3, 0.5f, 11) - 0.5f) * 0.10f, bv = v + (layers(u, v, 4, 3, 0.5f, 57) - 0.5f) * 0.10f;
 				float s = 0.0f, amp = 1.0f;
-				int p = 7;
-				for (int k = 0; k < 4; ++k, p *= 2, amp *= 0.46f)
+				int p = 11;
+				for (int k = 0; k < 4; ++k, p *= 2, amp *= 0.40f)
 				{
 					const float q = 1.0f - fabsf(smooth(bu, bv, p, 100 + k) * 2.0f - 1.0f);
 					s += amp * q * q;
@@ -111,8 +154,8 @@ namespace
 				const float dx = h[(size_t)y * n + (x + 1) % n] - h[(size_t)y * n + (x + n - 1) % n], dy = h[(size_t)((y + 1) % n) * n + x] - h[(size_t)((y + n - 1) % n) * n + x];
 				const float u = (x + 0.5f) / n, v = (y + 0.5f) / n;
 				unsigned char *o = &px[((size_t)y * n + x) * 4];
-				o[2] = byte(0.5f - dx * 4.5f);
-				o[1] = byte(0.5f - dy * 4.5f);
+				o[2] = byte(0.5f - dx * 2.6f);
+				o[1] = byte(0.5f - dy * 2.6f);
 				const float f = 1.0f - fabsf(layers(u, v, 12, 4, 0.6f, 300) * 2.0f - 1.0f);
 				o[0] = byte((f - 0.55f) * 2.2f);
 				o[3] = byte((layers(u, v, 5, 5, 0.55f, 700) - 0.30f) * 2.4f);
@@ -127,13 +170,11 @@ void UAWater_ground( const unsigned char *data, int w, int h, int border, float 
 		return;
 	if (s_ground)
 		s_ground->Release();
-	std::vector<unsigned char> px((size_t)w * h * 4);
-	for (int i = 0; i < w * h; ++i)
-	{
-		px[(size_t)i * 4] = px[(size_t)i * 4 + 1] = px[(size_t)i * 4 + 2] = data[i];
-		px[(size_t)i * 4 + 3] = 255;
-	}
-	s_ground = upload(px, w, h, false);
+	s_heights.assign(data, data + (size_t)w * h);
+	s_size[0] = w;
+	s_size[1] = h;
+	s_cell = cell / heightScale;
+	uploadGround();
 	s_stamp = stamp;
 	s_map[0] = 1.0f / (cell * w);
 	s_map[1] = 1.0f / (cell * h);
@@ -142,12 +183,42 @@ void UAWater_ground( const unsigned char *data, int w, int h, int border, float 
 	s_scale = heightScale * 255.0f;
 }
 
+void UAWater_saveGround( const char *path )
+{
+	FILE *f = s_heights.empty() ? nullptr : fopen(path, "wb");
+	if (!f)
+		return;
+	const int head[3] = { s_size[0], s_size[1], (int)(s_map[2] * s_size[0]) };
+	fwrite(head, sizeof(head), 1, f);
+	fwrite(s_heights.data(), 1, s_heights.size(), f);
+	fclose(f);
+}
+
+void UAWater_sun( const float sun[3] )
+{
+	if (!s_ground || (fabsf(sun[0] - s_shadeSun[0]) < 0.01f && fabsf(sun[1] - s_shadeSun[1]) < 0.01f && fabsf(sun[2] - s_shadeSun[2]) < 0.01f))
+		return;
+	memcpy(s_shadeSun, sun, sizeof(s_shadeSun));
+	IDirect3DTexture8 *old = s_ground;
+	uploadGround();
+	old->Release();
+}
+
+IDirect3DTexture8 *UAWater_heights( float *scale, float *move )
+{
+	if (!s_ground || s_map[0] != s_map[1] || s_map[2] != s_map[3])
+		return nullptr;
+	*scale = s_map[0];
+	*move = s_map[2];
+	return s_ground;
+}
+
 bool UAWater_ready()
 {
 	LPDIRECT3DDEVICE8 dev = DX8Wrapper::_Get_D3D_Device8();
 	if (!dev || s_refused || !s_ground)
 		return false;
-	if (!s_shader && FAILED(dev->CreatePixelShader(UAShaders::Water, &s_shader)))
+	if (!s_shader && FAILED(dev->CreatePixelShader(UALightShaders::Water, &s_shader)))
 	{
 		s_shader = 0;
 		s_refused = true;
@@ -176,18 +247,21 @@ bool UAWater_begin( const UAWaterLook &look )
 		dev->SetTextureStageState(i, D3DTSS_TEXCOORDINDEX, i);
 		dev->SetTextureStageState(i, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
 	}
-	const float d = look.night, r = look.rain;
-	const float *l = look.light;
-	const float dry = 1.0f - 0.55f * r;
+	UASkyLook sky;
+	UASky_of(look.mood, &sky);
+	// the water itself has the light of the day
+	float l[3];
+	for (int i = 0; i < 3; ++i)
+		l[i] = std::min(1.1f, (sky.low[i] + sky.high[i]) * 1.25f);
 	const float c[8][4] = {
 		{ look.eye[0], look.eye[1], look.eye[2], look.seconds },
 		{ s_map[0], s_map[1], s_map[2], s_map[3] },
-		{ look.sun[0], look.sun[1], look.sun[2], 0.26f + 0.16f * r },
-		{ (1.00f - 0.45f * d) * dry, (0.93f - 0.30f * d) * dry, (0.78f - 0.02f * d) * dry, s_scale },
-		{ 0.62f * l[0], 0.72f * l[1], 0.80f * l[2], 0.0f },
-		{ 0.24f * l[0], 0.40f * l[1], 0.60f * l[2], r },
-		{ 0.30f * l[0], 0.45f * l[1], 0.38f * l[2], 0.0f },
-		{ 0.095f * l[0], 0.205f * l[1], 0.205f * l[2], 0.0f },
+		{ look.glitter[0], look.glitter[1], look.glitter[2], sky.ripples },
+		{ sky.glitter[0], sky.glitter[1], sky.glitter[2], s_scale },
+		{ sky.low[0], sky.low[1], sky.low[2], look.corners },
+		{ sky.high[0], sky.high[1], sky.high[2], look.mood.rain },
+		{ 0.115f * l[0], 0.130f * l[1], 0.095f * l[2], 1.0f / (sky.glitterLong * sky.glitterLong) },
+		{ 0.038f * l[0], 0.066f * l[1], 0.080f * l[2], 1.0f / (sky.glitterWide * sky.glitterWide) },
 	};
 	dev->SetPixelShaderConstant(0, c, 8);
 	dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);

@@ -50,6 +50,7 @@
 #include "GameLogic/UABlackout.h"
 #include "GameLogic/UASuperReset.h"
 #include "GameLogic/UACage.h"
+#include "GameLogic/UASalvo.h"
 
 // UA build: drones from the Rubizh shop are bought like Dota wards: the power costs money when it is used
 UnsignedInt UAShop_powerCost( const SpecialPowerTemplate *t )
@@ -62,6 +63,8 @@ UnsignedInt UAShop_powerCost( const SpecialPowerTemplate *t )
 		return 400;
 	if (UACage_isPower(t))
 		return UACAGE_PRICE;	// for one tank
+	if (UASalvo_isPower(t))
+		return UASALVO_PRICE;	// for the whole side
 	return 0;
 }
 
@@ -209,6 +212,11 @@ void OCLSpecialPower::doSpecialPowerAtLocation( const Coord3D *loc, Real angle, 
 		UACage_buy( getObject()->getControllingPlayer(), loc );
 		return;
 	}
+	if (UASalvo_isPower( getSpecialPowerTemplate() ))
+	{
+		UASalvo_buy( getObject()->getControllingPlayer() );
+		return;
+	}
 	if (UASuperReset_isPower( getSpecialPowerTemplate() ))
 	{
 		UASuperReset_use( getObject()->getControllingPlayer() );
@@ -326,6 +334,11 @@ void OCLSpecialPower::doSpecialPower( UnsignedInt commandOptions )
 	if (UABlackout_isPower( getSpecialPowerTemplate() ))
 	{
 		UABlackout_use( getObject()->getControllingPlayer() );
+		return;
+	}
+	if (UASalvo_isPower( getSpecialPowerTemplate() ))
+	{
+		UASalvo_buy( getObject()->getControllingPlayer() );
 		return;
 	}
 	if (UASuperReset_isPower( getSpecialPowerTemplate() ))

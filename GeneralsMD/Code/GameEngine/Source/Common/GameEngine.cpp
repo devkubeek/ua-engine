@@ -39,6 +39,7 @@
 #include "Common/PlayerList.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
+#include "Common/UASpike.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
 #include "Common/MessageStream.h"
@@ -1080,7 +1081,10 @@ void GameEngine::update()
 				if (TheFramePacer->isGameHalted())
 					break;
 			}
+			static UASpike::Tally s_logic;
+			UASpike spike("game logic", 15.0, &s_logic);
 			TheGameLogic->UPDATE();
+			spike.stop();
 
 			if (!TheFramePacer->isTimeFrozen())
 			{
