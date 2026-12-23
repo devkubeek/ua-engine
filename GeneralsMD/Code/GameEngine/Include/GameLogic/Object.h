@@ -386,6 +386,10 @@ public:
 	/// returns true iff the object can run over the other object.
 	Bool canCrushOrSquish(Object *otherObj, CrushSquishTestType testType = TEST_CRUSH_OR_SQUISH) const;
 	UnsignedByte getCrusherLevel() const;
+
+	// UA build: the cage against drones from the shop (UACage.cpp)
+	Bool uaHasCage() const { return m_uaCage; }
+	void uaSetCage( Bool has ) { m_uaCage = has; }
 	UnsignedByte getCrushableLevel() const;
 
 	Bool hasUpgrade( const UpgradeTemplate *upgradeT ) const ;			///< does this object already have this upgrade
@@ -820,6 +824,7 @@ private:
 	Byte													m_numTriggerAreasActive;
 	Bool													m_singleUseCommandUsed;
 	Bool													m_isReceivingDifficultyBonus;
+	Bool													m_uaCage = FALSE;				///< UA build: carries a cage against drones
 
 };
 

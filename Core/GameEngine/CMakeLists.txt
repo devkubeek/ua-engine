@@ -572,6 +572,8 @@ set(GAMEENGINE_SRC
     Include/GameClient/UAStyle.h
     Include/GameClient/UAFeed.h
     Include/GameLogic/UASuperReset.h
+    Include/GameLogic/UACage.h
+    Include/GameLogic/UACivil.h
     Include/GameLogic/UABlackout.h
     Include/GameClient/UALights.h
     Include/GameClient/UAWeather.h
@@ -1185,6 +1187,8 @@ set(GAMEENGINE_SRC
     Source/GameClient/GUI/UAStyle.cpp
     Source/GameClient/UAFeed.cpp
     Source/GameLogic/System/UASuperReset.cpp
+    Source/GameLogic/System/UACage.cpp
+    Source/GameLogic/System/UACivil.cpp
     Source/GameLogic/System/UAAirfield.cpp
     Source/GameLogic/System/UADroneExport.cpp
     Source/GameLogic/System/UAOtaman.cpp

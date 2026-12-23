@@ -333,7 +333,7 @@ bool W3DPostProcess::endSceneAndApply()
 
 	Target &scene = m_target[RT_SCENE];
 	Target &soft = m_target[RT_SOFT], &tmp = m_target[RT_TMP], &glow = m_target[RT_GLOW], &wide = m_target[RT_WIDE], &wideTmp = m_target[RT_WIDE_TMP];
-	const bool glowOn = TheGlobalData->isPostProcessBloom() && m_ps[PS_BRIGHT] && m_ps[PS_BLUR];
+	const bool glowOn = UALook_on(UALOOK_GLOW) && TheGlobalData->isPostProcessBloom() && m_ps[PS_BRIGHT] && m_ps[PS_BLUR];
 
 	Real night = 0.0f, rain = 0.0f;
 	UAWeather_look(&night, &rain);
@@ -341,7 +341,7 @@ bool W3DPostProcess::endSceneAndApply()
 	pDev->SetRenderState(D3DRS_ZENABLE, FALSE);
 
 	// 1. shadows in the corners, half size
-	const bool corners = m_sceneDepthTexture && m_haveCamera && m_ps[PS_AO] && m_ps[PS_AO_BLUR];
+	const bool corners = UALook_on(UALOOK_CORNERS) && m_sceneDepthTexture && m_haveCamera && m_ps[PS_AO] && m_ps[PS_AO_BLUR];
 	if (corners)
 	{
 		const float radius = 24.0f;	// world units: a soldier is about 10 tall

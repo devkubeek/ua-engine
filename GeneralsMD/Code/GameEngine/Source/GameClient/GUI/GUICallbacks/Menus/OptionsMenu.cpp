@@ -68,6 +68,7 @@
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameNetwork/FirewallHelper.h"
+#include "GameClient/UAWeather.h"
 #include "GameNetwork/IPEnumeration.h"
 #if defined(SAGE_USE_GAMESPY) || defined(SAGE_USE_NGMP)
 #include "GameNetwork/GameSpyOverlay.h"
@@ -375,6 +376,44 @@ static void setDefaults()
 	}
 }
 
+// UA build: friends meet over our relay, so the addresses mean nothing here. The place shows what our picture is made of.
+static void uaGraphicsSection()
+{
+	static const char *const GONE[] = { "OptionsMenu.wnd:TextEntryFirewallPortOverride", "OptionsMenu.wnd:ButtonFirewallRefresh", "OptionsMenu.wnd:StaticTextLANIpAddresses" };
+	GameWindow *entry = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:TextEntryFirewallPortOverride"));
+	GameWindow *first = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:StaticTextOnlineIpAddresses"));
+	GameWindow *second = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:StaticTextFirewallPortOverride"));
+	GameWindow *parent = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:NetworkParent"));
+	if (!comboBoxOnlineIP || !comboBoxLANIP || !entry || !first || !second)
+		return;
+	Int ex, ey, x, y, w, h, sw, sh;
+	entry->winGetPosition(&ex, &ey);
+	comboBoxOnlineIP->winGetPosition(&x, &y);
+	comboBoxOnlineIP->winSetPosition(ex, y);
+	comboBoxLANIP->winSetPosition(ex, ey);
+	second->winGetSize(&sw, &sh);
+	first->winGetSize(&w, &h);
+	first->winSetSize(sw, h);
+	GadgetStaticTextSetText(first, UnicodeString(L"\u0422\u0456\u043d\u0456 \u0432 \u043a\u0443\u0442\u0430\u0445:"));
+	GadgetStaticTextSetText(second, UnicodeString(L"\u0421\u044f\u0439\u0432\u043e \u0441\u0432\u0456\u0442\u043b\u0430:"));
+	for (const char *name : GONE)
+		if (GameWindow *window = TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey(name)))
+			window->winHide(TRUE);
+	// the heading has no name of its own
+	for (GameWindow *child = parent ? parent->winGetChild() : nullptr; child; child = child->winGetNext())
+		if (BitIsSet(child->winGetStyle(), GWS_STATIC_TEXT) && GadgetStaticTextGetText(child) == TheGameText->fetch("GUI:NetworkOptions"))
+			GadgetStaticTextSetText(child, UnicodeString(L"\u0415\u0424\u0415\u041a\u0422\u0418 \u0413\u0420\u0410\u0424\u0406\u041a\u0418"));
+	GameWindow *const boxes[UALOOK_COUNT] = { comboBoxOnlineIP, comboBoxLANIP };
+	for (Int what = 0; what < UALOOK_COUNT; ++what)
+	{
+		const Color color = GameMakeColor(255, 255, 255, 255);
+		GadgetComboBoxReset(boxes[what]);
+		GadgetComboBoxAddEntry(boxes[what], UnicodeString(L"\u0423\u0432\u0456\u043c\u043a\u043d\u0435\u043d\u043e"), color);
+		GadgetComboBoxAddEntry(boxes[what], UnicodeString(L"\u0412\u0438\u043c\u043a\u043d\u0435\u043d\u043e"), color);
+		GadgetComboBoxSetSelectedPos(boxes[what], UALook_on(what) ? 0 : 1);
+	}
+}
+
 static void saveOptions()
 {
 	Int index;
@@ -486,29 +525,18 @@ static void saveOptions()
 	}
 
 	//-------------------------------------------------------------------------------------------------
-	// IP address
-	if (comboBoxLANIP && comboBoxLANIP->winGetEnabled())
-	{
-		UnsignedInt ip;
-		GadgetComboBoxGetSelectedPos(comboBoxLANIP, &index);
-		if (index>=0 && TheGlobalData)
+	// UA build: the two boxes of the network part switch our own effects now (uaGraphicsSection)
+	GameWindow *const uaBoxes[UALOOK_COUNT] = { comboBoxOnlineIP, comboBoxLANIP };
+	for (Int what = 0; what < UALOOK_COUNT; ++what)
+		if (uaBoxes[what])
 		{
-			ip = (UnsignedInt)(uintptr_t)GadgetComboBoxGetItemData(comboBoxLANIP, index);
-			TheWritableGlobalData->m_defaultIP = ip;
-			pref->setLANIPAddress(ip);
+			GadgetComboBoxGetSelectedPos(uaBoxes[what], &index);
+			if (index >= 0)
+			{
+				UALook_set(what, index == 0);
+				(*pref)[UALook_name(what)] = index == 0 ? "yes" : "no";
+			}
 		}
-	}
-
-	if (comboBoxOnlineIP && comboBoxOnlineIP->winGetEnabled())
-	{
-		UnsignedInt ip;
-		GadgetComboBoxGetSelectedPos(comboBoxOnlineIP, &index);
-		if (index>=0)
-		{
-			ip = (UnsignedInt)(uintptr_t)GadgetComboBoxGetItemData(comboBoxOnlineIP, index);
-			pref->setOnlineIPAddress(ip);
-		}
-	}
 
 	//-------------------------------------------------------------------------------------------------
 	// Firewall Port Override
@@ -1158,6 +1186,8 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 		}
 	}
 
+	uaGraphicsSection();
+
 #if ENABLE_GUI_HACKS
 	// TheSuperHackers @tweak 26/07/2026 The http proxy feature was obsoleted because it did nothing for the UDP game traffic or match sockets.
 	// Hide the relevant obsoleted UI elements accordingly.
@@ -1432,10 +1462,8 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	if( inGame || inOnlineStaging )
 	{
 		// disable controls that you can't change the options for in game
-		comboBoxLANIP->winEnable(FALSE);
+		// (UA build: our effects may be switched during the match)
 
-		if (comboBoxOnlineIP)
-			comboBoxOnlineIP->winEnable(FALSE);
 
 		buttonFirewallRefresh->winEnable(FALSE);
 

@@ -603,6 +603,64 @@ static Int uaMenuButtonAt( Int mx, Int my )
 	return -1;
 }
 
+#include "UAMenuBattle.inl"
+
+// the fight on the model of the map; it runs by the clock on the wall and touches nothing of the game
+struct UAMenuCanvas : public uamb::Canvas
+{
+	const Image *m_pictures[uamb::PICTURES];
+	Int m_x, m_y, m_h;
+	Bool m_ready;
+
+	UAMenuCanvas() : m_x(0), m_y(0), m_h(0), m_ready(TRUE)
+	{
+		for (Int i = 0; i < uamb::PICTURES; ++i)
+		{
+			AsciiString name;
+			if (i < 160)
+				name.format("UA_MB%03d", i);
+			else if (i < uamb::CLOUD)
+				name.format("UA_MX%02d", i - 160);
+			else
+				name.format("UA_MC%d", i - uamb::CLOUD);
+			m_pictures[i] = TheMappedImageCollection->findImageByName(name.str());
+			if (!m_pictures[i])
+				m_ready = FALSE;	// an older mod
+		}
+	}
+	static Int channel( float v ) { return v <= 0.0f ? 0 : v >= 1.0f ? 255 : (Int)(v * 255.0f); }
+	virtual void sprite( int picture, float x, float y, float w, float h, float r, float g, float b, float a, bool light ) override
+	{
+		const Int x0 = m_x + (Int)floorf((x - w * 0.5f) * m_h + 0.5f), y0 = m_y + (Int)floorf((y - h * 0.5f) * m_h + 0.5f);
+		const Int cw = max(2, (Int)(w * m_h + 0.5f)), ch = max(2, (Int)(h * m_h + 0.5f));
+		if (light)	// added as it is: alpha does not count then
+		{
+			r *= a; g *= a; b *= a;
+		}
+		TheDisplay->drawImage(m_pictures[picture], x0, y0, x0 + cw, y0 + ch, GameMakeColor(channel(r), channel(g), channel(b), channel(a)),
+			light ? Display::DRAW_IMAGE_ADDITIVE : Display::DRAW_IMAGE_ALPHA);
+	}
+	virtual void line( float x0, float y0, float x1, float y1, float width, float r, float g, float b, float a ) override
+	{
+		TheDisplay->drawLine(m_x + (Int)(x0 * m_h), m_y + (Int)(y0 * m_h), m_x + (Int)(x1 * m_h), m_y + (Int)(y1 * m_h), max(1.0f, width * m_h),
+			GameMakeColor(channel(r), channel(g), channel(b), channel(a * 0.2f)), GameMakeColor(channel(r), channel(g), channel(b), channel(a)));
+	}
+};
+
+static void uaMenuBattle( Int x, Int y, Int h )
+{
+	static UAMenuCanvas s_canvas;
+	if (!s_canvas.m_ready)
+		return;
+	static uamb::Battle s_battle;
+	static UnsignedInt s_last = timeGetTime();
+	const UnsignedInt now = timeGetTime();
+	s_battle.update((now - s_last) / 1000.0f);
+	s_last = now;
+	s_canvas.m_x = x; s_canvas.m_y = y; s_canvas.m_h = h;
+	s_battle.draw(s_canvas);
+}
+
 static void uaMenuDraw( GameWindow *window, WinInstanceData *instData )
 {
 	if (!TheDisplay || !TheMappedImageCollection)
@@ -624,6 +682,7 @@ static void uaMenuDraw( GameWindow *window, WinInstanceData *instData )
 			mh = W * 9 / 16;
 		}
 		TheDisplay->drawImage(model, W - mw, (H - mh) / 2, W, (H - mh) / 2 + mh);
+		uaMenuBattle(W - mw, (H - mh) / 2, mh);
 	}
 	else if (bg)
 		TheDisplay->drawImage(bg, 0, 0, W, H);

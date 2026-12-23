@@ -44,6 +44,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/ParticleSys.h"
+#include "GameLogic/UACage.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/Armor.h"
@@ -308,7 +309,7 @@ Real ActiveBody::estimateDamage( DamageInfoInput& damageInfo ) const
 		}
 	}
 
-	Real amount = m_curArmor.adjustDamage(damageInfo.m_damageType, damageInfo.m_amount);
+	Real amount = UACage_damage(getObject(), m_curArmor.adjustDamage(damageInfo.m_damageType, damageInfo.m_amount));
 
 	return amount;
 }
@@ -387,7 +388,7 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 
 	Bool alreadyHandled = FALSE;
 	Bool allowModifier = TRUE;
-	Real amount = m_curArmor.adjustDamage(damageInfo->in.m_damageType, damageInfo->in.m_amount);
+	Real amount = UACage_damage(obj, m_curArmor.adjustDamage(damageInfo->in.m_damageType, damageInfo->in.m_amount));
 
 	switch( damageInfo->in.m_damageType )
 	{

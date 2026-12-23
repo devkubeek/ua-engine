@@ -20,3 +20,9 @@ void UAWeather_forceHour( Real value );				///< self-test: place of the sun, 0..
 Bool UAWeather_shadowColor( UnsignedInt *colour );	///< strength of the shadows now; FALSE = as the map has it
 void UAWeather_look( Real *night, Real *rain );		///< 0..1 each, for the colours of the picture; 0 where there is no weather
 void UAWeather_drawSky( const IRegion2D& r );		///< sky behind the clock of the match
+
+// ---- parts of our picture that can be switched off in the options for slow computers
+enum { UALOOK_CORNERS = 0, UALOOK_GLOW, UALOOK_COUNT };
+Bool UALook_on( Int what );
+void UALook_set( Int what, Bool on );
+const char *UALook_name( Int what );		///< its name in Options.ini

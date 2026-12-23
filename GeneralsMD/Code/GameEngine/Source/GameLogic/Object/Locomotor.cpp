@@ -872,7 +872,7 @@ Real Locomotor::getMaxSpeedForCondition(BodyDamageType condition) const
 	if (speed > maxSpeed)
 		speed = maxSpeed;
 
-	return speed * UAWeather_speed(m_template->m_appearance);
+	return speed * UAWeather_speed(m_template->m_appearance) * m_uaLoad;
 }
 
 //-------------------------------------------------------------------------------------------------

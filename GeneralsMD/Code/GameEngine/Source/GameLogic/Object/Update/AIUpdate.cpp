@@ -52,6 +52,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/InGameUI.h"  // useful for printing quick debug strings when we need to
 
+#include "GameLogic/UACage.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/Locomotor.h"
@@ -2157,6 +2158,7 @@ UpdateSleepTime AIUpdateInterface::doLocomotor()
 	if (m_curLocomotor)
 	{
 		m_curLocomotor->setPhysicsOptions(getObject());
+		m_curLocomotor->uaSetLoad(UACage_speed(getObject()));
 
 		if (isAiInDeadState() && !m_curLocomotor->getLocomotorWorksWhenDead())
 		{

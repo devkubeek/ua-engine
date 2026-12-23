@@ -259,6 +259,7 @@ public:
 	*/
 	Bool locoUpdate_maintainCurrentPosition(Object* obj);
 
+	void uaSetLoad(Real k) { m_uaLoad = k; }		///< UA build: a machine with extra armour is slower
 	Real getMaxSpeedForCondition(BodyDamageType condition) const;  ///< get max speed given condition
 	Real getMaxTurnRate(BodyDamageType condition) const;  ///< get max turning rate given condition
 	Real getMaxAcceleration(BodyDamageType condition) const;  ///< get acceleration given condition
@@ -463,6 +464,7 @@ private:
 	Real				m_brakingFactor;
 	Real				m_maxLift;
 	Real				m_maxSpeed;
+	Real				m_uaLoad = 1.0f;
 	Real				m_maxAccel;
 	Real				m_maxBraking;
 	Real				m_maxTurnRate;

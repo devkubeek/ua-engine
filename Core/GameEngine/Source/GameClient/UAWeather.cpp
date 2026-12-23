@@ -22,6 +22,9 @@
 #include "GameClient/UALights.h"
 #include "GameClient/UAWeather.h"
 #include "GameClient/View.h"
+#include "Common/OptionPreferences.h"
+#include "GameLogic/UACage.h"
+#include "GameLogic/UACivil.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Object.h"
@@ -80,6 +83,8 @@ void UAWeather_logicUpdate()
 	s_on = TheScriptEngine && TheScriptEngine->getCounter("RzA6Clock") != nullptr;
 	s_night = s_on && nightAt(frame);
 	UABlackout_logicUpdate();
+	UACage_logicUpdate();
+	UACivil_logicUpdate();
 	s_mud = s_on && rainAt(frame, MUD_DELAY);	// the ground gets wet a little later and dries a little later
 	if (!s_on)
 		return;
@@ -226,7 +231,7 @@ namespace
 			tint(&things.diffuse, 0.29f, 0.35f, 0.54f, d, wet);
 			if (i == 0)
 			{
-				const Real south = s_dayGround[0].lightPos.y > 0.0f ? -0.42f : 0.42f;
+				const Real south = -0.55f;	// the sun stands behind the camera: the walls the player sees are lit
 				moveSun(&ground, south, t, d);
 				moveSun(&things, south, t, d);
 			}
@@ -393,4 +398,31 @@ void UAWeather_drawSky( const IRegion2D& r )
 	if (rain > 0.0f || s_mud)
 		hint.concat(L"\n\u0414\u043e\u0449: \u0442\u0430\u043d\u043a\u0438 \u043f\u043e\u0432\u0456\u043b\u044c\u043d\u0456\u0448\u0456 \u043d\u0430 30%, \u043a\u043e\u043b\u0435\u0441\u0430 \u043d\u0430 20%, \u043f\u0456\u0445\u043e\u0442\u0430 \u043d\u0430 10%");
 	UAHud_hint(r, hint);
+}
+
+//-------------------------------------------------------------------------------------------------
+namespace
+{
+	Int s_look[UALOOK_COUNT] = { -1, -1 };
+}
+
+const char *UALook_name( Int what )
+{
+	return what == UALOOK_CORNERS ? "UACornerShadows" : "UAGlow";
+}
+
+Bool UALook_on( Int what )
+{
+	if (s_look[what] < 0)
+	{
+		OptionPreferences prefs;
+		for (Int i = 0; i < UALOOK_COUNT; ++i)
+			s_look[i] = prefs.getBool(UALook_name(i), TRUE) ? 1 : 0;
+	}
+	return s_look[what] != 0;
+}
+
+void UALook_set( Int what, Bool on )
+{
+	s_look[what] = on ? 1 : 0;
 }

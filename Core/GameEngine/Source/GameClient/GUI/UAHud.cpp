@@ -426,7 +426,7 @@ namespace
 		drawPicture("UA_HudShopPanel", area(UAR_ArtShop, FALSE, SHOP_LIFT));
 		centred(TXT_SHOP_TITLE, area(UAR_ShopTitle, FALSE, SHOP_LIFT), 18, TRUE, UnicodeString(L"\u041c\u0410\u0413\u0410\u0417\u0418\u041d"), AMBER);
 		UAHudRect head = { UAR_Item[0].x0, UAR_ShopTitle.y1 + 15.0f, UAR_Item[3].x1, UAR_Item[0].y0 - 3.0f };
-		centred(TXT_SHOP_HEAD, area(head, FALSE, SHOP_LIFT), 13, TRUE, UnicodeString(L"\u0414\u0440\u043e\u043d\u0438"), LIGHT);
+		centred(TXT_SHOP_HEAD, area(head, FALSE, SHOP_LIFT), 13, TRUE, UnicodeString(L"\u0414\u0440\u043e\u043d\u0438 \u0439 \u0433\u0440\u0438\u043b\u0456"), LIGHT);
 
 		Player *p = ThePlayerList->getLocalPlayer();
 		const UnsignedInt money = p && p->getMoney() ? p->getMoney()->countMoney() : 0;
@@ -1493,7 +1493,7 @@ void UAHud_drawLabels()
 		{ &UAR_Beacon, "ButtonPlaceBeacon", L"\u041f\u043e\u0441\u0442\u0430\u0432\u0438\u0442\u0438 \u043c\u0430\u044f\u043a" },
 		{ &UAR_Worker, "ButtonIdleWorker", L"\u0412\u0456\u043b\u044c\u043d\u0438\u0439 \u0431\u0443\u0434\u0456\u0432\u0435\u043b\u044c\u043d\u0438\u043a" },
 		{ &UAR_General, "ButtonGeneral", L"\u041d\u0430\u0432\u0438\u0447\u043a\u0438 \u0433\u0435\u043d\u0435\u0440\u0430\u043b\u0430" },
-		{ &UAR_Shop, nullptr, L"\u041c\u0430\u0433\u0430\u0437\u0438\u043d: \u0434\u0440\u043e\u043d\u0438" },
+		{ &UAR_Shop, nullptr, L"\u041c\u0430\u0433\u0430\u0437\u0438\u043d: \u0434\u0440\u043e\u043d\u0438 \u0439 \u0433\u0440\u0438\u043b\u0456" },
 		{ &UAR_Money, nullptr, L"\u0413\u0440\u043e\u0448\u0456" },
 	};
 	for (size_t i = 0; i < ARRAY_SIZE(hints); ++i)

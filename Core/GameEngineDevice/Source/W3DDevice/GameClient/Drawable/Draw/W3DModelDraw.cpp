@@ -1795,7 +1795,60 @@ W3DModelDraw::~W3DModelDraw()
 		m_trackRenderObject = nullptr;
 	}
 
+	uaDropCage();
 	nukeCurrentRender(nullptr);
+}
+
+// UA build: the cage against drones from the shop (UACage.cpp) sits on the turret and turns with it --------------------------------
+void W3DModelDraw::uaDropCage()
+{
+	if (!m_uaCage)
+		return;
+	if (W3DDisplay::m_3DScene)
+		W3DDisplay::m_3DScene->Remove_Render_Object(m_uaCage);
+	REF_PTR_RELEASE(m_uaCage);
+}
+
+void W3DModelDraw::uaUpdateCage()
+{
+	const Object *obj = getDrawable()->getObject();
+	Int bone = 0;
+	if (m_renderObject && m_curState && obj && obj->uaHasCage())
+	{
+		const NameKeyType key = m_curState->m_turrets[0].m_turretAngleNameKey;
+		if (key != NAMEKEY_INVALID)
+			bone = m_renderObject->Get_Bone_Index(KEYNAME(key).str());
+		if (bone == 0)
+			bone = m_renderObject->Get_Bone_Index("TURRET");
+		if (bone == 0)
+			bone = m_renderObject->Get_Bone_Index("TURRET01");
+	}
+	if (!m_renderObject || !obj || !obj->uaHasCage() || obj->isEffectivelyDead() || bone == 0)
+	{
+		uaDropCage();
+		return;
+	}
+	if (!m_uaCage)
+	{
+		const Real size = max(0.7f, obj->getGeometryInfo().getMajorRadius() / 15.0f);
+		m_uaCage = W3DDisplay::m_assetManager->Create_Render_Obj("UA_TankCage", size, 0);
+		if (!m_uaCage)
+			return;
+		m_uaCage->Set_Collision_Type(0);
+		if (W3DDisplay::m_3DScene)
+			W3DDisplay::m_3DScene->Add_Render_Object(m_uaCage);
+		m_uaCage->Set_User_Data(getDrawable()->getDrawableInfo());
+	}
+	// over the turret, as high as the machine is
+	const Matrix3D& turret = m_renderObject->Get_Bone_Transform(bone);
+	const Matrix3D& body = m_renderObject->Get_Transform();
+	const Vector3 up = body.Get_Z_Vector();
+	const Real have = Vector3::Dot_Product(turret.Get_Translation() - body.Get_Translation(), up);
+	const Real top = max(obj->getGeometryInfo().getMaxHeightAbovePosition() * 1.12f, have + 4.0f);
+	Matrix3D at = turret;
+	at.Set_Translation(turret.Get_Translation() + up * (top - have));
+	m_uaCage->Set_Transform(at);
+	m_uaCage->Set_Hidden(getDrawable()->isDrawableEffectivelyHidden() || m_fullyObscuredByShroud);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1823,6 +1876,8 @@ void W3DModelDraw::setHidden(Bool hidden)
 {
 	if (m_renderObject)
 		m_renderObject->Set_Hidden(hidden);
+	if (m_uaCage)
+		m_uaCage->Set_Hidden(hidden);
 
 	if (m_shadow)
 		m_shadow->enableShadowRender(!hidden);
@@ -2275,6 +2330,7 @@ void W3DModelDraw::doDrawModule(const Matrix3D* transformMtx)
 
   updateHeadlightDynamicLight();
   updateAirGroundIndicator();
+  uaUpdateCage();
 
 }
 
