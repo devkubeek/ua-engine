@@ -40,6 +40,16 @@ namespace
 		return obj->getTemplate() && strncmp(obj->getTemplate()->getName().str(), prefix, strlen(prefix)) == 0;
 	}
 
+	/// houses, shops and the church; the works, tanks and towers are nobody's goal
+	Bool isDoor( const Object *obj )
+	{
+		static const char *const DOORS[] = { "UA_TwBlock", "UA_TwTower", "UA_TwOld", "UA_TwShop", "UA_TwFood", "UA_TwPharm", "UA_TwPost", "UA_TwHall", "UA_TwGas", "UA_TwHut", "UA_TwChurch" };
+		for (const char *door : DOORS)
+			if (named(obj, door))
+				return TRUE;
+		return FALSE;
+	}
+
 	/// the ground in front of a house or a shelter
 	Coord3D before( const Object *obj, Real more )
 	{
@@ -114,7 +124,7 @@ namespace
 				if (count < MAX_PEOPLE)
 					shelters[count++] = obj;
 			}
-			else if (s_doorCount < MAX_DOORS && obj->isKindOf(KINDOF_STRUCTURE) && !named(obj, "UA_TwWater"))
+			else if (s_doorCount < MAX_DOORS && isDoor(obj))
 			{
 				s_doors[s_doorCount].pos = before(obj, 13.0f);
 				s_doors[s_doorCount++].home = named(obj, "UA_TwBlock") || named(obj, "UA_TwHut") || named(obj, "UA_TwOld") || named(obj, "UA_TwTower") || named(obj, "UA_TwShop") || named(obj, "UA_TwFood");

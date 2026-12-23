@@ -58,6 +58,12 @@ namespace
 		{ "UA_RzLamp", 0.0f, 0.0f, 25.0f, 135.0f, 1.00f, 0.72f, 0.36f, 8.0f, STEADY },
 		{ "UA_BdLight", 0.0f, 0.0f, 31.0f, 170.0f, 1.00f, 0.78f, 0.46f, 9.0f, STEADY },
 		{ "SoccerStadiumLight", 0.0f, 0.0f, 44.0f, 210.0f, 1.00f, 0.84f, 0.56f, 11.0f, STEADY },
+		{ "UA_TwFlood", 0.0f, 0.0f, 60.0f, 220.0f, 1.00f, 0.84f, 0.56f, 11.0f, STEADY },
+		{ "UA_TwGuard", 0.0f, 0.0f, 40.0f, 130.0f, 0.95f, 0.78f, 0.48f, 6.0f, STEADY },
+		{ "UA_TwCtrl", 0.0f, 0.0f, 50.0f, 130.0f, 0.95f, 0.82f, 0.55f, 5.0f, STEADY },
+		{ "UA_TwCellar", 12.0f, 0.0f, 13.0f, 70.0f, 0.60f, 0.90f, 0.55f, 4.0f, STEADY },
+		{ "UA_TwChurch", 0.0f, 0.0f, 20.0f, 90.0f, 1.00f, 0.72f, 0.38f, 0.0f, STEADY },
+		{ "UA_TwMine", 0.0f, 0.0f, 62.0f, 60.0f, 0.90f, 0.12f, 0.07f, 5.0f, BLINK },
 		// the lanes: a lantern at every trench, dugout and checkpoint
 		{ "UA_RubizhFort", 0.0f, 0.0f, 24.0f, 115.0f, 0.95f, 0.62f, 0.28f, 4.0f, STEADY },
 		{ "UA_RubizhPost", 0.0f, 0.0f, 22.0f, 110.0f, 0.95f, 0.62f, 0.28f, 4.0f, STEADY },
@@ -103,7 +109,9 @@ namespace
 
 	/// houses that have people in them
 	const char *HOUSES[] = { "StanApartment02", "GermanTownHouse1", "AsianApartmentSingle01", "GermanTownHouse2", "StanApartment01", "AsianRetailStore01",
-		"ConvienceStore", "AsianOffice01", "SovietBuilding", "GasStation", "FarmHouse", "RiverHouse01", "RiverHouse02" };
+		"ConvienceStore", "AsianOffice01", "SovietBuilding", "GasStation", "FarmHouse", "RiverHouse01", "RiverHouse02",
+		"UA_TwBlock5", "UA_TwBlockS", "UA_TwBlockHit", "UA_TwTower9", "UA_TwOldA", "UA_TwShop", "UA_TwFood", "UA_TwPharm", "UA_TwPost", "UA_TwHall", "UA_TwGas",
+		"UA_TwHut", "UA_TwHutB", "UA_TwHutC" };
 
 	struct Source
 	{
