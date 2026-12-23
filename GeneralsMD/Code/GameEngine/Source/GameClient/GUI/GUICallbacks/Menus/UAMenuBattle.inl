@@ -372,8 +372,8 @@ namespace uamb
 			if (side) a = v3(4600.0f - a.x, 4600.0f - a.y, 0.0f);
 			a.z = ground(a.x, a.y) + 35.0f;
 			const V3 b = target(side);
-			const float dx = b.x - a.x, dy = b.y - a.y, far = sqrtf(dx * dx + dy * dy);
-			fire(1, side, a, b, far / 1050.0f, far * 0.20f);
+			const float dx = b.x - a.x, dy = b.y - a.y, distant = sqrtf(dx * dx + dy * dy);
+			fire(1, side, a, b, distant / 1050.0f, distant * 0.20f);
 			flash(a, 130.0f);
 			for (int i = 0; i < 3; ++i) smoke(a, 1.6f, 45.0f, 40.0f, 0.8f, 0.5f);
 			m_salvo = ++m_salvoSide % 3 ? 0.38f : rnd(1.0f, 2.4f);

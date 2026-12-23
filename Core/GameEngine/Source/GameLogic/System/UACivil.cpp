@@ -76,18 +76,18 @@ namespace
 	/// another door not far from the own shelter
 	void stroll( Person& p, Object *obj )
 	{
-		Int near[MAX_DOORS], n = 0;
+		Int doors[MAX_DOORS], n = 0;
 		for (Int i = 0; i < s_doorCount; ++i)
 		{
 			const Real d = flat2(s_doors[i].pos, *obj->getPosition());
 			if (flat2(s_doors[i].pos, p.shelter) < HOME * HOME && d > 40.0f * 40.0f)
-				near[n++] = i;
+				doors[n++] = i;
 		}
 		Coord3D to = p.shelter;
 		p.enters = FALSE;
 		if (n > 0)
 		{
-			const Place& door = s_doors[near[GameLogicRandomValue(0, n - 1)]];
+			const Place& door = s_doors[doors[GameLogicRandomValue(0, n - 1)]];
 			to = door.pos;
 			p.enters = door.home && GameLogicRandomValue(0, 99) < 55;
 		}
