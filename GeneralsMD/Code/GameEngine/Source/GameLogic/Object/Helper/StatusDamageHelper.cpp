@@ -81,6 +81,10 @@ void StatusDamageHelper::doStatusDamage( ObjectStatusTypes status, Real duration
 {
 	Int durationAsInt = REAL_TO_INT_FLOOR(duration);
 
+	// Rubizh: the weaker mark of a scout drone never pushes out the Faerie Fire of the Avenger, one helper holds only one status
+	if( status == OBJECT_STATUS_MARKED && m_statusToHeal == OBJECT_STATUS_FAERIE_FIRE && getObject()->testStatus(OBJECT_STATUS_FAERIE_FIRE) )
+		return;
+
 	// Clear any different status we may have.  Re-getting the same status will just reset the timer
 	if( m_statusToHeal != status )
 		clearStatusCondition();

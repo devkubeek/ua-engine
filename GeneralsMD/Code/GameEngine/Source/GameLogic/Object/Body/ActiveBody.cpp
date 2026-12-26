@@ -41,10 +41,19 @@
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
 #include "GameClient/ControlBar.h"
+#include "GameClient/UALang.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/ParticleSys.h"
+#include "GameLogic/UABaseHold.h"
+#include "GameLogic/UACoalition.h"
+#include "GameLogic/UAAirfield.h"
 #include "GameLogic/UACage.h"
+#include "GameLogic/UAField.h"
+#include "GameLogic/UAGun.h"
+#include "GameLogic/UAStrong.h"
+#include "GameLogic/UAGate.h"
+#include "GameLogic/UAHelp.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/Armor.h"
@@ -309,7 +318,7 @@ Real ActiveBody::estimateDamage( DamageInfoInput& damageInfo ) const
 		}
 	}
 
-	Real amount = UACage_damage(getObject(), m_curArmor.adjustDamage(damageInfo.m_damageType, damageInfo.m_amount));
+	Real amount = UAGate_damage(getObject(), UAStrong_damage(getObject(), damageInfo, UAField_damage(getObject(), damageInfo, UAAirfield_damage(getObject(), UACoalition_damage(getObject(), damageInfo, UACage_damage(getObject(), UAGun_damage(getObject(), damageInfo, m_curArmor.adjustDamage(damageInfo.m_damageType, damageInfo.m_amount))))))));
 
 	return amount;
 }
@@ -338,6 +347,43 @@ void ActiveBody::doDamageFX( const DamageInfo *damageInfo )
 	}
 }
 
+// UA build: a fort of the Rubizh mode under "Hold the line" turns every hit away. Sparks fly from the steel
+// screen that faces the shooter. Pictures only: random numbers of the client, nothing here is read by the game logic.
+static void UAHold_ricochet( const Object *thing, const DamageInfo *damageInfo )
+{
+	const AsciiString &name = thing->getTemplate()->getName();
+	const Bool gate = name.startsWith("UA_RubizhGateFort");
+	const Bool fort = gate || name == "UA_RubizhFort";		// else a building of the base: its screens stand at its box
+	if( !TheParticleSystemManager || ( !fort && UABaseHold_framesLeft( 1 ) == 0 && UABaseHold_framesLeft( 2 ) == 0 ) )
+		return;
+
+	static UnsignedInt s_next[16] = { 0 };
+	const UnsignedInt now = TheGameLogic->getFrame(), gap = 3;
+	UnsignedInt &next = s_next[ thing->getID() % 16 ];
+	if( now < next && next - now <= gap )		// a larger rest is left over from an earlier match
+		return;
+	next = now + gap;
+
+	const Coord3D *at = thing->getPosition();
+	Real angle = GameClientRandomValueReal( -PI, PI );
+	const Object *shooter = TheGameLogic->findObjectByID( damageInfo->in.m_sourceID );
+	if( shooter )
+		angle = atan2( shooter->getPosition()->y - at->y, shooter->getPosition()->x - at->x ) + GameClientRandomValueReal( -0.45f, 0.45f );
+
+	const Real reach = gate ? 54.0f : fort ? 62.0f : thing->getGeometryInfo().getBoundingCircleRadius() * 0.8f + 4.0f;		// where tools/glyph/shields.py puts the screens
+	Matrix3D place;
+	place.Make_Identity();
+	place.Translate( at->x + reach * cos( angle ), at->y + reach * sin( angle ),
+		at->z + ( gate ? 34.0f : 9.0f ) + GameClientRandomValueReal( -3.0f, 5.0f ) );
+	place.Rotate_Z( angle );
+
+	static const char *const PARTS[] = { "UA_HoldHitSparks", "UA_HoldHitFlash", "UA_HoldHitDust" };
+	for( Int i = 0; i < 3; ++i )
+		if( const ParticleSystemTemplate *look = TheParticleSystemManager->findTemplate( PARTS[i] ) )
+			if( ParticleSystem *system = TheParticleSystemManager->createParticleSystem( look ) )
+				system->setLocalTransform( &place );
+}
+
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
 void ActiveBody::attemptDamage( DamageInfo *damageInfo )
@@ -353,6 +399,8 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 		// UA build: the shared HQ of the Rubizh mode cannot be hurt until a side has lost the gates of two lanes;
 		// tell the attacking player so above the HQ (client-side text only, the game logic is untouched)
 		Object *uaObj = getObject();
+		if (uaObj)
+			UAHold_ricochet(uaObj, damageInfo);
 		if (uaObj && TheInGameUI && ThePlayerList && uaObj->getTemplate()->getName() == "UA_RubizhHQ")
 		{
 			static UnsignedInt s_uaNextHint = 0;
@@ -363,7 +411,7 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 				s_uaNextHint = now + 4 * LOGICFRAMES_PER_SECOND;
 				Coord3D pos = *uaObj->getPosition();
 				pos.z += 60.0f;
-				TheInGameUI->addFloatingText(UnicodeString(L"\u0428\u0442\u0430\u0431 \u043d\u0435\u0432\u0440\u0430\u0437\u043b\u0438\u0432\u0438\u0439: \u0437\u043d\u0435\u0441\u0456\u0442\u044c \u0432\u043e\u0440\u043e\u0442\u0430 \u0449\u0435 \u043e\u0434\u043d\u0456\u0454\u0457 \u043b\u0456\u043d\u0456\u0457"), &pos, GameMakeColor(242, 181, 58, 255));
+				TheInGameUI->addFloatingText(UnicodeString(UA_T(L"\u0428\u0442\u0430\u0431 \u043d\u0435\u0432\u0440\u0430\u0437\u043b\u0438\u0432\u0438\u0439: \u0437\u043d\u0435\u0441\u0456\u0442\u044c \u0432\u043e\u0440\u043e\u0442\u0430 \u0449\u0435 \u043e\u0434\u043d\u0456\u0454\u0457 \u043b\u0456\u043d\u0456\u0457", L"HQ is invulnerable: break the gate of one more lane")), &pos, GameMakeColor(242, 181, 58, 255));
 			}
 		}
 		return;
@@ -388,7 +436,21 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 
 	Bool alreadyHandled = FALSE;
 	Bool allowModifier = TRUE;
-	Real amount = UACage_damage(obj, m_curArmor.adjustDamage(damageInfo->in.m_damageType, damageInfo->in.m_amount));
+	Real amount = UAGate_damage(obj, UAStrong_damage(obj, damageInfo->in, UAField_damage(obj, damageInfo->in, UAAirfield_damage(obj, UACoalition_damage(obj, damageInfo->in, UACage_damage(obj, UAGun_damage(obj, damageInfo->in, m_curArmor.adjustDamage(damageInfo->in.m_damageType, damageInfo->in.m_amount))))))));
+	if (amount > 0.0f && damager && damager->getRelationship(obj) == ENEMIES)
+	{
+		if (obj->uaHasCage())
+			UAHelp_worked(obj, UAHELP_CAGE);
+		UAField_stopped(obj);
+	}
+	const Real uaShare = UABaseHold_share(obj, damageInfo->in);		// the base under the glyph
+	if (uaShare < 1.0f)
+	{
+		UAHold_ricochet(obj, damageInfo);
+		if (uaShare <= 0.0f)
+			return;
+		amount *= uaShare;
+	}
 
 	switch( damageInfo->in.m_damageType )
 	{
@@ -871,6 +933,9 @@ void ActiveBody::attemptHealing( DamageInfo *damageInfo )
 		m_lastDamageTimestamp = TheGameLogic->getFrame();
 #endif
 		m_lastHealingTimestamp = TheGameLogic->getFrame();
+
+		if (const Object *healer = TheGameLogic->findObjectByID(damageInfo->in.m_sourceID))
+			UAHelp_repaired(healer->getControllingPlayer(), obj, m_currentHealth - m_prevHealth);
 
 		// if our health has gone UP then do run the damage module callback
 		if( m_currentHealth > m_prevHealth )

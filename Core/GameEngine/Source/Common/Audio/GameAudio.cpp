@@ -63,6 +63,9 @@
 
 #include "GameClient/ControlBar.h"
 #include "GameClient/Drawable.h"
+#include "GameClient/UASelfTest.h"
+#include "GameClient/UAVoice.h"
+#include "GameClient/UAWeather.h"
 #include "GameClient/View.h"
 
 #include "GameLogic/GameLogic.h"
@@ -387,18 +390,39 @@ AudioHandle AudioManager::addAudioEvent(const AudioEventRTS *eventToAdd)
 		return AHSV_NoSound;
 	}
 
+	// UA build: every army speaks its own language
+	{
+		AudioEventRTS own;
+		if (UAVoice_own(eventToAdd, &own))
+		{
+			const AudioHandle handle = addAudioEvent(&own);
+			UAVoice_said(&own);
+			return handle;
+		}
+	}
+
 #ifdef INTENSIVE_AUDIO_DEBUG
 	DEBUG_LOG(("AUDIO (%d): Received addAudioEvent('%s')", TheGameLogic->getFrame(), eventToAdd->getEventName().str()));
 #endif
 	if (!eventToAdd->getAudioEventInfo()) {
 		getInfoForAudioEvent(eventToAdd);
 		if (!eventToAdd->getAudioEventInfo()) {
+			if (UASelfTest_on())		// UA: which sounds of ours are still missing, and how often they are asked for
+				fprintf(stderr, "[SELFTEST] SILENT %s\n", eventToAdd->getEventName().str());
 			DEBUG_CRASH(("No info for requested audio event '%s'", eventToAdd->getEventName().str()));
 			return AHSV_Error;
 		}
 	}
 
 	const AudioType soundType = eventToAdd->getAudioEventInfo()->m_soundType;
+
+	// UA: the self-test is silent, so it writes down which voice would be heard (before any muting or culling)
+	if (UASelfTest_on() && eventToAdd->getEventName().startsWith("UA_"))
+	{
+		AudioEventRTS picked = *eventToAdd;
+		picked.generateFilename();
+		fprintf(stderr, "[SELFTEST] VOICE %s -> %s\n", picked.getEventName().str(), picked.getFilename().str());
+	}
 
 	// Check if audio type is on
 	// TheSuperHackers @info Zero audio volume is not a fail condition, because music, speech and sounds
@@ -436,6 +460,9 @@ AudioHandle AudioManager::addAudioEvent(const AudioEventRTS *eventToAdd)
 	{
 		return AHSV_NotForLocal;
 	}
+
+	if (soundType == AT_SoundEffect)
+		UAWeather_farBattle(eventToAdd);
 
 	RefCountPtr<DynamicAudioEventRTS> audioEvent;
 	audioEvent.Assign_No_Add_Ref(newInstance(DynamicAudioEventRTS)(*eventToAdd));

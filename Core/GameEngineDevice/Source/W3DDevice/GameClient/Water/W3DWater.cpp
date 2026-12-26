@@ -71,6 +71,10 @@
 #include "W3DDevice/GameClient/W3DCustomScene.h"
 #include "W3DDevice/GameClient/UAWater.h"
 #include "W3DDevice/GameClient/UARain.h"
+#include "W3DDevice/GameClient/UARuts.h"
+#include "W3DDevice/GameClient/UAGround.h"
+#include "W3DDevice/GameClient/UASmoke.h"
+#include "W3DDevice/GameClient/UAEmbers.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "GameClient/UAWeather.h"
 #include "GameClient/View.h"
@@ -182,10 +186,7 @@ static Int getRiverVertexDiffuse(W3DShroud *shroud, Real x, Real y, Real shadeR,
 	if (!shroud)
 		return diffuse;
 
-	Int cellX = (Int)(x / shroud->getCellWidth());
-	Int cellY = (Int)(y / shroud->getCellHeight());
-	W3DShroudLevel level = shroud->getShroudLevel(cellX, cellY);
-	Real shroudScale = (Real)level / 255.0f;
+	Real shroudScale = shroud->getDrawnLevel(x, y) / 255.0f;		// UA build: as smooth as on the ground
 	return GameMakeColor(
 		(Int)(shadeR * shroudScale),
 		(Int)(shadeG * shroudScale),
@@ -838,6 +839,10 @@ void WaterRenderObjClass::ReleaseResources()
 {
 	UAWater_release();
 	UARain_release();
+	UARuts_release();
+	UAGround_release();
+	UASmoke_release();
+	UAEmbers_release();
 
 	REF_PTR_RELEASE(m_indexBuffer);
 
@@ -2069,6 +2074,9 @@ Matrix4x4 matProj, matView, matWW3D;
 //-------------------------------------------------------------------------------------------------
 /** Renders (draws) the water surface.*/
 //-------------------------------------------------------------------------------------------------
+/// UA build: the middle of the river (world x) at this y, or UAWATER_POND when water of this height does not flow (W3DDisplay.cpp)
+extern float uaRiverMiddle( float y, float z );
+
 /// UA build: what the water program has to know about this frame. FALSE: the old water is drawn.
 static Bool uaWaterLook(UAWaterLook *look)
 {
@@ -2093,25 +2101,18 @@ static Bool uaWaterLook(UAWaterLook *look)
 
 	const Coord3D eye = TheTacticalView->get3DCameraPosition();
 	look->eye[0] = eye.x; look->eye[1] = eye.y; look->eye[2] = eye.z;
-	UAWeather_look(&look->night, &look->rain);
-	Real light[3] = { TheGlobalData->m_terrainAmbient[0].red, TheGlobalData->m_terrainAmbient[0].green, TheGlobalData->m_terrainAmbient[0].blue };
-	for (Int i = 0; i < TheGlobalData->m_numGlobalLights; ++i)
-	{
-		const Real up = -TheGlobalData->m_terrainLightPos[i].z;
-		if (up <= 0.0f)
-			continue;
-		light[0] += up * TheGlobalData->m_terrainDiffuse[i].red;
-		light[1] += up * TheGlobalData->m_terrainDiffuse[i].green;
-		light[2] += up * TheGlobalData->m_terrainDiffuse[i].blue;
-	}
-	for (Int i = 0; i < 3; ++i)
-		look->light[i] = max(0.10f, min(1.25f, light[i]));
-	Vector3 sun(-TheGlobalData->m_terrainLightPos[0].x, -TheGlobalData->m_terrainLightPos[0].y, -TheGlobalData->m_terrainLightPos[0].z);
-	if (sun.Length() < 0.01f)
-		sun.Set(0.4f, 0.5f, 0.75f);
-	sun.Normalize();
-	look->sun[0] = sun.X; look->sun[1] = sun.Y; look->sun[2] = sun.Z;
-	look->seconds = (timeGetTime() % 3600000) / 1000.0f;
+	UAWeather_mood(&look->mood);
+	UASky_glitterFrom(look->mood, UAWeather_way(), look->glitter);
+	UASkyLook sky;
+	UASky_of(look->mood, &sky);
+	look->puffs = sky.puffs;
+	// wind and rain hurry it: time itself passes faster, for another speed would throw the ripples about
+	static UnsignedInt lastTime = 0;
+	static double seconds = 0.0;
+	const UnsignedInt now = timeGetTime();
+	seconds = fmod(seconds + min(now - lastTime, 200u) * 0.001 * (1.0 + 0.6 * look->mood.rain + 0.25 * look->mood.cloudy), 3600.0);
+	lastTime = now;
+	look->seconds = (Real)seconds;
 	return TRUE;
 }
 
@@ -2922,6 +2923,16 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	//Keep diffuse from lighting calculations but substitute custom alpha
 	diffuse |= m_settings[m_tod].waterDiffuse & 0xff000000;	//copy alpha/opacity from ini setting
 
+	// UA build: the river gets the same water as the ponds; its corners carry only the fog of war
+	UAWaterLook uaLook;
+	const Bool uaWater = uaWaterLook(&uaLook);
+	if (uaWater)
+	{
+		uaLook.corners = 1.0f;
+		shadeR = shadeG = shadeB = 255.0f;
+		diffuse = 0xffffffff;
+	}
+
 	Int innerNdx = pTrig->getRiverStart();
 	Int outerNdx = innerNdx+1;
 
@@ -2995,6 +3006,13 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 			vb->nx = 0;
 			vb->ny = 0;
 			vb->nz = 1.0f;
+			if (uaWater)
+			{
+				vb->u1 = vb->x;
+				vb->v1 = vb->y;
+				vb->u2 = vb->z;
+				vb->v2 = uaRiverMiddle(vb->y, vb->z);
+			}
 			vb++;
 
 			x=outerPt.x;
@@ -3016,6 +3034,13 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 			vb->nx = 0;
 			vb->ny = 0;
 			vb->nz = 1.0f;
+			if (uaWater)
+			{
+				vb->u1 = vb->x;
+				vb->v1 = vb->y;
+				vb->u2 = vb->z;
+				vb->v2 = uaRiverMiddle(vb->y, vb->z);
+			}
 			vb++;
 
 		}
@@ -3045,7 +3070,10 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	if (wireframeForDebug) {
 		DX8Wrapper::_Get_D3D_Device8()->SetRenderState(D3DRS_FILLMODE,D3DFILL_WIREFRAME);
 	}
+	const Bool uaOn = uaWater && UAWater_begin(uaLook);
 	Renderer::Draw_Triangles(	0,rectangleCount*2, 0,	(rectangleCount+1)*2);
+	if (uaOn)
+		UAWater_end();
 	if (wireframeForDebug) {
 		DX8Wrapper::_Get_D3D_Device8()->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
 	}
@@ -3063,6 +3091,8 @@ void WaterRenderObjClass::drawRiverWater(PolygonTrigger *pTrig)
 	DX8Wrapper::_Get_D3D_Device8()->SetPixelShader(0);
 	DX8Wrapper::Set_DX8_Render_State(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
 	ShaderClass::Invalidate();
+	if (uaOn)
+		Renderer::Invalidate_Cached_Render_States();
 
 
 }
@@ -3403,7 +3433,7 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 					vb->u1 = vertex.X;
 					vb->v1 = vertex.Y;
 					vb->u2 = vertex.Z;
-					vb->v2 = 0.0f;
+					vb->v2 = uaRiverMiddle(vb->y, vb->z);
 				}
 				vb->nx = 0;
 				vb->ny = 0;

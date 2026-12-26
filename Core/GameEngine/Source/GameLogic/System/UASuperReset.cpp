@@ -7,6 +7,7 @@
 #include "Common/PlayerList.h"
 #include "Common/SpecialPower.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/UALang.h"
 #include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
 #include "GameLogic/GameLogic.h"
@@ -70,7 +71,7 @@ void UASuperReset_give( Player *player )
 	if (have < MOST)
 		++have;
 	UnicodeString t;
-	t.format(L"%ls: \u043f\u0435\u0440\u0435\u0437\u0430\u0440\u044f\u0434\u043a\u0430 \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u0457!", player->getPlayerDisplayName().str());
+	t.format(UA_T(L"%ls: \u043f\u0435\u0440\u0435\u0437\u0430\u0440\u044f\u0434\u043a\u0430 \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u0457!", L"%ls: superweapon recharged!"), player->getPlayerDisplayName().str());
 	UAFeed_say(UAFEED_MONEY, TRUE, t);
 }
 
@@ -82,13 +83,13 @@ void UASuperReset_use( Player *player )
 	{
 		// nothing to charge: the prize is kept
 		if (player->isLocalPlayer())
-			UAFeed_say(UAFEED_BAD, FALSE, UnicodeString(L"\u041d\u0435\u043c\u0430\u0454 \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u0457, \u044f\u043a\u0430 \u043f\u0435\u0440\u0435\u0437\u0430\u0440\u044f\u0434\u0436\u0430\u0454\u0442\u044c\u0441\u044f"));
+			UAFeed_say(UAFEED_BAD, FALSE, UnicodeString(UA_T(L"\u041d\u0435\u043c\u0430\u0454 \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u0457, \u044f\u043a\u0430 \u043f\u0435\u0440\u0435\u0437\u0430\u0440\u044f\u0434\u0436\u0430\u0454\u0442\u044c\u0441\u044f", L"No superweapon is recharging")));
 		return;
 	}
 	--s_have[player->getPlayerIndex()];
 	const Int side = UAHud_side(player), mine = UAHud_side(ThePlayerList->getLocalPlayer());
 	UnicodeString t;
-	t.format(L"%ls: \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u044f \u0433\u043e\u0442\u043e\u0432\u0430 \u0434\u043e \u043f\u043e\u0441\u0442\u0440\u0456\u043b\u0443!", player->getPlayerDisplayName().str());
+	t.format(UA_T(L"%ls: \u0441\u0443\u043f\u0435\u0440\u0437\u0431\u0440\u043e\u044f \u0433\u043e\u0442\u043e\u0432\u0430 \u0434\u043e \u043f\u043e\u0441\u0442\u0440\u0456\u043b\u0443!", L"%ls: superweapon ready to fire!"), player->getPlayerDisplayName().str());
 	UAFeed_say(side == 0 || mine == 0 ? UAFEED_NOTE : side == mine ? UAFEED_GOOD : UAFEED_BAD, TRUE, t);
 	if (side == mine)
 		UAFeed_voice("UA_Rz_reset");

@@ -94,6 +94,9 @@
 #include "GameLogic/Module/OverchargeBehavior.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UAAlliance.h"
+#include "GameLogic/UACyber.h"
+#include "GameLogic/UATrade.h"
 
 #include "GameNetwork/NetworkInterface.h"
 
@@ -580,6 +583,9 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
 			}
 
 		}
+		UAAlliance_describe( commandButton, descrip );
+		UACyber_describe( commandButton, descrip );
+		UATrade_describe( commandButton, descrip );
 	}
 	else if(tooltipWin)
 	{

@@ -23,6 +23,7 @@
 #include "GameLogic/Pathfinder/PathfindConstants.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "WWMath/wwmath.h"
+#include <bit>
 
 /**
  * Constructor
@@ -482,11 +483,75 @@ Bool PathfindCell::removeObstacle( Object *obstacle )
 }
 
 #if RETAIL_COMPATIBLE_PATHFINDING
+// UA build: the open list of a long way holds thousands of cells, and looking for the right place from its head was most of
+// the work. This index knows the last cell of every cost, so the place is found at once, and it is the same place.
+// Whenever something is not as it should be, the list is searched from the head as before.
+namespace
+{
+struct OpenListIndex
+{
+	enum { MOST_COST = (1 << 20) - 1, WORDS = 256 };	// what costs more shares the last place
+	PathfindCellInfo *last[MOST_COST + 1];		// last cell of the list with this total cost, where the bit is set
+	UnsignedInt64 used[WORDS * 64];
+	UnsignedInt64 usedWords[WORDS];
+	UnsignedInt round;
+	UnsignedInt count;
+
+	void clear()
+	{
+		for (Int w = 0; w < WORDS; ++w)
+		{
+			for (UnsignedInt64 bits = usedWords[w]; bits; bits &= bits - 1)
+				used[w * 64 + std::countr_zero(bits)] = 0;
+			usedWords[w] = 0;
+		}
+		count = 0;
+		if (++round == 0)
+			round = 1;
+	}
+	void set(UnsignedInt cost, PathfindCellInfo *info)
+	{
+		last[cost] = info;
+		used[cost >> 6] |= 1ull << (cost & 63);
+		usedWords[cost >> 12] |= 1ull << ((cost >> 6) & 63);
+	}
+	void unset(UnsignedInt cost)
+	{
+		used[cost >> 6] &= ~(1ull << (cost & 63));
+		if (!used[cost >> 6])
+			usedWords[cost >> 12] &= ~(1ull << ((cost >> 6) & 63));
+	}
+	/// the last cell that costs this much or less, null when all cost more
+	PathfindCellInfo *before(UnsignedInt cost) const
+	{
+		const UnsignedInt word = cost >> 6;
+		if (const UnsignedInt64 bits = used[word] & (~0ull >> (63 - (cost & 63))))
+			return last[word * 64 + 63 - std::countl_zero(bits)];
+		UnsignedInt64 words = usedWords[word >> 6] & ((1ull << (word & 63)) - 1);
+		for (Int w = word >> 6; ; words = usedWords[w])
+		{
+			if (words)
+			{
+				const UnsignedInt found = w * 64 + 63 - std::countl_zero(words);
+				return last[found * 64 + 63 - std::countl_zero(used[found])];
+			}
+			if (--w < 0)
+				return nullptr;
+		}
+	}
+};
+OpenListIndex s_openIndex;
+
+inline UnsignedInt openKey(UnsignedInt cost) { return cost < OpenListIndex::MOST_COST ? cost : OpenListIndex::MOST_COST; }
+}
+
 // Retail compatible insertion sort
 void PathfindCell::forwardInsertionSortRetailCompatible(PathfindCellList& list)
 {
 	DEBUG_ASSERTCRASH(m_info, ("Has to have info."));
 	DEBUG_ASSERTCRASH(m_info->m_closed == FALSE && m_info->m_open == FALSE, ("Serious error - Invalid flags. jba"));
+
+	const Bool twice = m_info->m_open;
 
 	// mark the newCell as being on the open list
 	m_info->m_open = true;
@@ -497,6 +562,38 @@ void PathfindCell::forwardInsertionSortRetailCompatible(PathfindCellList& list)
 		list.m_head = this;
 		m_info->m_prevOpen = nullptr;
 		m_info->m_nextOpen = nullptr;
+
+		s_openIndex.clear();
+		s_openIndex.count = 1;
+		s_openIndex.set(openKey(m_info->m_totalCost), m_info);
+		m_info->m_openKey = openKey(m_info->m_totalCost);
+		m_info->m_openRound = s_openIndex.round;
+		list.m_indexed = true;
+		return;
+	}
+
+	// The original gives up looking after 5000 cells and puts the new one in the wrong place, so long ways went astray, and
+	// every step cost 5000 looks. All players have this engine, so the index is used however long the list is.
+	if (twice)
+		list.m_indexed = false;
+
+	if (list.m_indexed)
+	{
+		PathfindCellInfo *const before = s_openIndex.before(openKey(m_info->m_totalCost));
+		PathfindCellInfo *const after = before ? before->m_nextOpen : list.m_head->m_info;
+		m_info->m_prevOpen = before;
+		m_info->m_nextOpen = after;
+		if (after)
+			after->m_prevOpen = m_info;
+		if (before)
+			before->m_nextOpen = m_info;
+		else
+			list.m_head = this;
+
+		++s_openIndex.count;
+		s_openIndex.set(openKey(m_info->m_totalCost), m_info);
+		m_info->m_openKey = openKey(m_info->m_totalCost);
+		m_info->m_openRound = s_openIndex.round;
 		return;
 	}
 
@@ -644,6 +741,8 @@ void PathfindCell::putOnSortedOpenList( PathfindCellList &list )
 	}
 #endif
 
+	list.m_indexed = false;
+
 	// TheSuperHackers @performance Mauller 20/03/2026 Implement reverse insertion sorting.
 	// Long and complex paths often append PathfindCell's, with high total path costs, to the open list.
 	// Appending and reverse traversal allow faster insertion of these cells, reducing pathfinding overhead by 50 - 66%.
@@ -660,6 +759,25 @@ void PathfindCell::removeFromOpenList( PathfindCellList &list )
 {
 	DEBUG_ASSERTCRASH(m_info, ("Has to have info."));
 	DEBUG_ASSERTCRASH(m_info->m_closed==FALSE && m_info->m_open==TRUE, ("Serious error - Invalid flags. jba"));
+#if RETAIL_COMPATIBLE_PATHFINDING
+	if (list.m_indexed)
+	{
+		if (m_info->m_openRound != s_openIndex.round || !m_info->m_open)
+			list.m_indexed = false;		// left over from another search
+		else
+		{
+			const UnsignedInt key = m_info->m_openKey;
+			--s_openIndex.count;
+			if (s_openIndex.last[key] == m_info)
+			{
+				if (m_info->m_prevOpen && m_info->m_prevOpen->m_openKey == key)
+					s_openIndex.last[key] = m_info->m_prevOpen;
+				else
+					s_openIndex.unset(key);
+			}
+		}
+	}
+#endif
 	if (m_info->m_nextOpen)
 		m_info->m_nextOpen->m_prevOpen = m_info->m_prevOpen;
 	else {
@@ -681,6 +799,7 @@ void PathfindCell::removeFromOpenList( PathfindCellList &list )
 Int PathfindCell::releaseOpenList( PathfindCellList &list )
 {
 	Int count = 0;
+	list.m_indexed = false;
 	while (list.m_head) {
 		count++;
 		DEBUG_ASSERTCRASH(list.m_head->m_info, ("Has to have info."));

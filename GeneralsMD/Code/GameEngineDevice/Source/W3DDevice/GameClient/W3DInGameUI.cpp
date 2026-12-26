@@ -29,19 +29,23 @@
 
 #include <stdlib.h>
 
+#include "Common/UASpike.h"
 #include "Common/GlobalData.h"
 #include "Common/ThingTemplate.h"
 #include "Common/ThingFactory.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
+#include "GameClient/UASelfTest.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GadgetListBox.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GadgetSlider.h"
 #include "GameClient/ControlBar.h"
+#include "GameClient/UAGuide.h"
 #include "GameClient/UAHud.h"
+#include "GameClient/UAUnits.h"
 #include "GameClient/UAWeather.h"
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
@@ -391,8 +395,10 @@ void W3DInGameUI::reset()
 //-------------------------------------------------------------------------------------------------
 void W3DInGameUI::draw()
 {
+	UASpike part("interface: before the marks", 5.0);
 	TheDisplay->beginBatch();
 	preDraw();
+	part.next("interface: marks in the world", 5.0, nullptr);
 
 	// draw selection region if drag selecting
 	if( m_isDragSelecting )
@@ -434,14 +440,23 @@ void W3DInGameUI::draw()
 	if (!g_UT_startTiming)
 #endif
 
+	part.next("interface: weather", 5.0, nullptr);
 	UAWeather_drawWorld();
 
-	postDraw();
-
-	TheWindowManager->winRepaint();
-
-	postWindowDraw();
-	UAHud_drawLabels();
+	if (!UASelfTest_hudHidden)
+	{
+		part.next("interface: messages", 5.0, nullptr);
+		postDraw();
+		part.next("interface: windows", 5.0, nullptr);
+		TheWindowManager->winRepaint();
+		part.next("interface: over the windows", 5.0, nullptr);
+		postWindowDraw();
+		part.next("interface: labels", 5.0, nullptr);
+		UAUnits_draw();
+		UAHud_drawLabels();
+		UAGuide_draw();
+	}
+	part.next("interface: end", 5.0, nullptr);
 
 #ifdef EXTENDED_STATS
 	}

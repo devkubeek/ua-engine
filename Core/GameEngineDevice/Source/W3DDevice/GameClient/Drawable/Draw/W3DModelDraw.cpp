@@ -36,6 +36,7 @@
 
 #include <windows.h>
 
+#include "Common/UASpike.h"
 #include "Common/crc.h"
 #include "Common/CRCDebug.h"
 #include "Common/GameState.h"
@@ -52,11 +53,13 @@
 #include "GameClient/Shadow.h"
 #include "GameLogic/GameLogic.h"		// for real-time frame
 #include "GameLogic/Object.h"
+#include "GameLogic/Weapon.h"		// UA build: volley launcher
 #include "GameLogic/WeaponSet.h"
 #include "GameLogic/FPUControl.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/PhysicsUpdate.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
+#include "GameClient/UASkin.h"
 #include "W3DDevice/GameClient/Module/W3DModelDraw.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -65,6 +68,9 @@
 #include "W3DDevice/GameClient/W3DShadow.h"
 #include "W3DDevice/GameClient/W3DTerrainTracks.h"
 #include "W3DDevice/GameClient/WorldHeightMap.h"
+#include <algorithm>
+#include "WW3D2/mesh.h"
+#include "WW3D2/meshmdl.h"
 #include "WW3D2/hanim.h"
 #include "WW3D2/hlod.h"
 #include "WW3D2/rendobj.h"
@@ -1078,6 +1084,7 @@ void W3DModelDrawModuleData::validateStuffForTimeAndWeather(const Drawable* draw
 		return;
 
 	m_validated |= mode;
+	UASpike spike("late: animations and bones of a new thing", 4.0);
 
 	ModelConditionVector::iterator c_it = m_conditionStates.begin();
 	for (; c_it != m_conditionStates.end(); ++c_it)
@@ -1213,6 +1220,8 @@ void W3DModelDrawModuleData::buildFieldParse(MultiIniFieldParse& p)
 		{ "ParticlesAttachedToAnimatedBones",	INI::parseBool, nullptr, offsetof(W3DModelDrawModuleData, m_particlesAttachedToAnimatedBones) },
 		{ "MinLODRequired",		INI::parseStaticGameLODLevel,	nullptr,	offsetof(W3DModelDrawModuleData, m_minLODRequired) },
 		{ "ProjectileBoneFeedbackEnabledSlots", INI::parseBitString32, TheWeaponSlotTypeNames, offsetof(W3DModelDrawModuleData, m_projectileBoneFeedbackEnabledSlots) },
+		{ "VolleyLauncher", INI::parseBool, nullptr, offsetof(W3DModelDrawModuleData, m_uaVolleyLauncher) },	// UA build
+		{ "VolleyReloadPitch", INI::parseAngleReal, nullptr, offsetof(W3DModelDrawModuleData, m_uaReloadPitch) },
 		{ "DefaultConditionState", W3DModelDrawModuleData::parseConditionState, (void*)PARSE_DEFAULT, 0 },
 		{ "ConditionState", W3DModelDrawModuleData::parseConditionState, (void*)PARSE_NORMAL, 0 },
 		{ "AliasConditionState", W3DModelDrawModuleData::parseConditionState, (void*)PARSE_ALIAS, 0 },
@@ -1763,6 +1772,7 @@ W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawMod
 			  m_hexColor = obj->getNightIndicatorColor();
 		  else
 			  m_hexColor = obj->getIndicatorColor();
+		  m_hexColor = UASkin_color(m_hexColor, UASkin_of(obj));	// UA build: the look of the army
 	  }
 
     // THE VAST MAJORITY OF THESE SHOULD BE TRUE
@@ -1796,6 +1806,7 @@ W3DModelDraw::~W3DModelDraw()
 	}
 
 	uaDropCage();
+	uaDropJammer();
 	nukeCurrentRender(nullptr);
 }
 
@@ -1822,6 +1833,8 @@ void W3DModelDraw::uaUpdateCage()
 			bone = m_renderObject->Get_Bone_Index("TURRET");
 		if (bone == 0)
 			bone = m_renderObject->Get_Bone_Index("TURRET01");
+		if (m_renderObject->Get_Bone_Index("POST01") != 0)	// a pickup: its turret is a man at a gun, the roof would go through him
+			bone = 0;
 	}
 	if (!m_renderObject || !obj || !obj->uaHasCage() || obj->isEffectivelyDead() || bone == 0)
 	{
@@ -1851,6 +1864,132 @@ void W3DModelDraw::uaUpdateCage()
 	m_uaCage->Set_Hidden(getDrawable()->isDrawableEffectivelyHidden() || m_fullyObscuredByShroud);
 }
 
+// UA build: the jammer from the shop (UAJammer.cpp) stands at the back of the turret, or of the hull without one -------------------
+void W3DModelDraw::uaDropJammer()
+{
+	if (!m_uaJammer)
+		return;
+	if (W3DDisplay::m_3DScene)
+		W3DDisplay::m_3DScene->Remove_Render_Object(m_uaJammer);
+	REF_PTR_RELEASE(m_uaJammer);
+}
+
+void W3DModelDraw::uaUpdateJammer()
+{
+	const Object *obj = getDrawable()->getObject();
+	if (!m_renderObject || !m_curState || !obj || !obj->uaHasJammer() || obj->isEffectivelyDead())
+	{
+		uaDropJammer();
+		return;
+	}
+	const Real radius = obj->getGeometryInfo().getMajorRadius();
+	if (!m_uaJammer)
+	{
+		const Real size = min(1.2f, max(0.7f, radius / 15.0f));
+		// painted like the machines of its army: UA_J_<side> (tools/jammer/jammer.py), else the plain olive one
+		char name[16];
+		snprintf(name, sizeof(name), "UA_J_%s", obj->getTemplate()->getDefaultOwningSide().str());
+		m_uaJammer = W3DDisplay::m_assetManager->Create_Render_Obj(name, size, 0);
+		if (!m_uaJammer)
+			m_uaJammer = W3DDisplay::m_assetManager->Create_Render_Obj("UA_TankJammer", size, 0);
+		if (!m_uaJammer)
+			return;
+		m_uaJammer->Set_Collision_Type(0);
+		if (W3DDisplay::m_3DScene)
+			W3DDisplay::m_3DScene->Add_Render_Object(m_uaJammer);
+		m_uaJammer->Set_User_Data(getDrawable()->getDrawableInfo());
+		m_uaJammerUnder = nullptr;
+	}
+	Int bone = 0;
+	const NameKeyType key = m_curState->m_turrets[0].m_turretAngleNameKey;
+	if (key != NAMEKEY_INVALID)
+		bone = m_renderObject->Get_Bone_Index(KEYNAME(key).str());
+	if (bone == 0)
+		bone = m_renderObject->Get_Bone_Index("TURRET");
+	if (bone == 0)
+		bone = m_renderObject->Get_Bone_Index("TURRET01");
+	if (m_renderObject->Get_Bone_Index("POST01") != 0)	// a pickup: its turret is a man at a gun
+		bone = 0;
+	const Matrix3D& body = m_renderObject->Get_Transform();
+	const Matrix3D& on = bone != 0 ? m_renderObject->Get_Bone_Transform(bone) : body;
+	const Vector3 up = body.Get_Z_Vector();
+	const Vector3 place = on.Get_Translation() - on.Get_X_Vector() * (radius * 0.3f);
+	// how high the roof is at that place: looked up in the triangles once, again when the model or the cage changes.
+	// On a machine with a bought cage it stands on top of the cage (its slats have gaps, so no triangles there: the box of it).
+	if (m_uaJammerUnder != m_renderObject || m_uaJammerCage != (m_uaCage != nullptr))
+	{
+		m_uaJammerUnder = m_renderObject;
+		m_uaJammerCage = m_uaCage != nullptr;
+		m_uaJammerUp = uaRoofAt(place - body.Get_Translation(), radius * 0.18f, obj->getGeometryInfo().getMaxHeightAbovePosition());
+		if (m_uaCage)
+		{
+			const AABoxClass box = m_uaCage->Get_Bounding_Box();
+			m_uaJammerUp = max(m_uaJammerUp, box.Center.Z + box.Extent.Z - body.Get_Translation().Z);
+		}
+	}
+	const Real have = Vector3::Dot_Product(place - body.Get_Translation(), up);
+	Matrix3D at = on;
+	at.Set_Translation(place + up * (m_uaJammerUp - have));
+	m_uaJammer->Set_Transform(at);
+	m_uaJammer->Set_Hidden(getDrawable()->isDrawableEffectivelyHidden() || m_fullyObscuredByShroud);
+}
+
+/// height above the origin of the machine of the surface around this place (offset in the world from that origin). Meshes are
+/// walked by hand: Cast_Ray passes through models without collision bits, and ours have none.
+Real W3DModelDraw::uaRoofAt( const Vector3& offset, Real spread, Real otherwise ) const
+{
+	const Matrix3D& body = m_renderObject->Get_Transform();
+	const Vector3 bx = body.Get_X_Vector(), by = body.Get_Y_Vector(), bz = body.Get_Z_Vector(), origin = body.Get_Translation();
+	const Real cx = Vector3::Dot_Product(offset, bx), cy = Vector3::Dot_Product(offset, by);
+	const Real px[5] = { cx, cx + spread, cx - spread, cx, cx }, py[5] = { cy, cy, cy, cy + spread, cy - spread };
+	Real high[5] = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
+	RenderObjClass *root = m_renderObject;
+	{
+		const Int parts = root->Get_Num_Sub_Objects();
+		for (Int k = 0; k < max(parts, 1); ++k)
+		{
+			RenderObjClass *part = parts > 0 ? root->Get_Sub_Object(k) : root;
+			if (!part)
+				continue;
+			if (part->Class_ID() == RenderObjClass::CLASSID_MESH && part->Is_Not_Hidden_At_All())
+			{
+				MeshClass *mesh = static_cast<MeshClass *>(part);
+				MeshModelClass *model = mesh->Peek_Model();
+				const Vector3 *verts = model->Get_Vertex_Array();
+				const TriIndex *tris = model->Get_Polygon_Array();
+				const Matrix3D& world = mesh->Get_Transform();
+				for (Int t = 0; t < model->Get_Polygon_Count(); ++t)
+				{
+					Vector3 v[3];
+					for (Int c = 0; c < 3; ++c)
+					{
+						Vector3 w;
+						Matrix3D::Transform_Vector(world, verts[tris[t][c]], &w);
+						w -= origin;
+						v[c].Set(Vector3::Dot_Product(w, bx), Vector3::Dot_Product(w, by), Vector3::Dot_Product(w, bz));
+					}
+					const Real area = (v[1].X - v[0].X) * (v[2].Y - v[0].Y) - (v[2].X - v[0].X) * (v[1].Y - v[0].Y);
+					if (fabs(area) < 0.001f)
+						continue;
+					for (Int n = 0; n < 5; ++n)
+					{
+						const Real a = ((v[1].X - px[n]) * (v[2].Y - py[n]) - (v[2].X - px[n]) * (v[1].Y - py[n])) / area;
+						const Real b = ((v[2].X - px[n]) * (v[0].Y - py[n]) - (v[0].X - px[n]) * (v[2].Y - py[n])) / area;
+						const Real c = 1.0f - a - b;
+						if (a >= 0.0f && b >= 0.0f && c >= 0.0f)
+							high[n] = max(high[n], a * v[0].Z + b * v[1].Z + c * v[2].Z);
+					}
+				}
+			}
+			if (parts > 0)
+				part->Release_Ref();
+		}
+	}
+	// the second highest of the five: one point on an aerial or a hatch does not lift the box into the air
+	std::sort(high, high + 5);
+	return high[3] > 0.0f ? high[3] : high[4] > 0.0f ? high[4] : otherwise;
+}
+
 //-------------------------------------------------------------------------------------------------
 void W3DModelDraw::doStartOrStopParticleSys()
 {
@@ -1878,6 +2017,8 @@ void W3DModelDraw::setHidden(Bool hidden)
 		m_renderObject->Set_Hidden(hidden);
 	if (m_uaCage)
 		m_uaCage->Set_Hidden(hidden);
+	if (m_uaJammer)
+		m_uaJammer->Set_Hidden(hidden);
 
 	if (m_shadow)
 		m_shadow->enableShadowRender(!hidden);
@@ -2331,6 +2472,7 @@ void W3DModelDraw::doDrawModule(const Matrix3D* transformMtx)
   updateHeadlightDynamicLight();
   updateAirGroundIndicator();
   uaUpdateCage();
+  uaUpdateJammer();
 
 }
 
@@ -2623,6 +2765,57 @@ void W3DModelDraw::stopClientParticleSystems()
 }
 
 //-------------------------------------------------------------------------------------------------
+// UA build: picture of a volley launcher, whose tubes serve all weapons with ProjectileBoneFeedbackEnabledSlots.
+// Shows as many covers as the emptiest of them has rockets (new ones come one by one during the reload) and returns
+// how far the launcher lies in its reload position, 0..1. Reads the game logic, never changes it.
+static Real uaSmooth( Real lo, Real hi, Real x )
+{
+	const Real t = min(1.0f, max(0.0f, (x - lo) / (hi - lo)));
+	return t * t * (3.0f - 2.0f * t);
+}
+
+Real W3DModelDraw::uaUpdateVolley()
+{
+	const Object *obj = getDrawable()->getObject();
+	if (!obj || !m_renderObject)
+		return 0.0f;
+
+	Real lying = 0.0f;
+	Int tubes = 0;
+	Int left = 0;
+	WeaponSlotType shownSlot = PRIMARY_WEAPON;
+	for (Int slot = 0; slot < WEAPONSLOT_COUNT; ++slot)
+	{
+		if ((getW3DModelDrawModuleData()->m_projectileBoneFeedbackEnabledSlots & (1 << slot)) == 0)
+			continue;
+		const Weapon *w = obj->getWeaponInWeaponSlot((WeaponSlotType)slot);
+		if (!w || w->getClipSize() <= 0)
+			continue;
+
+		Int here = w->getRemainingAmmo();
+		if (w->getStatus() == RELOADING_CLIP)
+		{
+			const Real done = w->getPercentReadyToFire();
+			here = REAL_TO_INT_FLOOR(max(0.0f, done - 0.25f) / 0.6f * w->getClipSize());
+			lying = max(lying, uaSmooth(0.08f, 0.25f, done) * (1.0f - uaSmooth(0.84f, 1.0f, done)));
+		}
+		here = min(here, w->getClipSize());
+		if (tubes == 0 || here < left)
+		{
+			tubes = w->getClipSize();
+			left = here;
+			shownSlot = (WeaponSlotType)slot;
+		}
+	}
+	if (tubes > 0 && tubes * 100 + left != m_uaTubesShown)		// more tubes after an upgrade
+	{
+		m_uaTubesShown = tubes * 100 + left;
+		doHideShowProjectileObjects(left, tubes, shownSlot);
+	}
+	return lying;
+}
+
+//-------------------------------------------------------------------------------------------------
 /*
 	DANGER WARNING READ ME
 	DANGER WARNING READ ME
@@ -2655,6 +2848,10 @@ void W3DModelDraw::handleClientTurretPositioning()
 				const AIUpdateInterface* ai = obj->getAIUpdateInterface();
 				if (ai)
 					ai->getTurretRotAndPitch((WhichTurretType)tslot, &turretAngle, &turretPitch);
+			}
+			if (getW3DModelDrawModuleData()->m_uaVolleyLauncher)		// UA build
+			{
+				turretPitch += (getW3DModelDrawModuleData()->m_uaReloadPitch - turretPitch) * uaUpdateVolley();
 			}
 
 			// do turret, if any
@@ -3037,6 +3234,7 @@ void W3DModelDraw::nukeCurrentRender(Matrix3D* xform)
 			W3DDisplay::m_3DScene->Remove_Render_Object(m_renderObject);
 		REF_PTR_RELEASE(m_renderObject);
 		m_renderObject = nullptr;
+		m_uaTubesShown = -1;	// UA build
 	}
 	else
 	{
@@ -3535,6 +3733,7 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 		}
 		else
 		{
+			m_uaTubesShown = -1;	// UA build
 			m_renderObject = W3DDisplay::m_assetManager->Create_Render_Obj(newState->m_modelName.str(), draw->getScale(), m_hexColor);
 			DEBUG_ASSERTCRASH(m_renderObject, ("*** ASSET ERROR: Model %s not found!",newState->m_modelName.str()));
 		}
@@ -3718,12 +3917,17 @@ void W3DModelDraw::setSelectable(Bool selectable)
 //-------------------------------------------------------------------------------------------------
 void W3DModelDraw::replaceIndicatorColor(Color color)
 {
+	const Int uaLook = getDrawable() ? UASkin_of(getDrawable()->getObject()) : 0;	// UA build: a paint also covers the parts that keep their colour
 	if (!getW3DModelDrawModuleData()->m_okToChangeModelColor)
-		return;
+	{
+		if (UASkin_inColor(m_hexColor) == uaLook)
+			return;
+		color = m_hexColor;
+	}
 
 	if (getRenderObject())
 	{
-		Int newColor = (color == 0) ? 0 : (color | 0xFF000000);
+		Int newColor = (color == 0) ? 0 : UASkin_color(color | 0xFF000000, uaLook);
 		if (newColor != m_hexColor)
 		{
 			m_hexColor = newColor;
@@ -4447,6 +4651,9 @@ void W3DModelDraw::updateProjectileClipStatus( UnsignedInt shotsRemaining, Unsig
 {
 	if ((getW3DModelDrawModuleData()->m_projectileBoneFeedbackEnabledSlots & (1 << slot)) == 0)
 		return; // Only if specified.
+
+	if (getW3DModelDrawModuleData()->m_uaVolleyLauncher)
+		return;	// UA build: uaUpdateVolley() does it, also while nothing is attacked
 
 	doHideShowProjectileObjects( shotsRemaining, maxShots, slot );// Means effectively, show m of n.
 }

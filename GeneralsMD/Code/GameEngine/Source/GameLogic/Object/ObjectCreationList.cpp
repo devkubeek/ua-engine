@@ -960,6 +960,19 @@ protected:
 			}
 		}
 
+		// RUBIZH: a wreck looks like the machine that died. An upgrade may change the model (ZTZ-96A to ZTZ-99A), so the wreck
+		// takes over the signs of the upgrade and its own model states choose. Only the picture, nothing of the match.
+		if (sourceObj && obj->isKindOf(KINDOF_HULK) && obj->getDrawable() && sourceObj->getDrawable())
+		{
+			const ModelConditionFlags& was = sourceObj->getDrawable()->getModelConditionFlags();
+			static const ModelConditionFlagType signs[] = { MODELCONDITION_WEAPONSET_PLAYER_UPGRADE, MODELCONDITION_USER_1, MODELCONDITION_USER_2 };
+			for (ModelConditionFlagType sign : signs)
+			{
+				if (was.test(sign))
+					obj->getDrawable()->setModelConditionState(sign);
+			}
+		}
+
 		Coord3D offset = m_offset;
 		if (mtx)
 			adjustVector(&offset, mtx);

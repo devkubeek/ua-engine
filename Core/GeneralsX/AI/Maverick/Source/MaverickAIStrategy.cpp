@@ -19,6 +19,8 @@
 // GeneralsX @refactor fbraz3 17/12/2026 Modular Maverick AI Strategy extracted from AIPlayer/AISkirmishPlayer
 
 #include "PreRTS.h"
+
+#include "Common/UASpike.h"
 #include "Common/ActionManager.h"
 #include "Common/BuildAssistant.h"
 #include "Common/GameMemory.h"
@@ -37,6 +39,7 @@
 #include "Common/WellKnownKeys.h"
 #include "Common/Xfer.h"
 #include "GameClient/ControlBar.h"
+#include "GameClient/UALang.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/TerrainVisual.h"
 #include "GameLogic/AI.h"
@@ -236,7 +239,11 @@ void MaverickAIStrategy::onUpdate( AIPlayer &aiPlayer )
 	if( UAOtaman::update( aiPlayer, m_capturerID ) )
 	{
 		if( aiPlayer.m_player->isPlayableSide() && ( !m_influence.isBuilt() || TheGameLogic->getFrame() - m_influence.getBuiltFrame() >= (UnsignedInt)(3 * LOGICFRAMES_PER_SECOND) ) )
+		{
+			UASpike spike( "maverick: influence", 3.0 );
 			rebuildInfluence( aiPlayer );
+		}
+		UASpike spike( "maverick: capture", 3.0 );
 		doCapture( aiPlayer );
 		return;
 	}
@@ -3570,8 +3577,8 @@ const AIStrategyDescriptor &getMaverickDescriptor()
 	static const AIStrategyDescriptor kDescriptor = {
 		AIStrategyType::Maverick,
 		"maverick",
-		L"\u041e\u0442\u0430\u043c\u0430\u043d",	// UA build: Otaman
-		L"\u041e\u0442\u0430\u043c\u0430\u043d",
+		UA_T(L"\u041e\u0442\u0430\u043c\u0430\u043d", L"Otaman"),	// UA build: Otaman
+		UA_T(L"\u041e\u0442\u0430\u043c\u0430\u043d", L"Otaman"),
 		SLOT_MAVERICK_AI,
 		'X',
 		TRUE,

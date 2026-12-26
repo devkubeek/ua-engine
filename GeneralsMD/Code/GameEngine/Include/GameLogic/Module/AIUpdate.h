@@ -594,6 +594,9 @@ public:
 	// while the move is the original command source.  John A.
 	void friend_setLastCommandSource( CommandSourceType source ) {m_lastCommandSource = source;}
 
+	Object *uaObject() const { return const_cast<Object *>(getObject()); }		///< UA build: for UADrive.cpp
+	TurretAI *uaTurret( WhichTurretType tur ) const { return m_turretAI[tur]; }	///< UA build: for UADrive.cpp
+	Bool uaOpensFire() const { return (getAIUpdateModuleData()->m_autoAcquireEnemiesWhenIdle & AAS_Idle) != 0; }	///< UA build: takes targets by itself
 	Bool canAutoAcquire() const { return getAIUpdateModuleData()->m_autoAcquireEnemiesWhenIdle; }
 
   Bool canAutoAcquireWhileStealthed() const ;

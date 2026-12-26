@@ -44,6 +44,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameClient/Keyboard.h"
 #include "GameClient/Mouse.h"
+#include "GameClient/UAHud.h"
 #include "GameClient/GlobalLanguage.h"
 
 #include "GameLogic/GameLogic.h"
@@ -1190,6 +1191,27 @@ void Mouse::drawTooltip()
 		{
 			//yPos = m_maxY - height;
 			yPos -= /*40 +*/ height;
+		}
+
+		// UA build: in the look of the bar, with room round the words, and above the pointer so that it covers no keys
+		if( UAHud_on() )
+		{
+			const Int pad = max( 6, REAL_TO_INT( 9.0f * UAHud_barScale() ) );
+			const Int w = width + 2 * pad, h = height + 2 * pad;
+			const Int x = max( 0, min( m_currMouse.pos.x + pad, (Int)m_maxX - w ) );
+			Int y = m_currMouse.pos.y - h - pad;
+			if( y < 0 )
+				y = m_currMouse.pos.y + 3 * pad;
+			TheDisplay->drawFillRect( x, y, w, h, GameMakeColor( 12, 14, 13, 240 ) );
+			TheDisplay->drawOpenRect( x, y, w, h, 1.0f, GameMakeColor( 150, 122, 58, 255 ) );
+			IRegion2D all;
+			all.lo.x = x;
+			all.lo.y = y;
+			all.hi.x = x + w;
+			all.hi.y = y + h;
+			m_tooltipDisplayString->setClipRegion( &all );
+			m_tooltipDisplayString->draw( x + pad, y + pad, GameMakeColor( m_tooltipTextColor.red, m_tooltipTextColor.green, m_tooltipTextColor.blue, 255 ), GameMakeColor( 0, 0, 0, 200 ) );
+			return;
 		}
 
 		Int boxWidth = (m_tooltipAnimateBackground)?(min(width, m_highlightPos)):width;

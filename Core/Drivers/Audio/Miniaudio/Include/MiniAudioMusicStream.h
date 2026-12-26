@@ -22,7 +22,7 @@ class MiniAudioMusicStream
 public:
 	~MiniAudioMusicStream();
 	// Takes ownership of a reader with its own cursor, including on failure.
-	bool open(File *file);
+	bool open(File *file, double skipSeconds = 0.0);	// UA build: leaves out the beginning, once
 	void stop();
 	bool finished() const { return !m_thread.joinable() || m_finished.load(); }
 	ma_data_source *source() { return &m_ring; }
@@ -36,6 +36,7 @@ private:
 	ma_pcm_rb m_ring{};
 	bool m_ringInitialized = false;
 	bool m_wroteFrames = false;
+	int m_skipFrames = 0;
 	std::thread m_thread;
 	std::atomic<bool> m_stop{false};
 	std::atomic<bool> m_failed{false};

@@ -54,6 +54,7 @@
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UAShop.h"
 
 
 // PUBLIC /////////////////////////////////////////////////////////////////////////////////////////
@@ -267,6 +268,10 @@ Bool ProductionUpdate::queueUpgrade( const UpgradeTemplate *upgrade )
 
 	// get the player
 	Player *player = getObject()->getControllingPlayer();
+
+	// UA build: on Rubizh the shop sells it, a bot that asks a building buys it there
+	if (UAShop_hides( upgrade ))
+		return player->getPlayerType() == PLAYER_COMPUTER && UAShop_buy( player, upgrade );
 
 	// sanity check to make sure we can build this upgrade
 	if( upgrade->getUpgradeType() == UPGRADE_TYPE_PLAYER &&

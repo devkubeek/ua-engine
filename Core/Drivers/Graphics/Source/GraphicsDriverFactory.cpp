@@ -425,6 +425,11 @@ bool canSubmitFrame()
 	return true;
 }
 
+int warmPipelines(const char *recipeFile, const char *seed, uint32_t maxMs)
+{
+	return s_activeDriver && s_activeDriver->warmPipelines ? s_activeDriver->warmPipelines(recipeFile, seed, maxMs) : 0;
+}
+
 const char *getActiveGraphicsDriverName()
 {
 	if (s_activeDriver) {

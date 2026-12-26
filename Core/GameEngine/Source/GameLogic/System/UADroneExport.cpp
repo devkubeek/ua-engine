@@ -1,4 +1,4 @@
-// UA build: «Експорт дронів». The base income is AutoDepositUpdate in the INI ($40 every 12 s = $200 a minute).
+// UA build: «Завод дронів». The base income is AutoDepositUpdate in the INI ($60 every 12 s = $300 a minute).
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
@@ -18,7 +18,7 @@ namespace
 {
 	const char *BUILDING = "Ukraine_NewsTent";
 	struct Kind { const char *upgrade; Int boost; };
-	const Kind KINDS[] = { { "Upgrade_UADronesFPV", 30 }, { "Upgrade_UADronesNight", 50 }, { "Upgrade_UADronesFar", 80 } };	///< one after another
+	const Kind KINDS[] = { { "Upgrade_UADronesFPV", 45 }, { "Upgrade_UADronesNight", 70 }, { "Upgrade_UADronesFar", 110 } };	///< one after another
 	const Int SPARE = 1500;			///< what a bot keeps for its army
 }
 
@@ -36,6 +36,15 @@ Int UADroneExport_boost( const Object *obj )
 	return sum;
 }
 
+Bool UADroneExport_waits( const Object *obj )
+{
+	if (!obj || obj->getTemplate()->getName() != BUILDING)
+		return FALSE;
+	const ProductionUpdateInterface *shop = const_cast<Object *>(obj)->getProductionUpdateInterface();
+	const ProductionEntry *work = shop ? shop->firstProduction() : nullptr;
+	return work && work->getProductionType() == PRODUCTION_UNIT;		// upgrades of the export itself do not stop it
+}
+
 void UADroneExport_logicUpdate()
 {
 	const UnsignedInt LOOK = 5 * LOGICFRAMES_PER_SECOND;
@@ -47,7 +56,11 @@ void UADroneExport_logicUpdate()
 			continue;
 		Player *p = obj->getControllingPlayer();
 		ProductionUpdateInterface *shop = obj->getProductionUpdateInterface();
-		if (!p || p->getPlayerType() != PLAYER_COMPUTER || !shop || shop->firstProduction())
+		if (!p || p->getPlayerType() != PLAYER_COMPUTER)
+			continue;
+		if (p->uaGetAI())
+			UAOtaman::robots(*p->uaGetAI(), obj);
+		if (!shop || shop->firstProduction())
 			continue;
 		for (const Kind& k : KINDS)
 		{

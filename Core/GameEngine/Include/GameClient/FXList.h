@@ -138,6 +138,8 @@ public:
 		m_nuggets.push_back(fxn);
 	}
 
+	static Bool s_uaSeen;		///< UA build: TRUE = effects at a place are shown in the fog of war too
+
 	/// inline convenience method to avoid having to check for null.
 	inline static void doFXPos(const FXList* fx, const Coord3D *primary, const Matrix3D* primaryMtx = nullptr, const Real primarySpeed = 0.0f, const Coord3D *secondary = nullptr, const Real overrideRadius = 0.0f)
 	{

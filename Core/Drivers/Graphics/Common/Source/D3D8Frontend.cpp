@@ -30,6 +30,8 @@
 #include "GraphicsDriver/Common/D3D8ShaderIR.h"
 #include "GraphicsDriver/Common/D3D8VertexLayout.h"
 
+#include "../../../../GameEngine/Include/Common/UASpike.h"
+
 #include <d3d8.h>
 
 #include <algorithm>
@@ -92,9 +94,10 @@ D3DMATRIX multiplyMatrices(const D3DMATRIX &a, const D3DMATRIX &b)
 	D3DMATRIX result = {};
 	for (int row = 0; row < 4; ++row)
 	{
-		for (int column = 0; column < 4; ++column)
+		// a whole row at a time: the same sums, and the compiler makes four of them at once
+		for (int index = 0; index < 4; ++index)
 		{
-			for (int index = 0; index < 4; ++index)
+			for (int column = 0; column < 4; ++column)
 			{
 				result.m[row][column] += a.m[row][index] * b.m[index][column];
 			}
@@ -571,8 +574,6 @@ private:
 	RHI::GfxPipelineState buildPipelineState(D3DPRIMITIVETYPE type, bool preserveStripTopology) const;
 	RHI::GfxDrawBindings buildDrawBindings() const;
 	RHI::GfxSamplerState buildSamplerState(UINT stage) const;
-	const RHI::GfxVertexUniforms &getVertexUniforms() const;
-	RHI::GfxVertexUniforms buildVertexUniforms() const;
 	bool canUseGpuFixedFunctionDraw(D3DPRIMITIVETYPE type) const;
 	bool ensureDynamicScratchBuffer(RHI::BufferHandle &handle, size_t &capacity, RHI::GfxBufferType type, size_t requiredBytes);
 	RHI::BufferHandle ensureFanIndexBuffer(uint32_t primitiveCount);
@@ -669,9 +670,27 @@ private:
 	size_t m_upIndexBufferSize = 0;
 	RHI::BufferHandle m_fanIndexBuffer = RHI::kInvalidBuffer;
 	uint32_t m_fanIndexPrimCapacity = 0;
-	mutable RHI::GfxVertexUniforms m_cachedVertexUniforms;
-	mutable bool m_vertexUniformsDirty = true;
-	mutable uint32_t m_vertexUniformVersion = 1u;
+	// UA build: a picture has thousands of drawing calls and one differs from the next in little. The description of a call stays,
+	// and only what was really set to another value since the last one is worked out again. [0]: fixed function, [1]: vertex shader
+	enum : uint32_t
+	{
+		VU_WORLD = 1u, VU_CAMERA = 2u, VU_TEXTURE = 4u, VU_VIEWPORT = 8u, VU_MATERIAL = 16u, VU_STATES = 32u, VU_CLIP = 64u,
+		VU_LIGHTS = 0xff00u, VU_ALL = 0xffffu
+	};
+	void everythingChanged();
+	static uint32_t uniformsOfTransform(DWORD state);
+	void updateVertexUniforms(RHI::GfxVertexUniforms &uniforms);
+	void updateDrawDesc(uint32_t which, D3DPRIMITIVETYPE type);
+	std::array<RHI::GfxGpuDrawDesc, 2> m_draw;
+	std::array<bool, 2> m_pipelineDirty = { true, true };
+	std::array<bool, 2> m_bindingsDirty = { true, true };
+	std::array<D3DPRIMITIVETYPE, 2> m_drawType = { D3DPT_TRIANGLELIST, D3DPT_TRIANGLELIST };
+	uint32_t m_uniformsDirty = VU_ALL;
+	uint32_t m_uniformsVersion = 1u;
+	uint32_t m_bindingsVersion = 1u;
+	uint32_t m_vsConstantsVersion = 1u;
+	DWORD m_layoutFvf = 0;
+	UINT m_layoutStride = 0;
 };
 
 class D3D8Direct3D final : public IDirect3D8
@@ -1078,7 +1097,7 @@ HRESULT D3D8Device::Reset(D3DPRESENT_PARAMETERS *parameters)
 	m_backBuffer = new D3D8Surface(this, m_parameters.BackBufferWidth, m_parameters.BackBufferHeight, m_parameters.BackBufferFormat, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, false, msaaType);
 	m_depthSurface = new D3D8Surface(this, m_parameters.BackBufferWidth, m_parameters.BackBufferHeight, m_parameters.AutoDepthStencilFormat, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, false, msaaType);
 	m_viewport = { 0, 0, m_parameters.BackBufferWidth, m_parameters.BackBufferHeight, 0.0f, 1.0f };
-	m_vertexUniformsDirty = true;
+	everythingChanged();
 	return D3D_OK;
 }
 
@@ -1401,7 +1420,7 @@ HRESULT D3D8Device::SetRenderTarget(IDirect3DSurface8 *renderTarget, IDirect3DSu
 	if (activeColor)
 	{
 		m_viewport = { 0u, 0u, activeColor->width(), activeColor->height(), 0.0f, 1.0f };
-		m_vertexUniformsDirty = true;
+		m_uniformsDirty |= VU_VIEWPORT;
 	}
 	return D3D_OK;
 }
@@ -1539,8 +1558,12 @@ HRESULT D3D8Device::SetTransform(D3DTRANSFORMSTATETYPE state, const D3DMATRIX *m
 		m_recordedStateBlock.transforms[state] = *matrix;
 		return D3D_OK;
 	}
-	m_transforms[state] = *matrix;
-	m_vertexUniformsDirty = true;
+	D3DMATRIX &kept = m_transforms.try_emplace(state, makeIdentityMatrix()).first->second;
+	if (std::memcmp(&kept, matrix, sizeof(kept)) != 0)
+	{
+		kept = *matrix;
+		m_uniformsDirty |= uniformsOfTransform(state);
+	}
 	return D3D_OK;
 }
 
@@ -1565,7 +1588,7 @@ HRESULT D3D8Device::MultiplyTransform(D3DTRANSFORMSTATETYPE state, const D3DMATR
 	GetTransform(state, &current);
 	// D3D8 MultiplyTransform pre-multiplies: result = matrix * current.
 	m_transforms[state] = multiplyMatrices(*matrix, current);
-	m_vertexUniformsDirty = true;
+	m_uniformsDirty |= uniformsOfTransform(state);
 	return D3D_OK;
 }
 
@@ -1582,7 +1605,7 @@ HRESULT D3D8Device::SetViewport(const D3DVIEWPORT8 *viewport)
 		return D3D_OK;
 	}
 	m_viewport = *viewport;
-	m_vertexUniformsDirty = true;
+	m_uniformsDirty |= VU_VIEWPORT;
 	m_backend->setViewport(buildViewport());
 	return D3D_OK;
 }
@@ -1609,8 +1632,11 @@ HRESULT D3D8Device::SetMaterial(const D3DMATERIAL8 *material)
 		m_recordedStateBlock.material = *material;
 		return D3D_OK;
 	}
-	m_material = *material;
-	m_vertexUniformsDirty = true;
+	if (std::memcmp(&m_material, material, sizeof(m_material)) != 0)
+	{
+		m_material = *material;
+		m_uniformsDirty |= VU_MATERIAL;
+	}
 	return D3D_OK;
 }
 
@@ -1635,8 +1661,12 @@ HRESULT D3D8Device::SetLight(DWORD index, const D3DLIGHT8 *light)
 		m_recordedStateBlock.lights[index] = *light;
 		return D3D_OK;
 	}
-	m_lights[index] = *light;
-	m_vertexUniformsDirty = true;
+	const auto [kept, added] = m_lights.try_emplace(index, *light);
+	if (added || std::memcmp(&kept->second, light, sizeof(*light)) != 0)
+	{
+		kept->second = *light;
+		m_uniformsDirty |= index < 8u ? 0x100u << index : 0u;
+	}
 	return D3D_OK;
 }
 
@@ -1657,8 +1687,12 @@ HRESULT D3D8Device::LightEnable(DWORD index, D3D8Bool enable)
 		m_recordedStateBlock.lightEnabled[index] = enable;
 		return D3D_OK;
 	}
-	m_lightEnabled[index] = enable;
-	m_vertexUniformsDirty = true;
+	const auto [kept, added] = m_lightEnabled.try_emplace(index, enable);
+	if (added || kept->second != enable)
+	{
+		kept->second = enable;
+		m_uniformsDirty |= index < 8u ? 0x100u << index : 0u;
+	}
 	return D3D_OK;
 }
 
@@ -1686,7 +1720,7 @@ HRESULT D3D8Device::SetClipPlane(DWORD index, const float *plane)
 		return D3D_OK;
 	}
 	std::memcpy(m_clipPlanes[index].data(), plane, sizeof(float) * 4);
-	m_vertexUniformsDirty = true;
+	m_uniformsDirty |= VU_CLIP;
 	return D3D_OK;
 }
 
@@ -1711,8 +1745,49 @@ HRESULT D3D8Device::SetRenderState(D3DRENDERSTATETYPE state, DWORD value)
 		m_recordedStateBlock.renderStates[state] = value;
 		return D3D_OK;
 	}
+	if (m_renderStates[state] == value)
+	{
+		return D3D_OK;
+	}
 	m_renderStates[state] = value;
-	m_vertexUniformsDirty = true;
+	switch (state)
+	{
+		case D3DRS_AMBIENT:
+		case D3DRS_LIGHTING:
+		case D3DRS_COLORVERTEX:
+		case D3DRS_NORMALIZENORMALS:
+		case D3DRS_LOCALVIEWER:
+		case D3DRS_DIFFUSEMATERIALSOURCE:
+		case D3DRS_SPECULARMATERIALSOURCE:
+		case D3DRS_AMBIENTMATERIALSOURCE:
+		case D3DRS_EMISSIVEMATERIALSOURCE:
+		case D3DRS_FOGENABLE:
+		case D3DRS_FOGVERTEXMODE:
+		case D3DRS_RANGEFOGENABLE:
+		case D3DRS_FOGSTART:
+		case D3DRS_FOGEND:
+		case D3DRS_FOGDENSITY:
+			m_uniformsDirty |= VU_STATES;
+			break;
+		case D3DRS_SPECULARENABLE:
+			m_uniformsDirty |= VU_STATES;
+			m_bindingsDirty.fill(true);
+			break;
+		case D3DRS_CLIPPLANEENABLE:
+			m_uniformsDirty |= VU_STATES;
+			m_pipelineDirty.fill(true);
+			break;
+		case D3DRS_TEXTUREFACTOR:
+		case D3DRS_FOGCOLOR:
+		case D3DRS_ALPHAREF:
+		case D3DRS_ALPHAFUNC:
+		case D3DRS_ALPHATESTENABLE:
+			m_bindingsDirty.fill(true);
+			break;
+		default:
+			m_pipelineDirty.fill(true);
+			break;
+	}
 	return D3D_OK;
 }
 
@@ -1848,7 +1923,7 @@ HRESULT D3D8Device::ApplyStateBlock(DWORD token)
 			m_textures[texEntry.first] = texEntry.second;
 		}
 	}
-	m_vertexUniformsDirty = true;
+	everythingChanged();
 	return D3D_OK;
 }
 
@@ -2083,6 +2158,10 @@ HRESULT D3D8Device::SetTexture(DWORD stage, IDirect3DBaseTexture8 *texture)
 	{
 		m_textures[stage]->Release();
 	}
+	if (stage >= 4u && (m_textures[stage] != nullptr) != (texture != nullptr))
+	{
+		m_bindingsDirty.fill(true);		// the sampler of such a stage counts only with a texture
+	}
 	m_textures[stage] = static_cast<D3D8Texture *>(texture);
 	return D3D_OK;
 }
@@ -2108,10 +2187,15 @@ HRESULT D3D8Device::SetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE t
 		m_recordedStateBlock.textureStageStates[(stage << 8U) | static_cast<DWORD>(type)] = value;
 		return D3D_OK;
 	}
+	if (m_textureStates[stage][type] == value)
+	{
+		return D3D_OK;
+	}
 	m_textureStates[stage][type] = value;
+	m_bindingsDirty.fill(true);
 	if (type == D3DTSS_TEXCOORDINDEX || type == D3DTSS_TEXTURETRANSFORMFLAGS)
 	{
-		m_vertexUniformsDirty = true;
+		m_uniformsDirty |= VU_TEXTURE;
 	}
 	return D3D_OK;
 }
@@ -2193,7 +2277,11 @@ HRESULT D3D8Device::SetVertexShaderConstant(DWORD startRegister, const void *dat
 		}
 		return D3D_OK;
 	}
-	std::memcpy(m_vertexShaderConstants.data() + startRegister, data, count * sizeof(m_vertexShaderConstants[0]));
+	if (std::memcmp(m_vertexShaderConstants.data() + startRegister, data, count * sizeof(m_vertexShaderConstants[0])) != 0)
+	{
+		std::memcpy(m_vertexShaderConstants.data() + startRegister, data, count * sizeof(m_vertexShaderConstants[0]));
+		++m_vsConstantsVersion;
+	}
 	return D3D_OK;
 }
 
@@ -2365,7 +2453,11 @@ HRESULT D3D8Device::SetPixelShader(DWORD handle)
 		m_recordedStateBlock.pixelShader = handle;
 		return D3D_OK;
 	}
-	m_pixelShader = handle;
+	if (m_pixelShader != handle)
+	{
+		m_pixelShader = handle;
+		m_bindingsDirty.fill(true);
+	}
 	return D3D_OK;
 }
 
@@ -2381,6 +2473,7 @@ HRESULT D3D8Device::DeletePixelShader(DWORD handle)
 		m_backend->destroyPixelShader(found->second.backendHandle);
 	}
 	m_pixelShaders.erase(found);
+	m_bindingsDirty.fill(true);
 	if (m_pixelShader == handle)
 	{
 		m_pixelShader = 0;
@@ -2405,9 +2498,10 @@ HRESULT D3D8Device::SetPixelShaderConstant(DWORD startRegister, const void *data
 		}
 		return D3D_OK;
 	}
-	for (DWORD i = 0; i < count; ++i)
+	if (std::memcmp(m_pixelShaderConstants.data() + startRegister, src, count * sizeof(m_pixelShaderConstants[0])) != 0)
 	{
-		std::memcpy(m_pixelShaderConstants[startRegister + i].data(), src + i * 4, sizeof(float) * 4);
+		std::memcpy(m_pixelShaderConstants.data() + startRegister, src, count * sizeof(m_pixelShaderConstants[0]));
+		m_bindingsDirty.fill(true);
 	}
 	return D3D_OK;
 }
@@ -2607,68 +2701,89 @@ RHI::GfxDrawBindings D3D8Device::buildDrawBindings() const
 	return bindings;
 }
 
-const RHI::GfxVertexUniforms &D3D8Device::getVertexUniforms() const
+void D3D8Device::everythingChanged()
 {
-	if (m_vertexUniformsDirty)
-	{
-		m_cachedVertexUniforms = buildVertexUniforms();
-		m_cachedVertexUniforms.version = m_vertexUniformVersion++;
-		m_vertexUniformsDirty = false;
-	}
-	return m_cachedVertexUniforms;
+	m_uniformsDirty = VU_ALL;
+	m_pipelineDirty.fill(true);
+	m_bindingsDirty.fill(true);
+	++m_vsConstantsVersion;
 }
 
-RHI::GfxVertexUniforms D3D8Device::buildVertexUniforms() const
+uint32_t D3D8Device::uniformsOfTransform(DWORD state)
 {
-	RHI::GfxVertexUniforms uniforms;
+	if (state == D3DTS_WORLD)
+	{
+		return VU_WORLD;
+	}
+	return (state == D3DTS_VIEW || state == D3DTS_PROJECTION) ? VU_CAMERA : VU_TEXTURE;
+}
+
+void D3D8Device::updateVertexUniforms(RHI::GfxVertexUniforms &uniforms)
+{
+	const uint32_t dirty = std::exchange(m_uniformsDirty, 0u);
+	if (!dirty)
+	{
+		return;
+	}
+	uniforms.version = m_uniformsVersion++;
 	const D3DMATRIX identity = makeIdentityMatrix();
-	const auto worldIt = m_transforms.find(D3DTS_WORLD);
-	const auto viewIt = m_transforms.find(D3DTS_VIEW);
-	const auto projIt = m_transforms.find(D3DTS_PROJECTION);
-	const D3DMATRIX &worldMatrix = worldIt == m_transforms.end() ? identity : worldIt->second;
-	const D3DMATRIX &viewMatrix = viewIt == m_transforms.end() ? identity : viewIt->second;
-	const D3DMATRIX &projMatrix = projIt == m_transforms.end() ? identity : projIt->second;
-	const D3DMATRIX worldView = multiplyMatrices(worldMatrix, viewMatrix);
-	const D3DMATRIX worldViewProj = multiplyMatrices(worldView, projMatrix);
+	auto matrixOf = [&](DWORD state) -> const D3DMATRIX & {
+		const auto found = m_transforms.find(state);
+		return found == m_transforms.end() ? identity : found->second;
+	};
 
-	copyMatrix(worldMatrix, uniforms.world);
-	copyMatrix(viewMatrix, uniforms.view);
-	copyMatrix(projMatrix, uniforms.projection);
-	copyMatrix(worldView, uniforms.worldView);
-	copyMatrix(worldViewProj, uniforms.worldViewProj);
-
-	// Upper 3x3 inverse-transpose of worldView for normal transformation
-	const float det =
-		worldView.m[0][0] * (worldView.m[1][1] * worldView.m[2][2] - worldView.m[1][2] * worldView.m[2][1]) -
-		worldView.m[0][1] * (worldView.m[1][0] * worldView.m[2][2] - worldView.m[1][2] * worldView.m[2][0]) +
-		worldView.m[0][2] * (worldView.m[1][0] * worldView.m[2][1] - worldView.m[1][1] * worldView.m[2][0]);
-	copyMatrix(identity, uniforms.normalMatrix);
-	if (std::abs(det) > 1.0e-20f)
+	if (dirty & (VU_WORLD | VU_CAMERA))
 	{
-		const float invDet = 1.0f / det;
-		uniforms.normalMatrix[0]  = (worldView.m[1][1] * worldView.m[2][2] - worldView.m[1][2] * worldView.m[2][1]) * invDet;
-		uniforms.normalMatrix[1]  = (worldView.m[1][2] * worldView.m[2][0] - worldView.m[1][0] * worldView.m[2][2]) * invDet;
-		uniforms.normalMatrix[2]  = (worldView.m[1][0] * worldView.m[2][1] - worldView.m[1][1] * worldView.m[2][0]) * invDet;
-		uniforms.normalMatrix[4]  = (worldView.m[0][2] * worldView.m[2][1] - worldView.m[0][1] * worldView.m[2][2]) * invDet;
-		uniforms.normalMatrix[5]  = (worldView.m[0][0] * worldView.m[2][2] - worldView.m[0][2] * worldView.m[2][0]) * invDet;
-		uniforms.normalMatrix[6]  = (worldView.m[0][1] * worldView.m[2][0] - worldView.m[0][0] * worldView.m[2][1]) * invDet;
-		uniforms.normalMatrix[8]  = (worldView.m[0][1] * worldView.m[1][2] - worldView.m[0][2] * worldView.m[1][1]) * invDet;
-		uniforms.normalMatrix[9]  = (worldView.m[0][2] * worldView.m[1][0] - worldView.m[0][0] * worldView.m[1][2]) * invDet;
-		uniforms.normalMatrix[10] = (worldView.m[0][0] * worldView.m[1][1] - worldView.m[0][1] * worldView.m[1][0]) * invDet;
+		const D3DMATRIX &worldMatrix = matrixOf(D3DTS_WORLD);
+		const D3DMATRIX &viewMatrix = matrixOf(D3DTS_VIEW);
+		const D3DMATRIX &projMatrix = matrixOf(D3DTS_PROJECTION);
+		const D3DMATRIX worldView = multiplyMatrices(worldMatrix, viewMatrix);
+		const D3DMATRIX worldViewProj = multiplyMatrices(worldView, projMatrix);
+
+		copyMatrix(worldMatrix, uniforms.world);
+		copyMatrix(viewMatrix, uniforms.view);
+		copyMatrix(projMatrix, uniforms.projection);
+		copyMatrix(worldView, uniforms.worldView);
+		copyMatrix(worldViewProj, uniforms.worldViewProj);
+
+		// Upper 3x3 inverse-transpose of worldView for normal transformation
+		const float det =
+			worldView.m[0][0] * (worldView.m[1][1] * worldView.m[2][2] - worldView.m[1][2] * worldView.m[2][1]) -
+			worldView.m[0][1] * (worldView.m[1][0] * worldView.m[2][2] - worldView.m[1][2] * worldView.m[2][0]) +
+			worldView.m[0][2] * (worldView.m[1][0] * worldView.m[2][1] - worldView.m[1][1] * worldView.m[2][0]);
+		copyMatrix(identity, uniforms.normalMatrix);
+		if (std::abs(det) > 1.0e-20f)
+		{
+			const float invDet = 1.0f / det;
+			uniforms.normalMatrix[0]  = (worldView.m[1][1] * worldView.m[2][2] - worldView.m[1][2] * worldView.m[2][1]) * invDet;
+			uniforms.normalMatrix[1]  = (worldView.m[1][2] * worldView.m[2][0] - worldView.m[1][0] * worldView.m[2][2]) * invDet;
+			uniforms.normalMatrix[2]  = (worldView.m[1][0] * worldView.m[2][1] - worldView.m[1][1] * worldView.m[2][0]) * invDet;
+			uniforms.normalMatrix[4]  = (worldView.m[0][2] * worldView.m[2][1] - worldView.m[0][1] * worldView.m[2][2]) * invDet;
+			uniforms.normalMatrix[5]  = (worldView.m[0][0] * worldView.m[2][2] - worldView.m[0][2] * worldView.m[2][0]) * invDet;
+			uniforms.normalMatrix[6]  = (worldView.m[0][1] * worldView.m[2][0] - worldView.m[0][0] * worldView.m[2][1]) * invDet;
+			uniforms.normalMatrix[8]  = (worldView.m[0][1] * worldView.m[1][2] - worldView.m[0][2] * worldView.m[1][1]) * invDet;
+			uniforms.normalMatrix[9]  = (worldView.m[0][2] * worldView.m[1][0] - worldView.m[0][0] * worldView.m[1][2]) * invDet;
+			uniforms.normalMatrix[10] = (worldView.m[0][0] * worldView.m[1][1] - worldView.m[0][1] * worldView.m[1][0]) * invDet;
+		}
 	}
 
-	for (uint32_t stage = 0u; stage < 4u; ++stage)
+	if (dirty & VU_TEXTURE)
 	{
-		const auto texIt = m_transforms.find(static_cast<DWORD>(D3DTS_TEXTURE0) + stage);
-		copyMatrix(texIt == m_transforms.end() ? identity : texIt->second, uniforms.textureMatrices[stage]);
-		uniforms.texCoordIndex[stage] = m_textureStates[stage][D3DTSS_TEXCOORDINDEX];
-		uniforms.texTransformFlags[stage] = m_textureStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS];
+		for (uint32_t stage = 0u; stage < 4u; ++stage)
+		{
+			copyMatrix(matrixOf(static_cast<DWORD>(D3DTS_TEXTURE0) + stage), uniforms.textureMatrices[stage]);
+			uniforms.texCoordIndex[stage] = m_textureStates[stage][D3DTSS_TEXCOORDINDEX];
+			uniforms.texTransformFlags[stage] = m_textureStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS];
+		}
 	}
 
-	uniforms.viewport[0] = static_cast<float>(m_viewport.X);
-	uniforms.viewport[1] = static_cast<float>(m_viewport.Y);
-	uniforms.viewport[2] = static_cast<float>(m_viewport.Width);
-	uniforms.viewport[3] = static_cast<float>(m_viewport.Height);
+	if (dirty & VU_VIEWPORT)
+	{
+		uniforms.viewport[0] = static_cast<float>(m_viewport.X);
+		uniforms.viewport[1] = static_cast<float>(m_viewport.Y);
+		uniforms.viewport[2] = static_cast<float>(m_viewport.Width);
+		uniforms.viewport[3] = static_cast<float>(m_viewport.Height);
+	}
 
 	auto copyColorValue = [](const D3DCOLORVALUE &c, float dst[4]) {
 		dst[0] = c.r;
@@ -2676,42 +2791,62 @@ RHI::GfxVertexUniforms D3D8Device::buildVertexUniforms() const
 		dst[2] = c.b;
 		dst[3] = c.a;
 	};
-	copyColorValue(m_material.Diffuse, uniforms.materialDiffuse);
-	copyColorValue(m_material.Ambient, uniforms.materialAmbient);
-	copyColorValue(m_material.Specular, uniforms.materialSpecular);
-	copyColorValue(m_material.Emissive, uniforms.materialEmissive);
-	uniforms.materialPower = m_material.Power;
-
-	const DWORD ambientColor = m_renderStates[D3DRS_AMBIENT];
-	uniforms.globalAmbient[0] = static_cast<float>((ambientColor >> 16) & 0xff) / 255.0f;
-	uniforms.globalAmbient[1] = static_cast<float>((ambientColor >> 8) & 0xff) / 255.0f;
-	uniforms.globalAmbient[2] = static_cast<float>(ambientColor & 0xff) / 255.0f;
-	uniforms.globalAmbient[3] = static_cast<float>((ambientColor >> 24) & 0xff) / 255.0f;
-
-	uniforms.lightingEnable = (m_renderStates[D3DRS_LIGHTING] != FALSE) ? 1u : 0u;
-	uniforms.colorVertex = (m_renderStates[D3DRS_COLORVERTEX] != FALSE) ? 1u : 0u;
-	uniforms.normalizeNormals = (m_renderStates[D3DRS_NORMALIZENORMALS] != FALSE) ? 1u : 0u;
-	uniforms.specularEnable = (m_renderStates[D3DRS_SPECULARENABLE] != FALSE) ? 1u : 0u;
-	uniforms.localViewer = (m_renderStates[D3DRS_LOCALVIEWER] != FALSE) ? 1u : 0u;
-	uniforms.clipPlaneMask = m_renderStates[D3DRS_CLIPPLANEENABLE] & 0x3fu;
-	for (uint32_t planeIdx = 0u; planeIdx < 6u; ++planeIdx)
+	if (dirty & VU_MATERIAL)
 	{
-		std::memcpy(uniforms.clipPlanes[planeIdx], m_clipPlanes[planeIdx].data(), sizeof(float) * 4);
+		copyColorValue(m_material.Diffuse, uniforms.materialDiffuse);
+		copyColorValue(m_material.Ambient, uniforms.materialAmbient);
+		copyColorValue(m_material.Specular, uniforms.materialSpecular);
+		copyColorValue(m_material.Emissive, uniforms.materialEmissive);
+		uniforms.materialPower = m_material.Power;
 	}
-	uniforms.diffuseSource = m_renderStates[D3DRS_DIFFUSEMATERIALSOURCE];
-	uniforms.ambientSource = m_renderStates[D3DRS_AMBIENTMATERIALSOURCE];
-	uniforms.emissiveSource = m_renderStates[D3DRS_EMISSIVEMATERIALSOURCE];
-	uniforms.specularSource = m_renderStates[D3DRS_SPECULARMATERIALSOURCE];
 
-	uniforms.fogEnable = (m_renderStates[D3DRS_FOGENABLE] != FALSE) ? 1u : 0u;
-	uniforms.fogVertexMode = m_renderStates[D3DRS_FOGVERTEXMODE];
-	uniforms.rangeFogEnable = (m_renderStates[D3DRS_RANGEFOGENABLE] != FALSE) ? 1u : 0u;
-	uniforms.fogStart = std::bit_cast<float>(m_renderStates[D3DRS_FOGSTART]);
-	uniforms.fogEnd = std::bit_cast<float>(m_renderStates[D3DRS_FOGEND]);
-	uniforms.fogDensity = std::bit_cast<float>(m_renderStates[D3DRS_FOGDENSITY]);
+	if (dirty & VU_STATES)
+	{
+		const DWORD ambientColor = m_renderStates[D3DRS_AMBIENT];
+		uniforms.globalAmbient[0] = static_cast<float>((ambientColor >> 16) & 0xff) / 255.0f;
+		uniforms.globalAmbient[1] = static_cast<float>((ambientColor >> 8) & 0xff) / 255.0f;
+		uniforms.globalAmbient[2] = static_cast<float>(ambientColor & 0xff) / 255.0f;
+		uniforms.globalAmbient[3] = static_cast<float>((ambientColor >> 24) & 0xff) / 255.0f;
 
+		uniforms.lightingEnable = (m_renderStates[D3DRS_LIGHTING] != FALSE) ? 1u : 0u;
+		uniforms.colorVertex = (m_renderStates[D3DRS_COLORVERTEX] != FALSE) ? 1u : 0u;
+		uniforms.normalizeNormals = (m_renderStates[D3DRS_NORMALIZENORMALS] != FALSE) ? 1u : 0u;
+		uniforms.specularEnable = (m_renderStates[D3DRS_SPECULARENABLE] != FALSE) ? 1u : 0u;
+		uniforms.localViewer = (m_renderStates[D3DRS_LOCALVIEWER] != FALSE) ? 1u : 0u;
+		uniforms.clipPlaneMask = m_renderStates[D3DRS_CLIPPLANEENABLE] & 0x3fu;
+		uniforms.diffuseSource = m_renderStates[D3DRS_DIFFUSEMATERIALSOURCE];
+		uniforms.ambientSource = m_renderStates[D3DRS_AMBIENTMATERIALSOURCE];
+		uniforms.emissiveSource = m_renderStates[D3DRS_EMISSIVEMATERIALSOURCE];
+		uniforms.specularSource = m_renderStates[D3DRS_SPECULARMATERIALSOURCE];
+
+		uniforms.fogEnable = (m_renderStates[D3DRS_FOGENABLE] != FALSE) ? 1u : 0u;
+		uniforms.fogVertexMode = m_renderStates[D3DRS_FOGVERTEXMODE];
+		uniforms.rangeFogEnable = (m_renderStates[D3DRS_RANGEFOGENABLE] != FALSE) ? 1u : 0u;
+		uniforms.fogStart = std::bit_cast<float>(m_renderStates[D3DRS_FOGSTART]);
+		uniforms.fogEnd = std::bit_cast<float>(m_renderStates[D3DRS_FOGEND]);
+		uniforms.fogDensity = std::bit_cast<float>(m_renderStates[D3DRS_FOGDENSITY]);
+	}
+
+	if (dirty & VU_CLIP)
+	{
+		for (uint32_t planeIdx = 0u; planeIdx < 6u; ++planeIdx)
+		{
+			std::memcpy(uniforms.clipPlanes[planeIdx], m_clipPlanes[planeIdx].data(), sizeof(float) * 4);
+		}
+	}
+
+	if (!(dirty & VU_LIGHTS))
+	{
+		return;
+	}
 	for (uint32_t i = 0u; i < 8u; ++i)
 	{
+		if (!(dirty & (0x100u << i)))
+		{
+			continue;
+		}
+		RHI::GfxLightData &dst = uniforms.lights[i];
+		dst = RHI::GfxLightData{};
 		const auto enabledIt = m_lightEnabled.find(i);
 		const auto lightIt = m_lights.find(i);
 		if (enabledIt == m_lightEnabled.end() || enabledIt->second == FALSE || lightIt == m_lights.end())
@@ -2719,7 +2854,6 @@ RHI::GfxVertexUniforms D3D8Device::buildVertexUniforms() const
 			continue;
 		}
 		const D3DLIGHT8 &src = lightIt->second;
-		RHI::GfxLightData &dst = uniforms.lights[i];
 		dst.type = static_cast<uint32_t>(src.Type);
 		dst.enabled = 1u;
 		dst.range = src.Range;
@@ -2743,7 +2877,41 @@ RHI::GfxVertexUniforms D3D8Device::buildVertexUniforms() const
 		dst.spotAngles[2] = src.Theta;
 		dst.spotAngles[3] = src.Phi;
 	}
-	return uniforms;
+}
+
+/// the part of a call that comes from the states, brought up to date
+void D3D8Device::updateDrawDesc(uint32_t which, D3DPRIMITIVETYPE type)
+{
+	RHI::GfxGpuDrawDesc &desc = m_draw[which];
+	if (m_pipelineDirty[which] || m_drawType[which] != type)
+	{
+		desc.pipeline = buildPipelineState(type, true);
+		m_pipelineDirty[which] = false;
+		m_drawType[which] = type;
+	}
+	if (m_bindingsDirty[which])
+	{
+		desc.bindings = buildDrawBindings();
+		desc.bindings.version = m_bindingsVersion++;
+		m_bindingsDirty[which] = false;
+		return;
+	}
+	// asked in every call: a texture may have been written to, or made anew
+	for (UINT stage = 0; stage < 4U; ++stage)
+	{
+		desc.bindings.textures[stage] = (m_textures[stage] && (m_pixelShader || m_textureStates[stage][D3DTSS_COLOROP] != D3DTOP_DISABLE))
+			? m_textures[stage]->gpuHandle() : RHI::kInvalidTexture;
+	}
+	if (m_pixelShader)
+	{
+		for (UINT stage = 4; stage < kTextureStageCount; ++stage)
+		{
+			if (m_textures[stage])
+			{
+				desc.bindings.moreTextures[stage - 4] = m_textures[stage]->gpuHandle();
+			}
+		}
+	}
 }
 
 bool D3D8Device::canUseGpuFixedFunctionDraw(D3DPRIMITIVETYPE type) const
@@ -2886,17 +3054,24 @@ HRESULT D3D8Device::tryDrawGpuBuffers(
 	const bool useCustomVs = (vsIt != m_vertexShaders.end()) &&
 		(vsIt->second.backendHandle != RHI::kInvalidVertexShader);
 
-	RHI::GfxVertexLayout layout;
+	RHI::GfxGpuDrawDesc &drawDesc = m_draw[useCustomVs ? 1u : 0u];
 	if (useCustomVs)
 	{
-		layout.stride = stride;
+		drawDesc.vertexLayout.stride = stride;
 	}
 	else if (vsIt == m_vertexShaders.end())
 	{
 		const DWORD fvf = m_vertexShader ? m_vertexShader : (m_vertexBuffer ? m_vertexBuffer->fvf() : D3DFVF_XYZ);
-		if (!buildVertexLayoutFromFVF(fvf, stride, layout))
+		if (fvf != m_layoutFvf || stride != m_layoutStride)
 		{
-			return D3D_OK;
+			RHI::GfxVertexLayout layout;
+			if (!buildVertexLayoutFromFVF(fvf, stride, layout))
+			{
+				return D3D_OK;
+			}
+			drawDesc.vertexLayout = layout;
+			m_layoutFvf = fvf;
+			m_layoutStride = stride;
 		}
 	}
 	else
@@ -2910,10 +3085,7 @@ HRESULT D3D8Device::tryDrawGpuBuffers(
 		return D3DERR_INVALIDCALL;
 	}
 
-	RHI::GfxGpuDrawDesc drawDesc;
-	drawDesc.pipeline = buildPipelineState(type, true);
-	drawDesc.bindings = buildDrawBindings();
-	drawDesc.vertexLayout = layout;
+	updateDrawDesc(useCustomVs ? 1u : 0u, type);
 	if (useCustomVs)
 	{
 		drawDesc.vertexUniforms.viewport[0] = static_cast<float>(m_viewport.X);
@@ -2923,10 +3095,11 @@ HRESULT D3D8Device::tryDrawGpuBuffers(
 		drawDesc.vertexUniforms.fogEnable = (m_renderStates[D3DRS_FOGENABLE] != FALSE) ? 1u : 0u;
 		drawDesc.vertexShader = vsIt->second.backendHandle;
 		drawDesc.vertexShaderConstants = &m_vertexShaderConstants;
+		drawDesc.vertexShaderConstantsVersion = m_vsConstantsVersion;
 	}
 	else
 	{
-		drawDesc.vertexUniforms = getVertexUniforms();
+		updateVertexUniforms(drawDesc.vertexUniforms);
 	}
 	drawDesc.vertexBuffer = vbHandle;
 	drawDesc.vertexOffsetBytes = vertexOffsetBytes;
@@ -2937,6 +3110,7 @@ HRESULT D3D8Device::tryDrawGpuBuffers(
 	drawDesc.indexCount = indexCount;
 	drawDesc.baseVertex = baseVertex;
 	outHandled = true;
+	++UASpike::s_calls;
 	return m_backend->drawGpuBuffers(drawDesc) ? D3D_OK : D3DERR_DRIVERINTERNALERROR;
 }
 
@@ -3433,6 +3607,7 @@ HRESULT D3D8Device::draw(D3DPRIMITIVETYPE type, const void *vertexData, UINT ver
 
 	const RHI::GfxPipelineState pipeline = buildPipelineState(type, false);
 	const RHI::GfxDrawBindings bindings = buildDrawBindings();
+	++UASpike::s_calls;
 	const bool ok = m_backend->drawVertices(
 		pipeline,
 		bindings,

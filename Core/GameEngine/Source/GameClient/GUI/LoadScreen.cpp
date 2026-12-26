@@ -78,10 +78,14 @@
 #include "GameClient/MapUtil.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/Shell.h"
+#if RTS_ZEROHOUR
+#include "GameClient/UAScreens.h"
+#endif
 #include "GameClient/VideoPlayer.h"
 #include "GameClient/WindowLayout.h"
 #include "GameClient/WindowVideoManager.h"
 #include "GameClient/ChallengeGenerals.h"
+#include "GameClient/UAMoment.h"
 #include "GameLogic/FPUControl.h"
 
 #if defined(SAGE_USE_NGMP) && __has_include("GameNetwork/GeneralsOnline/OnlineServices_Manager.h")
@@ -1233,7 +1237,7 @@ void ShellGameLoadScreen::init( GameInfo *game )
 			win->winHide(FALSE);
 		firstLoad = FALSE;
 	}
-	m_progressBar->winHide(FALSE);
+	m_progressBar->winHide(UAMoment_covers());		// UA build: the last picture of the start stays, with its own line
 }
 
 void ShellGameLoadScreen::reset()
@@ -1246,6 +1250,7 @@ void ShellGameLoadScreen::update( Int percent )
 {
 	TheMouse->setCursorTooltip(UnicodeString::TheEmptyString);
 	GadgetProgressBarSetProgress(m_progressBar, percent);
+	UAMoment_loading(percent);
 
 	// Do this last!
 	LoadScreen::update( percent );
@@ -1462,11 +1467,17 @@ void MultiPlayerLoadScreen::init( GameInfo *game )
 	}
 
 
+#if RTS_ZEROHOUR
+	UAScreens_load(m_loadScreen, game);	// UA build
+#endif
 	TheGameLogic->initTimeOutValues();
 }
 
 void MultiPlayerLoadScreen::reset()
 {
+#if RTS_ZEROHOUR
+	UAScreens_loadDone();	// UA build
+#endif
 	setLoadScreen(nullptr);
 	for(Int i = 0; i < MAX_SLOTS; ++i)
 	{
@@ -1506,6 +1517,9 @@ void MultiPlayerLoadScreen::processProgress(Int playerId, Int percentage)
 		DEBUG_CRASH(("Percentage %d was passed in for Player %d", percentage, playerId));
 		return;
 	}
+#if RTS_ZEROHOUR
+	UAScreens_loadProgress(playerId, percentage);	// UA build
+#endif
 	//DEBUG_LOG(("Percentage %d was passed in for Player %d (in loadscreen position %d)", percentage, playerId, m_playerLookup[playerId]));
 	if(m_progressBars[m_playerLookup[playerId]])
 		GadgetProgressBarSetProgress(m_progressBars[m_playerLookup[playerId]], percentage );

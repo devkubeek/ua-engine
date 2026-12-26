@@ -1186,6 +1186,20 @@ UpdateSleepTime ChinookAIUpdate::update()
 
 
 
+	// GeneralsX @feature Kubeek 24/12/2026 Looks only: tell the model when the wheels are needed and when the helicopter stands.
+	// UNPACKING = near the ground or on it (gear out), DEPLOYED = landed (rotor slow). A model whose INI names neither never sees them.
+	if ( !getObject()->isEffectivelyDead() )
+	{
+		const Real UA_GEAR_HEIGHT = 25.0f;
+		const Bool landed = m_flightStatus == CHINOOK_LANDED;
+		const Bool gearOut = landed || m_flightStatus == CHINOOK_LANDING || getObject()->getHeightAboveTerrain() < UA_GEAR_HEIGHT;
+		ModelConditionFlags have = MAKE_MODELCONDITION_MASK2( MODELCONDITION_UNPACKING, MODELCONDITION_DEPLOYED );
+		ModelConditionFlags want;
+		want.set( MODELCONDITION_UNPACKING, gearOut );
+		want.set( MODELCONDITION_DEPLOYED, landed );
+		getObject()->clearAndSetModelConditionFlags( have, want );
+	}
+
   // Just a handy spot to handle that groovy client effect of the rotor wash
   const Int playerIndex = rts::getObservedOrLocalPlayer()->getPlayerIndex();
 

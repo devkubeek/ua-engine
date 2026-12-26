@@ -23,6 +23,7 @@ class Intro
 	enum IntroState
 	{
 		IntroState_Start,
+		IntroState_UAMoment,	// UA build: our own start instead of the movies
 		IntroState_EALogoMovie,
 		IntroState_SizzleMovieWait,
 		IntroState_SizzleMovie,
@@ -42,6 +43,7 @@ private:
 
 	void enterNextState();
 
+	void doUAMoment();
 	void doEALogoMovie();
 	void doSizzleMovie();
 	void doPostIntro();

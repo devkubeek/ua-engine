@@ -38,6 +38,7 @@
 #include "Common/INI.h"
 #include "Common/GlobalData.h"
 #include "GameClient/Image.h"
+#include "GameClient/UALang.h"
 #include "Common/NameKeyGenerator.h"
 
 // PRIVATE DATA ///////////////////////////////////////////////////////////////////////////////////
@@ -213,11 +214,24 @@ ImageCollection::~ImageCollection()
 void ImageCollection::addImage( Image *image )
 {
   m_imageMap[TheNameKeyGenerator->nameToLowercaseKey(image->getName())]=image;
+	// UA build: a picture with letters on it has an English twin, "UA_AnnT0_En" for "UA_AnnT0"
+	AsciiString name = image->getName();
+	if (name.endsWith("_En"))
+	{
+		name.truncateBy(3);
+		m_english[TheNameKeyGenerator->nameToLowercaseKey(name)] = image;
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
 const Image *ImageCollection::findImage( NameKeyType namekey ) const
 {
+	if (UALang_english())
+	{
+		const ImageMap::const_iterator twin = m_english.find(namekey);
+		if (twin != m_english.end())
+			return twin->second;
+	}
 	ImageMap::const_iterator i = m_imageMap.find(namekey);
 	return i == m_imageMap.end() ? nullptr : i->second;
 }
@@ -228,6 +242,13 @@ const Image *ImageCollection::findImage( NameKeyType namekey ) const
 const Image *ImageCollection::findImageByName( const AsciiString& name ) const
 {
 	return findImage(TheNameKeyGenerator->nameToLowercaseKey(name));
+}
+
+//-------------------------------------------------------------------------------------------------
+const Image *ImageCollection::findExactly( const AsciiString& name ) const
+{
+	const ImageMap::const_iterator i = m_imageMap.find(TheNameKeyGenerator->nameToLowercaseKey(name));
+	return i == m_imageMap.end() ? nullptr : i->second;
 }
 
 //-------------------------------------------------------------------------------------------------

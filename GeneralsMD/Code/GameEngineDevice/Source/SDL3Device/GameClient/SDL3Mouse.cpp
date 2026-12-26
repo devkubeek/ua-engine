@@ -265,6 +265,30 @@ AnimatedCursor* SDL3Mouse::loadCursorFromFile(const char* filepath)
 						has_hotspot = true;
 					}
 
+					// Rubizh: a picture over 64 points is a double one. It is shown at half its size and lies behind the
+					// small one for screens with more points, so the edges stay sharp there.
+					if (surface->w > 64)
+					{
+						SDL_Surface *fine = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
+						SDL_Surface *plain = fine ? SDL_ScaleSurface(fine, fine->w / 2, fine->h / 2, SDL_SCALEMODE_LINEAR) : nullptr;
+						if (plain && SDL_AddSurfaceAlternateImage(plain, fine))
+						{
+							if (frame_index == 0)
+							{
+								hot_spot_x /= 2;
+								hot_spot_y /= 2;
+							}
+							cursor->m_frameSurfaces[frame_index] = plain;
+							SDL_DestroySurface(surface);
+						}
+						else if (plain)
+						{
+							SDL_DestroySurface(plain);
+						}
+						if (fine)
+							SDL_DestroySurface(fine);
+					}
+
 					frame_index++;
 				}
 

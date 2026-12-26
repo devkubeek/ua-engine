@@ -39,6 +39,7 @@
 #include "GameLogic/Module/SupplyCenterProductionExitUpdate.h"
 #include "GameLogic/Module/SupplyTruckAIUpdate.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/UACargoDrone.h"
 //#include "GameLogic/PartitionManager.h"
 
 
@@ -85,6 +86,10 @@ void SupplyCenterProductionExitUpdate::exitObjectViaDoor( Object *newObj, ExitDo
 		createPoint.x = loc.X;
 		createPoint.y = loc.Y;
 		createPoint.z = loc.Z;
+
+		// UA: the cargo drone starts from its pad on the roof
+		if (UACargoDrone_is(newObj))
+			UACargoDrone_pad(creationObject, &createPoint);
 
 		newObj->setPosition( &createPoint );
 		newObj->setOrientation( exitAngle );

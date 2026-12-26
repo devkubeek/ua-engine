@@ -202,9 +202,8 @@ static void TriggerMiniDump()
 #ifdef RTS_ENABLE_CRASHDUMP
 	if (TheMiniDumper && TheMiniDumper->IsInitialized())
 	{
-		// Create both minimal and full memory dumps
+		// UA build: only the small one. The full dump is 2 GB and keeps the player waiting for half a minute
 		TheMiniDumper->TriggerMiniDump(DumpType_Minimal);
-		TheMiniDumper->TriggerMiniDump(DumpType_Full);
 	}
 
 	MiniDumper::shutdownMiniDumper();

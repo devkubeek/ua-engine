@@ -40,6 +40,7 @@
 #include "GameClient/Gadget.h"
 #include "GameClient/GadgetListBox.h"
 #include "GameClient/Shell.h"
+#include "GameClient/UAScreens.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/MessageBox.h"
@@ -552,6 +553,8 @@ static void handleReplayLoadFailure()
 
 	MessageBoxOk(title, body, nullptr);
 
+	if (listboxReplayFiles == nullptr)	// UA build: asked for from the page of battles
+		return;
 	GadgetListBoxReset(listboxReplayFiles);
 	PopulateReplayFileListbox(listboxReplayFiles, AsciiString::TheEmptyString);
 }
@@ -566,18 +569,24 @@ static void showReplayMapNotFound()
 
 //-------------------------------------------------------------------------------------------------
 
+static UnicodeString s_uaWatch;
+
 void reallyLoadReplay()
 {
-	UnicodeString filename;
-	Int selected;
-	GadgetListBoxGetSelected( listboxReplayFiles,  &selected );
-	if(selected < 0)
+	UnicodeString filename = s_uaWatch;		// UA build: from the history of battles, not from the list
+	s_uaWatch.clear();
+	if(filename.isEmpty())
 	{
-		MessageBoxOk(TheGameText->fetch("GUI:NoFileSelected"),TheGameText->fetch("GUI:PleaseSelectAFile"), nullptr);
-		return;
-	}
+		Int selected;
+		GadgetListBoxGetSelected( listboxReplayFiles,  &selected );
+		if(selected < 0)
+		{
+			MessageBoxOk(TheGameText->fetch("GUI:NoFileSelected"),TheGameText->fetch("GUI:PleaseSelectAFile"), nullptr);
+			return;
+		}
 
-	filename = getReplayPathFromListbox(listboxReplayFiles, selected);
+		filename = getReplayPathFromListbox(listboxReplayFiles, selected);
+	}
 
 	AsciiString asciiFilename;
 	asciiFilename.translate(filename);
@@ -659,6 +668,22 @@ static void loadReplay(UnicodeString filename)
 	}
 }
 
+// UA build: a replay for the page "My battles" (UAMenu.cpp), while this menu is closed
+Bool UAReplay_fits( const AsciiString& file )
+{
+	RecorderClass::ReplayHeader header;
+	ReplayGameInfo info;
+	const MapMetaData *mapData = nullptr;
+	return readReplayMapInfo(file, header, info, mapData) && mapData != nullptr && RecorderClass::replayMatchesGameVersion(header);
+}
+
+void UAReplay_watch( const AsciiString& file )
+{
+	parentReplayMenu = listboxReplayFiles = nullptr;
+	s_uaWatch.translate(file);
+	loadReplay(s_uaWatch);
+}
+
 //-------------------------------------------------------------------------------------------------
 /** single player menu window system callback */
 //-------------------------------------------------------------------------------------------------
@@ -709,6 +734,7 @@ WindowMsgHandledType ReplayMenuSystem( GameWindow *window, UnsignedInt msg,
 					if (rowSelected >= 0)
 					{
 						UnicodeString filename = getReplayPathFromListbox(listboxReplayFiles, rowSelected);
+						s_uaWatch.clear();
 						loadReplay(filename);
 					}
 				}
@@ -762,6 +788,7 @@ WindowMsgHandledType ReplayMenuSystem( GameWindow *window, UnsignedInt msg,
 					}
 
 					filename = getReplayPathFromListbox(listboxReplayFiles, selected);
+					s_uaWatch.clear();
 					loadReplay(filename);
 				}
 			}

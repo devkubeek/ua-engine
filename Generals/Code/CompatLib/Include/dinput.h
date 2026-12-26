@@ -108,7 +108,13 @@ enum DInputKeys
   DIK_DELETE,
   DIK_NUMPADENTER,
   DIK_NUMPADSLASH,
+
+  // UA build: the numbers here are only a row, not those of the real DirectInput. KeyDefs.h gave this key its real number
+  // when it was missing, and that was the arrow up here: with both one key opened what belonged to the other.
+  DIK_OEM_102,
+#define DIK_OEM_102 DIK_OEM_102
 };
+
 
 typedef struct DIRECTINPUT8 *LPDIRECTINPUT8;
 typedef struct DIRECTINPUTDEVICE8 *LPDIRECTINPUTDEVICE8;

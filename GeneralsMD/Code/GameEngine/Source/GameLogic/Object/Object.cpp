@@ -59,6 +59,11 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/Eva.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/UAAnnounce.h"
+#include "GameLogic/UACoalition.h"
+#include "GameLogic/UAHelp.h"
+#include "GameLogic/UAStrong.h"
+#include "GameLogic/UATrade.h"
 #include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
 #include "GameClient/InGameUI.h"
@@ -2699,6 +2704,7 @@ void Object::setTriggerAreaFlagsForChangeInPosition()
 	if (!isKindOf(KINDOF_IMMOBILE)) {
 		if (isKindOf(KINDOF_INFANTRY) || isKindOf(KINDOF_VEHICLE) ) {
 			TheGameClient->notifyTerrainObjectMoved(this);
+			UASight_moved(this);		// UA build
 		}
 	}
 
@@ -3011,6 +3017,7 @@ void Object::scoreTheKill( const Object *victim )
 	// Do stuff that has nothing to do with experience points here, like tell our Player we killed something
 	/// @todo Multiplayer score hook location?
 	UAFeed_destroyed( victim );
+	UAAnnounce_killed( this, victim );
 
 	Player* victimController = victim->getControllingPlayer();
 	// if the other player is not a playable side (i.e. they are civilian, observer, whatever)
@@ -3047,6 +3054,9 @@ void Object::scoreTheKill( const Object *victim )
 		controller->getScoreKeeper()->addObjectDestroyed(victim);
 		controller->addSkillPointsForKill(this, victim);
 		controller->doBountyForKill(this, victim);
+		UATrade_killed(controller, victim);
+		UACoalition_killed(controller, victim);
+		UAHelp_killed(this, victim);
 	}
 
 	// Now handle experience, if we can gain any
@@ -5183,7 +5193,11 @@ void Object::look()
 				}
 
 				Coord3D pos = *getPosition();
-				ThePartitionManager->doShroudReveal( pos.x, pos.y, shroudClearingRange, lookingMask );
+				// UA build: woods and hills close the view on the Rubizh map
+				if( UASight_isBlocked( this ) )
+					ThePartitionManager->doSight( this, &pos, shroudClearingRange, lookingMask, &m_partitionLastLook->m_seen );
+				else
+					ThePartitionManager->doShroudReveal( pos.x, pos.y, shroudClearingRange, lookingMask );
 
 				m_partitionLastLook->m_where = pos;
 				m_partitionLastLook->m_forWhom = lookingMask;
@@ -5233,11 +5247,7 @@ void Object::unlook()
 		return;
 	}
 
-	ThePartitionManager->queueUndoShroudReveal(m_partitionLastLook->m_where.x,
-																				m_partitionLastLook->m_where.y,
-																				m_partitionLastLook->m_howFar,
-																				m_partitionLastLook->m_forWhom
-																				);
+	ThePartitionManager->queueUndoSight(m_partitionLastLook);		// UA build: with the squares that were seen
 
 //			DEBUG_LOG(( "A %s queues an unlook at %f, %f for %x at range %f",
 //									getTemplate()->getName().str(),
@@ -5535,7 +5545,7 @@ SpecialPowerModuleInterface *Object::getSpecialPowerModule( const SpecialPowerTe
 void Object::doSpecialPower( const SpecialPowerTemplate *specialPowerTemplate, UnsignedInt commandOptions, Bool forced )
 {
 
-	if (isDisabled())
+	if (isDisabled() || UAStrong_hushed(this))
 		return;
 
 	// sanity
@@ -5555,7 +5565,7 @@ void Object::doSpecialPower( const SpecialPowerTemplate *specialPowerTemplate, U
 void Object::doSpecialPowerAtObject( const SpecialPowerTemplate *specialPowerTemplate, Object *obj, UnsignedInt commandOptions, Bool forced )
 {
 
-	if (isDisabled())
+	if (isDisabled() || UAStrong_hushed(this))
 		return;
 
 	// sanity
@@ -5575,7 +5585,7 @@ void Object::doSpecialPowerAtLocation( const SpecialPowerTemplate *specialPowerT
 																			 const Coord3D *loc, Real angle, UnsignedInt commandOptions, Bool forced )
 {
 
-	if (isDisabled())
+	if (isDisabled() || UAStrong_hushed(this))
 		return;
 
 	// sanity
@@ -5595,7 +5605,7 @@ void Object::doSpecialPowerAtLocation( const SpecialPowerTemplate *specialPowerT
 void Object::doSpecialPowerUsingWaypoints( const SpecialPowerTemplate *specialPowerTemplate, const Waypoint *way, UnsignedInt commandOptions, Bool forced )
 {
 
-	if (isDisabled())
+	if (isDisabled() || UAStrong_hushed(this))
 		return;
 
 	// sanity

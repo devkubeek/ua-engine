@@ -102,6 +102,7 @@ public:
 	virtual Bool hasMusicTrackCompleted(const AsciiString &trackName, Int numberOfTimes) const;
 
 	virtual void openDevice(void);
+	virtual void applyMasterGain() override;
 	virtual void closeDevice(void);
 	virtual void *getDevice(void) { return m_alcDevice; }
 

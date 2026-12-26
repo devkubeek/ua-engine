@@ -143,6 +143,65 @@ void PathfindZoneManager::markZonesDirty()  ///< Called when the zones need to b
 }
 
 /**
+ * UA build: joins zones and gives the very same numbers as ZoneBlock::resolveZones, but walks only over the members of the
+ * joined zone instead of the whole table. On the Rubizh map the recalculation (every building that falls or rises) took 26 ms.
+ */
+class ZoneMembers
+{
+public:
+	ZoneMembers( zoneStorageType *zones, Int count ) : m_zones(zones), m_first(count, -1), m_next(count)
+	{
+		for (Int i = count - 1; i >= 0; i--)
+		{
+			m_next[i] = m_first[zones[i]];
+			m_first[zones[i]] = i;
+		}
+	}
+	void join( Int a, Int b )
+	{
+		a = m_zones[a];
+		b = m_zones[b];
+		const zoneStorageType final = m_zones[b < a ? b : a];
+		move(a, final);
+		move(b, final);
+	}
+	void joinCells( const PathfindCell &a, const PathfindCell &b )
+	{
+		const Int zoneA = m_zones[a.getZone()], zoneB = m_zones[b.getZone()];
+		if (zoneA != zoneB)
+			join(zoneB, zoneA);
+	}
+	/// the same as ZoneBlock::flattenZones
+	static void flatten( zoneStorageType *zones, const zoneStorageType *hierarchical, Int count )
+	{
+		Int i;
+		for (i = 0; i < count; i++)
+			zones[i] = hierarchical[zones[hierarchical[zones[i]]]];
+		ZoneMembers members(zones, count);
+		for (i = 0; i < count; i++)
+			if (zones[i] != hierarchical[i])
+				members.join(zones[i], hierarchical[i]);
+	}
+private:
+	void move( Int from, zoneStorageType to )
+	{
+		if (from == to || m_first[from] < 0)
+			return;
+		Int last = -1;
+		for (Int i = m_first[from]; i >= 0; i = m_next[i])
+		{
+			m_zones[i] = to;
+			last = i;
+		}
+		m_next[last] = m_first[to];
+		m_first[to] = m_first[from];
+		m_first[from] = -1;
+	}
+	zoneStorageType *m_zones;
+	std::vector<Int> m_first, m_next;
+};
+
+/**
  * Calculate zones.  A zone is an area of the same terrain - clear, water or cliff.
  * The utility of zones is that if current location and destination are in the same zone,
  * you can successfully pathfind.
@@ -244,8 +303,8 @@ void PathfindZoneManager::calculateZones( PathfindCell **map, PathfindLayer laye
 	}
 
 	// Now map the zones in the map back into the collapsed zones.
-	for( j=globalBounds.lo.y; j<=globalBounds.hi.y; j++ ) {
-		for( i=globalBounds.lo.x; i<=globalBounds.hi.x; i++ ) {
+	for( i=globalBounds.lo.x; i<=globalBounds.hi.x; i++ ) {	// column by column, as the cells lie in memory
+		for( j=globalBounds.lo.y; j<=globalBounds.hi.y; j++ ) {
 			PathfindCell &cell = map[i][j];
 			cell.setZone(collapsedZones[cell.getZone()]);
 		}
@@ -303,14 +362,16 @@ void PathfindZoneManager::calculateZones( PathfindCell **map, PathfindLayer laye
 		m_hierarchicalZones[i] = i;
 	}
 
-	for( j=globalBounds.lo.y; j<=globalBounds.hi.y; j++ ) {
-		for( i=globalBounds.lo.x; i<=globalBounds.hi.x; i++ ) {
+	ZoneMembers cliff(m_groundCliffZones, m_maxZone), water(m_groundWaterZones, m_maxZone), rubble(m_groundRubbleZones, m_maxZone),
+		terrain(m_terrainZones, m_maxZone), crusher(m_crusherZones, m_maxZone), hierarchical(m_hierarchicalZones, m_maxZone);
+	for( i=globalBounds.lo.x; i<=globalBounds.hi.x; i++ ) {	// column by column, as the cells lie in memory
+		for( j=globalBounds.lo.y; j<=globalBounds.hi.y; j++ ) {
 			PathfindCell &r_thisCell = map[i][j];
 
 			if ( (r_thisCell.getConnectLayer() > LAYER_GROUND) &&
 				(r_thisCell.getType() == PathfindCell::CELL_CLEAR) ) {
 				PathfindLayer *layer = layers + r_thisCell.getConnectLayer();
-				ZoneBlock::resolveZones(r_thisCell.getZone(), layer->getZone(), m_hierarchicalZones, m_maxZone);
+				hierarchical.join(r_thisCell.getZone(), layer->getZone());
 			}
 
 			if ( i > globalBounds.lo.x && r_thisCell.getZone() != map[i-1][j].getZone() ) {
@@ -318,47 +379,47 @@ void PathfindZoneManager::calculateZones( PathfindCell **map, PathfindLayer laye
 
 #if RTS_GENERALS && RETAIL_COMPATIBLE_PATHFINDING
 				if (r_thisCell.getType() == r_leftCell.getType()) {
-					ZoneBlock::applyZone(r_thisCell, r_leftCell, m_hierarchicalZones, m_maxZone);
+					hierarchical.joinCells(r_thisCell, r_leftCell);
 				}
 				if (PathfindCell::waterGround(r_thisCell, r_leftCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_leftCell, m_groundWaterZones, m_maxZone);
+					water.joinCells(r_thisCell, r_leftCell);
 				}
 				if (PathfindCell::groundRubble(r_thisCell, r_leftCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_leftCell, m_groundRubbleZones, m_maxZone);
+					rubble.joinCells(r_thisCell, r_leftCell);
 				}
 				if (PathfindCell::groundCliff(r_thisCell, r_leftCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_leftCell, m_groundCliffZones, m_maxZone);
+					cliff.joinCells(r_thisCell, r_leftCell);
 				}
 				if (PathfindCell::terrain(r_thisCell, r_leftCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_leftCell, m_terrainZones, m_maxZone);
+					terrain.joinCells(r_thisCell, r_leftCell);
 				}
 				if (PathfindCell::crusherGround(r_thisCell, r_leftCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_leftCell, m_crusherZones, m_maxZone);
+					crusher.joinCells(r_thisCell, r_leftCell);
 				}
 #else
 				//if this is true, skip all the ones below
 				if (r_thisCell.getType() == r_leftCell.getType())
-					ZoneBlock::applyZone(r_thisCell, r_leftCell, m_hierarchicalZones, m_maxZone);
+					hierarchical.joinCells(r_thisCell, r_leftCell);
 				else {
 					Bool notTerrainOrCrusher = TRUE; // if this is false, skip the if-else-ladder below
 
 					if (PathfindCell::terrain(r_thisCell, r_leftCell)) {
-						ZoneBlock::applyZone(r_thisCell, r_leftCell, m_terrainZones, m_maxZone);
+						terrain.joinCells(r_thisCell, r_leftCell);
 						notTerrainOrCrusher = FALSE;
 					}
 
 					if (PathfindCell::crusherGround(r_thisCell, r_leftCell)) {
-						ZoneBlock::applyZone(r_thisCell, r_leftCell, m_crusherZones, m_maxZone);
+						crusher.joinCells(r_thisCell, r_leftCell);
 						notTerrainOrCrusher = FALSE;
 					}
 
 					if ( notTerrainOrCrusher ) {
 						if (PathfindCell::waterGround(r_thisCell, r_leftCell))
-							ZoneBlock::applyZone(r_thisCell, r_leftCell, m_groundWaterZones, m_maxZone);
+							water.joinCells(r_thisCell, r_leftCell);
 						else if (PathfindCell::groundRubble(r_thisCell, r_leftCell))
-							ZoneBlock::applyZone(r_thisCell, r_leftCell, m_groundRubbleZones, m_maxZone);
+							rubble.joinCells(r_thisCell, r_leftCell);
 						else if (PathfindCell::groundCliff(r_thisCell, r_leftCell))
-							ZoneBlock::applyZone(r_thisCell, r_leftCell, m_groundCliffZones, m_maxZone);
+							cliff.joinCells(r_thisCell, r_leftCell);
 					}
 
 				}
@@ -371,47 +432,47 @@ void PathfindZoneManager::calculateZones( PathfindCell **map, PathfindLayer laye
 
 #if RTS_GENERALS && RETAIL_COMPATIBLE_PATHFINDING
 				if (r_thisCell.getType() == r_topCell.getType()) {
-					ZoneBlock::applyZone(r_thisCell, r_topCell, m_hierarchicalZones, m_maxZone);
+					hierarchical.joinCells(r_thisCell, r_topCell);
 				}
 				if (PathfindCell::waterGround(r_thisCell, r_topCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_topCell, m_groundWaterZones, m_maxZone);
+					water.joinCells(r_thisCell, r_topCell);
 				}
 				if (PathfindCell::groundRubble(r_thisCell, r_topCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_topCell, m_groundRubbleZones, m_maxZone);
+					rubble.joinCells(r_thisCell, r_topCell);
 				}
 				if (PathfindCell::groundCliff(r_thisCell, r_topCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_topCell, m_groundCliffZones, m_maxZone);
+					cliff.joinCells(r_thisCell, r_topCell);
 				}
 				if (PathfindCell::terrain(r_thisCell, r_topCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_topCell, m_terrainZones, m_maxZone);
+					terrain.joinCells(r_thisCell, r_topCell);
 				}
 				if (PathfindCell::crusherGround(r_thisCell, r_topCell)) {
-					ZoneBlock::applyZone(r_thisCell, r_topCell, m_crusherZones, m_maxZone);
+					crusher.joinCells(r_thisCell, r_topCell);
 				}
 #else
 				//if this is true, skip all the ones below
 				if (r_thisCell.getType() == r_topCell.getType())
-					ZoneBlock::applyZone(r_thisCell, r_topCell, m_hierarchicalZones, m_maxZone);
+					hierarchical.joinCells(r_thisCell, r_topCell);
 				else {
 					Bool notTerrainOrCrusher = TRUE; // if this is false, skip the if-else-ladder below
 
 					if (PathfindCell::terrain(r_thisCell, r_topCell)) {
-						ZoneBlock::applyZone(r_thisCell, r_topCell, m_terrainZones, m_maxZone);
+						terrain.joinCells(r_thisCell, r_topCell);
 						notTerrainOrCrusher = FALSE;
 					}
 
 					if (PathfindCell::crusherGround(r_thisCell, r_topCell)) {
-						ZoneBlock::applyZone(r_thisCell, r_topCell, m_crusherZones, m_maxZone);
+						crusher.joinCells(r_thisCell, r_topCell);
 						notTerrainOrCrusher = FALSE;
 					}
 
 					if (notTerrainOrCrusher) {
 						if (PathfindCell::waterGround(r_thisCell, r_topCell))
-							ZoneBlock::applyZone(r_thisCell, r_topCell, m_groundWaterZones, m_maxZone);
+							water.joinCells(r_thisCell, r_topCell);
 						else if (PathfindCell::groundRubble(r_thisCell, r_topCell))
-							ZoneBlock::applyZone(r_thisCell, r_topCell, m_groundRubbleZones, m_maxZone);
+							rubble.joinCells(r_thisCell, r_topCell);
 						else if (PathfindCell::groundCliff(r_thisCell, r_topCell))
-							ZoneBlock::applyZone(r_thisCell, r_topCell, m_groundCliffZones, m_maxZone);
+							cliff.joinCells(r_thisCell, r_topCell);
 					}
 
 				}
@@ -429,11 +490,11 @@ void PathfindZoneManager::calculateZones( PathfindCell **map, PathfindLayer laye
 	}
 
 	//THIS BLOCK IS 20%
-	ZoneBlock::flattenZones(m_groundCliffZones, m_hierarchicalZones, m_maxZone);
-	ZoneBlock::flattenZones(m_groundWaterZones, m_hierarchicalZones, m_maxZone);
-	ZoneBlock::flattenZones(m_groundRubbleZones, m_hierarchicalZones, m_maxZone);
-	ZoneBlock::flattenZones(m_terrainZones, m_hierarchicalZones, m_maxZone);
-	ZoneBlock::flattenZones(m_crusherZones, m_hierarchicalZones, m_maxZone);
+	ZoneMembers::flatten(m_groundCliffZones, m_hierarchicalZones, m_maxZone);
+	ZoneMembers::flatten(m_groundWaterZones, m_hierarchicalZones, m_maxZone);
+	ZoneMembers::flatten(m_groundRubbleZones, m_hierarchicalZones, m_maxZone);
+	ZoneMembers::flatten(m_terrainZones, m_hierarchicalZones, m_maxZone);
+	ZoneMembers::flatten(m_crusherZones, m_hierarchicalZones, m_maxZone);
 
 #ifdef DEBUG_QPF
 #if defined(DEBUG_LOGGING)

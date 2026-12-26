@@ -383,6 +383,29 @@ static void Resolve_Present_BackBuffer_Size(int gameW, int gameH, bool isWindowe
 	}
 }
 
+static bool s_vsync = true;
+
+// Direct3D 8 itself takes nothing but the default for a window, and for DXVK the interval stands in dxvk.conf
+static bool Driver_Switches_VSync()
+{
+	const char *const name = GeneralsX::Graphics::getActiveGraphicsDriverName();
+	return strcmp(name, "dxvk") != 0 && strcmp(name, "d3d8") != 0;
+}
+
+static UINT Resolve_Present_Interval()
+{
+	// GeneralsX @feature fbraz 25/11/2026 Allow backends to opt into immediate presentation without vsync throttling
+	if (GeneralsX::Graphics::getActiveGraphicsDriverCaps().preferImmediatePresent)
+		return D3DPRESENT_INTERVAL_IMMEDIATE;
+	if (!s_vsync && Driver_Switches_VSync())
+		return D3DPRESENT_INTERVAL_IMMEDIATE;
+	// GeneralsX @bugfix fbraz3 17/12/2026 d3d8to9 requires an explicit non-default interval when Windowed=TRUE to enable VSync.
+	// Native DXVK D3D8 rejects Windowed=TRUE with D3DPRESENT_INTERVAL_ONE and uses dxvk.conf (d3d9.presentInterval = 1) instead.
+	if (strcmp(GeneralsX::Graphics::getActiveGraphicsDriverName(), "d3d8to9") == 0)
+		return D3DPRESENT_INTERVAL_ONE;
+	return D3DPRESENT_INTERVAL_DEFAULT;
+}
+
 DX8FrameStatistics DX8Wrapper::FrameStatistics;
 static DX8FrameStatistics LastFrameStatistics;
 
@@ -403,6 +426,8 @@ bool								DX8Wrapper::_EnableTriangleDraw						= true;
 
 int								DX8Wrapper::CurRenderDevice							= -1;
 int								DX8Wrapper::ResolutionWidth							= DEFAULT_RESOLUTION_WIDTH;
+int								DX8Wrapper::CanvasWidth								= 0;
+int								DX8Wrapper::CanvasHeight							= 0;
 int								DX8Wrapper::ResolutionHeight							= DEFAULT_RESOLUTION_HEIGHT;
 int								DX8Wrapper::BitDepth										= DEFAULT_BIT_DEPTH;
 int								DX8Wrapper::TextureBitDepth							= DEFAULT_TEXTURE_BIT_DEPTH;
@@ -1417,18 +1442,7 @@ bool DX8Wrapper::Set_Render_Device(int dev, int width, int height, int bits, int
 	_PresentParameters.EnableAutoDepthStencil = TRUE;				// Driver will attempt to match Z-buffer depth
 	_PresentParameters.Flags=0;											// We're not going to lock the backbuffer
 
-	_PresentParameters.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_DEFAULT;
-	// GeneralsX @feature fbraz 25/11/2026 Allow backends to opt into immediate presentation without vsync throttling
-	if (GeneralsX::Graphics::getActiveGraphicsDriverCaps().preferImmediatePresent)
-	{
-		_PresentParameters.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
-	}
-	else if (strcmp(GeneralsX::Graphics::getActiveGraphicsDriverName(), "d3d8to9") == 0)
-	{
-		// GeneralsX @bugfix fbraz3 17/12/2026 d3d8to9 requires an explicit non-default interval when Windowed=TRUE to enable VSync.
-		// Native DXVK D3D8 rejects Windowed=TRUE with D3DPRESENT_INTERVAL_ONE and uses dxvk.conf (d3d9.presentInterval = 1) instead.
-		_PresentParameters.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_ONE;
-	}
+	_PresentParameters.FullScreen_PresentationInterval = Resolve_Present_Interval();
 	_PresentParameters.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
 
 	/*
@@ -1644,6 +1658,28 @@ bool DX8Wrapper::Toggle_Windowed()
 	return false;
 }
 
+bool DX8Wrapper::Can_Switch_VSync()
+{
+	return Driver_Switches_VSync();
+}
+
+bool DX8Wrapper::Get_VSync()
+{
+	return s_vsync;
+}
+
+void DX8Wrapper::Set_VSync(bool on)
+{
+	if (s_vsync == on)
+		return;
+	s_vsync = on;
+	if (!IsInitted || D3DDevice == nullptr || !Can_Switch_VSync())
+		return;
+	_PresentParameters.FullScreen_PresentationInterval = Resolve_Present_Interval();
+	if (Reset_Device())
+		Pillarbox_Setup(ResolutionWidth, ResolutionHeight);
+}
+
 void DX8Wrapper::Set_Swap_Interval(int swap)
 {
 	switch (swap) {
@@ -1754,7 +1790,10 @@ void DX8Wrapper::Get_Render_Target_Resolution(int & set_w,int & set_h,int & set_
 {
 	WWASSERT(IsInitted);
 
-	if (CurrentRenderTarget != nullptr) {
+	if (Get_Canvas(set_w, set_h)) {
+		set_bits			= BitDepth;
+		set_windowed	= IsWindowed;
+	} else if (CurrentRenderTarget != nullptr) {
 		D3DSURFACE_DESC info;
 		CurrentRenderTarget->GetDesc (&info);
 

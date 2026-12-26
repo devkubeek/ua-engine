@@ -52,6 +52,8 @@
 
 
 bool SortingRendererClass::_EnableTriangleDraw=true;
+bool SortingRendererClass::_KeepCover=false;
+unsigned long SortingRendererClass::_GlowShader=0;
 static unsigned DEFAULT_SORTING_POLY_COUNT = 16384;	// (count * 3) must be less than 65536
 static unsigned DEFAULT_SORTING_VERTEX_COUNT = 32768;	// count must be less than 65536
 
@@ -586,9 +588,25 @@ void SortingRendererClass::Flush_Sorting_Pool()
 			}
 
 			Apply_Render_State(start_node->sorting_state);
+			if (_KeepCover)
+			{
+				// what glows is only added to the picture: the brighter it is, the less is left of what lies below.
+				// Its pictures have no alpha, so a small shader puts the brightness there.
+				const ShaderClass& shader = start_node->sorting_state.shader;
+				const bool covers = shader.Get_Dst_Blend_Func() == ShaderClass::DSTBLEND_ONE_MINUS_SRC_ALPHA;
+				const bool glows = _GlowShader != 0
+					&& shader.Get_Src_Blend_Func() == ShaderClass::SRCBLEND_ONE && shader.Get_Dst_Blend_Func() == ShaderClass::DSTBLEND_ONE
+					&& shader.Get_Primary_Gradient() == ShaderClass::GRADIENT_MODULATE && shader.Get_Texturing() == ShaderClass::TEXTURING_ENABLE
+					&& shader.Get_Secondary_Gradient() == ShaderClass::SECONDARY_GRADIENT_DISABLE && shader.Get_Alpha_Test() == ShaderClass::ALPHATEST_DISABLE
+					&& start_node->sorting_state.Textures[0] != nullptr && start_node->sorting_state.Textures[1] == nullptr;
+				DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, covers || glows ? 0xF : 0x7);
+				DX8Wrapper::Set_Pixel_Shader(glows ? _GlowShader : 0);
+			}
 			Renderer::Draw_Triangles((start - chunkOffset) * 3, end - start, 0, overlapping_vertex_count);
 			start = end;
 		}
+		if (_KeepCover)
+			DX8Wrapper::Set_Pixel_Shader(0);
 
 		chunkOffset += chunkCount;
 	}
@@ -646,6 +664,8 @@ void SortingRendererClass::Flush()
 	DX8Wrapper::_Enable_Triangle_Draw(_EnableTriangleDraw);
 	Flush_Sorting_Pool();
 	DX8Wrapper::_Enable_Triangle_Draw(old_enable);
+	if (_KeepCover)
+		DX8Wrapper::Set_DX8_Render_State(D3DRS_COLORWRITEENABLE, 0x7);
 
 	Renderer::Set_Index_Buffer(nullptr,0);
 	Renderer::Set_Vertex_Buffer(nullptr);

@@ -85,6 +85,9 @@
 #include "GameClient/Keyboard.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/Shell.h"
+#include "GameClient/UAMoment.h"
+#include "GameClient/UAScreens.h"
+#include "GameClient/UAStyle.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GadgetStaticText.h"
 #include "GameClient/GadgetTextEntry.h"
@@ -282,6 +285,7 @@ void ScoreScreenEnableControls(Bool enable)
 }
 
 extern Bool DontShowMainMenu; //KRIS
+extern Bool g_uaStartLast;	// UA build: SkirmishGameOptionsMenu.cpp
 Bool g_playMusic = FALSE;
 Bool ReplayWasPressed = FALSE;
 /** Initialize the ScoreScreen */
@@ -401,6 +405,12 @@ void ScoreScreenInit( WindowLayout *layout, void *userData )
 	}
 
 
+	// UA build: our own table. A battle against bots can be fought again at once
+	if (TheGameLogic->isInMultiplayerGame() || TheGameLogic->isInSkirmishGame() || (TheGameLogic->isInReplayGame() && TheRecorder->isMultiplayer()))
+		UAScreens_score(layout, screenType == SCORESCREEN_SKIRMISH, screenType == SCORESCREEN_LAN);
+
+	UAMoment_over();
+
 	// Make Sure the layout is visible
 	layout->hide( FALSE );
 
@@ -429,6 +439,7 @@ void FixupScoreScreenMovieWindow()
 void ScoreScreenShutdown( WindowLayout *layout, void *userData )
 {
 	DontShowMainMenu = FALSE; //KRIS
+	UAMoment_newMatch();
 
 	// hide the layout
 	layout->hide( TRUE );
@@ -592,6 +603,13 @@ WindowMsgHandledType ScoreScreenSystem( GameWindow *window, UnsignedInt msg,
 				if( ReplaySimulation::getReplayCount() > 0 )
 				{
 					TheGameEngine->setQuitting(TRUE);
+				}
+				else if (screenType == SCORESCREEN_SKIRMISH && UAStyle_on())
+				{
+					// UA build: "once more", the setup screen below starts with the last choice
+					g_uaStartLast = TRUE;
+					TheShell->pop();
+					TheCampaignManager->setCampaign(AsciiString::TheEmptyString);
 				}
 				else
 				{

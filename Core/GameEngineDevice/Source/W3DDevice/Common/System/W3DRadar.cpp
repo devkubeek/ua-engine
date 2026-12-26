@@ -36,6 +36,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 
+#include "GameLogic/Module/ContainModule.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
@@ -53,6 +54,7 @@
 #include "GameClient/Water.h"
 #include "W3DDevice/Common/W3DRadar.h"
 #include "GameNetwork/UAPause.h"
+#include "GameClient/UAHud.h"
 #if RTS_ZEROHOUR
 #include "Common/NameKeyGenerator.h"
 #include "Common/ThingTemplate.h"
@@ -293,88 +295,104 @@ void W3DRadar::drawHeroIcon( Int pixelX, Int pixelY, Int width, Int height, cons
 //-------------------------------------------------------------------------------------------------
 void W3DRadar::drawViewBox( Int pixelX, Int pixelY, Int width, Int height )
 {
-	ICoord2D ulScreen;
-	ICoord2D ulRadar;
-	Coord3D ulWorld;
-	ICoord2D ulPixel;
-	ICoord2D pixelStart, pixelEnd;
-	ICoord2D clipStart, clipEnd;
-	Real lineWidth = 1.0f;
-	Color topColor = GameMakeColor( 225, 225, 0, 255 );
-	Color bottomColor = GameMakeColor( 158, 158, 0, 255 );
-
-	//
-	// setup the clipping region ... note that this clipping region is not over just the
-	// radar image area ... it's in the WHOLE window available for the radar
-	//
-	IRegion2D clipRegion;
-	ICoord2D radarWindowSize, radarWindowScreenPos;
-	m_radarWindow->winGetSize( &radarWindowSize.x, &radarWindowSize.y );
-	m_radarWindow->winGetScreenPosition( &radarWindowScreenPos.x, &radarWindowScreenPos.y );
-	clipRegion.lo.x = radarWindowScreenPos.x;
-	clipRegion.lo.y = radarWindowScreenPos.y;
-	clipRegion.hi.x = radarWindowScreenPos.x + radarWindowSize.x;
-	clipRegion.hi.y = radarWindowScreenPos.y + radarWindowSize.y;
-
-	// convert top left of screen into world position
-	TheTacticalView->getOrigin( &ulScreen.x, &ulScreen.y );
-	if( TheTacticalView->screenToWorldAtZ( &ulScreen, &ulWorld, getTerrainAverageZ() ) == PlaneClass::NO_INTERSECTION )
+	// UA build: what the camera sees: bright corners, a thin line between them and a breath of light inside. A dark edge
+	// keeps it apart from the yellow and coloured marks on any ground
+	ICoord2D screen;
+	Coord3D world;
+	TheTacticalView->getOrigin( &screen.x, &screen.y );
+	if( TheTacticalView->screenToWorldAtZ( &screen, &world, getTerrainAverageZ() ) == PlaneClass::NO_INTERSECTION )
 		return;
 
-	// convert world to radar coords
- 	ulRadar.x = ulWorld.x / (m_mapExtent.width() / static_cast<float>(RADAR_CELL_WIDTH));
- 	ulRadar.y = ulWorld.y / (m_mapExtent.height() / static_cast<float>(RADAR_CELL_HEIGHT));
+	// the lines may run over the whole window of the radar, not only over the picture of the map
+	IRegion2D clip;
+	ICoord2D size;
+	m_radarWindow->winGetSize( &size.x, &size.y );
+	m_radarWindow->winGetScreenPosition( &clip.lo.x, &clip.lo.y );
+	clip.hi.x = clip.lo.x + size.x;
+	clip.hi.y = clip.lo.y + size.y;
 
-	//
-	// convert radar point to actual pixel coords on the screen, shifted
-	// into position on the radar for where the radar is drawn and the size of the
-	// area that the radar is drawn in
-	//
-	radarToPixel( &ulRadar, &ulPixel, pixelX, pixelY, width, height );
+	// upper left, upper right, lower right, lower left
+	ICoord2D radar, p[ 4 ];
+	radar.x = world.x / (m_mapExtent.width() / static_cast<float>(RADAR_CELL_WIDTH));
+	radar.y = world.y / (m_mapExtent.height() / static_cast<float>(RADAR_CELL_HEIGHT));
+	for( Int i = 0; i < 4; ++i )
+	{
+		radar.x += m_viewBox[ i ].x;
+		radar.y += m_viewBox[ i ].y;
+		radarToPixel( &radar, &p[ i ], pixelX, pixelY, width, height );
+	}
 
-	//
-	// using our view box offset array, convert each of those radar cell offset points
-	// into screen pixels and draw the box.  The view box array is setup with the
-	// first index containing (0,0) (the point we just converted in theory), with cell
-	// offsets to each of the other corners in the following order
-	// (upper left, upper right, lower right, lower left)
-	//
-	ICoord2D radar;
+	const Real unit = max( 1.0f, size.x / 282.0f );
+	const auto line = [ & ]( Real x0, Real y0, Real x1, Real y1, Real wide, Color c )
+	{
+		ICoord2D from = { (Int)(x0 + 0.5f), (Int)(y0 + 0.5f) }, to = { (Int)(x1 + 0.5f), (Int)(y1 + 0.5f) }, a, b;
+		if( ClipLine2D( &from, &to, &a, &b, &clip ) )
+			TheDisplay->drawLine( a.x, a.y, b.x, b.y, wide, c );
+	};
 
-	// top line
-	pixelStart = ulPixel;
-	radar.x = ulRadar.x + m_viewBox[ 1 ].x;
-	radar.y = ulRadar.y + m_viewBox[ 1 ].y;
-	radarToPixel( &radar, &pixelEnd, pixelX, pixelY, width, height );
-	if( ClipLine2D( &pixelStart, &pixelEnd, &clipStart, &clipEnd, &clipRegion ) )
-		TheDisplay->drawLine( clipStart.x, clipStart.y, clipEnd.x, clipEnd.y,
-													lineWidth, topColor );
+	// the light inside, in rows: the shape is a trapezium, seldom more than fifty pixels high
+	Int top = p[ 0 ].y, bottom = p[ 0 ].y;
+	for( Int i = 1; i < 4; ++i )
+	{
+		top = min( top, p[ i ].y );
+		bottom = max( bottom, p[ i ].y );
+	}
+	const Int row = max( 2, (bottom - top) / 24 );
+	for( Int y = max( top, clip.lo.y ); y < min( bottom, clip.hi.y ); y += row )
+	{
+		const Real at = y + row * 0.5f;
+		Real left = 1e9f, right = -1e9f;
+		for( Int i = 0; i < 4; ++i )
+		{
+			const ICoord2D &a = p[ i ], &b = p[ (i + 1) & 3 ];
+			if( (a.y <= at) == (b.y <= at) )
+				continue;
+			const Real x = a.x + (at - a.y) * (b.x - a.x) / (b.y - a.y);
+			left = min( left, x );
+			right = max( right, x );
+		}
+		const Int x0 = max( clip.lo.x, (Int)left ), x1 = min( clip.hi.x, (Int)right );
+		if( x1 > x0 )
+			TheDisplay->drawFillRect( x0, y, x1 - x0, min( row, min( bottom, clip.hi.y ) - y ), GameMakeColor( 255, 250, 232, 30 ) );
+	}
 
-  // right line
-	pixelStart = pixelEnd;
-	radar.x += m_viewBox[ 2 ].x;
-	radar.y += m_viewBox[ 2 ].y;
-	radarToPixel( &radar, &pixelEnd, pixelX, pixelY, width, height );
-	if( ClipLine2D( &pixelStart, &pixelEnd, &clipStart, &clipEnd, &clipRegion ) )
-		TheDisplay->drawLine( clipStart.x, clipStart.y, clipEnd.x, clipEnd.y,
-													lineWidth, topColor, bottomColor );
+	const Color dark = GameMakeColor( 8, 10, 10, 210 ), thin = GameMakeColor( 255, 250, 232, 120 ), bright = GameMakeColor( 255, 251, 238, 255 );
+	for( Int i = 0; i < 4; ++i )
+	{
+		const ICoord2D &a = p[ i ], &b = p[ (i + 1) & 3 ];
+		line( a.x, a.y, b.x, b.y, 3.0f * unit, GameMakeColor( 8, 10, 10, 90 ) );
+		line( a.x, a.y, b.x, b.y, unit, thin );
+	}
+	for( Int pass = 0; pass < 2; ++pass )
+		for( Int i = 0; i < 4; ++i )
+			for( Int n = 1; n <= 3; n += 2 )
+			{
+				const ICoord2D &a = p[ i ], &b = p[ (i + n) & 3 ];
+				const Real dx = b.x - a.x, dy = b.y - a.y, length = sqrtf( dx * dx + dy * dy );
+				if( length < 1.0f )
+					continue;
+				const Real part = min( 0.36f, 13.0f * unit / length ), out = pass ? 0.0f : unit / length;
+				line( a.x - dx * out, a.y - dy * out, a.x + dx * (part + out), a.y + dy * (part + out), (pass ? 2.0f : 4.0f) * unit, pass ? bright : dark );
+			}
+}
 
-  // bottom line
-	pixelStart = pixelEnd;
-	radar.x += m_viewBox[ 3 ].x;
-	radar.y += m_viewBox[ 3 ].y;
-	radarToPixel( &radar, &pixelEnd, pixelX, pixelY, width, height );
-	if( ClipLine2D( &pixelStart, &pixelEnd, &clipStart, &clipEnd, &clipRegion ) )
-		TheDisplay->drawLine( clipStart.x, clipStart.y, clipEnd.x, clipEnd.y,
-													lineWidth, bottomColor );
-
-  // left line
-	pixelStart = pixelEnd;
-	pixelEnd = ulPixel;
-	if( ClipLine2D( &pixelStart, &pixelEnd, &clipStart, &clipEnd, &clipRegion ) )
-		TheDisplay->drawLine( clipStart.x, clipStart.y, clipEnd.x, clipEnd.y,
-													lineWidth, bottomColor, topColor );
-
+// ------------------------------------------------------------------------------------------------
+/// UA build: a sign that closes in on its place: a ring for an attack and the like, a diamond for the beacon of a friend
+static void uaDrawPulse( const ICoord2D& at, Int size, Color bright, Color deep, Bool diamond, Int pixelX, Int pixelY, Int width, Int height, const IRegion2D& clip )
+{
+	const Real unit = max( 1.0f, width / 282.0f ), x = pixelX + (at.x + 0.5f) * width / RADAR_CELL_WIDTH, y = pixelY + (RADAR_CELL_HEIGHT - 0.5f - at.y) * height / RADAR_CELL_HEIGHT;
+	const Int sides = diamond ? 4 : 20;
+	const Real reach = size * (Real)width / RADAR_CELL_WIDTH;
+	UnsignedByte r, g, b, a;
+	GameGetColorComponents( bright, &r, &g, &b, &a );
+	for( Int pass = 0; pass < 2; ++pass )
+		for( Int i = 0; i < sides; ++i )
+		{
+			const Real t0 = 2.0f * PI * i / sides, t1 = 2.0f * PI * (i + 1) / sides;
+			ICoord2D from = { (Int)(x + reach * sinf( t0 )), (Int)(y - reach * cosf( t0 )) }, to = { (Int)(x + reach * sinf( t1 )), (Int)(y - reach * cosf( t1 )) }, p, q;
+			if( ClipLine2D( &from, &to, &p, &q, const_cast<IRegion2D *>( &clip ) ) )
+				TheDisplay->drawLine( p.x, p.y, q.x, q.y, (pass ? 2.0f : 4.0f) * unit, pass ? (i & 1 ? deep : bright) : GameMakeColor( 8, 10, 10, a / 2 ) );
+		}
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -382,18 +400,13 @@ void W3DRadar::drawViewBox( Int pixelX, Int pixelY, Int width, Int height )
 void W3DRadar::drawSingleBeaconEvent( Int pixelX, Int pixelY, Int width, Int height, Int index )
 {
 	RadarEvent *event = &(m_event[index]);
-	ICoord2D tri[ 3 ];
-	ICoord2D start, end;
-	Real angle, addAngle;
 	Color startColor, endColor;
-	Real lineWidth = 1.0f;
 	UnsignedInt currentFrame = TheGameLogic->getFrame();
 	UnsignedInt frameDiff;							// frames the event has been alive for
 	Real maxEventSize = width / 10.0f;   // max size of the event marker
 	Int minEventSize = 6;     // min size of the event marker
 	Int eventSize;									 // current size of a marker to draw
 	const Real TIME_FROM_FULL_SIZE_TO_SMALL_SIZE = static_cast<float>(LOGICFRAMES_PER_SECOND) * 1.5;
-	Real totalAnglesToSpin = 2.0f * PI;  ///< spin around this many angles going from big to small
 	UnsignedByte r, g, b, a;
 
 	// setup screen clipping region
@@ -412,27 +425,6 @@ void W3DRadar::drawSingleBeaconEvent( Int pixelX, Int pixelY, Int width, Int hei
 	// we never let the event size get too small
 	if( eventSize < minEventSize )
 		eventSize = minEventSize;
-
-	// compute how much "angle" we will add to each point to make it rotate as it's getting small
-	addAngle = -totalAnglesToSpin * (frameDiff / TIME_FROM_FULL_SIZE_TO_SMALL_SIZE);
-
-	// create a triangle around the event
-	angle = 0.0f - addAngle;
-	tri[ 0 ].x = REAL_TO_INT( (DOUBLE_TO_REAL( Cos( angle ) ) * eventSize) + event->radarLoc.x );
-	tri[ 0 ].y = REAL_TO_INT( (DOUBLE_TO_REAL( Sin( angle ) ) * eventSize) + event->radarLoc.y );
-
-	angle = 2.0f * PI / 3.0f - addAngle;
-	tri[ 1 ].x = REAL_TO_INT( (DOUBLE_TO_REAL( Cos( angle ) ) * eventSize) + event->radarLoc.x );
-	tri[ 1 ].y = REAL_TO_INT( (DOUBLE_TO_REAL( Sin( angle ) ) * eventSize) + event->radarLoc.y );
-
-	angle = -2.0f * PI / 3.0f - addAngle;
-	tri[ 2 ].x = REAL_TO_INT( (DOUBLE_TO_REAL( Cos( angle ) ) * eventSize) + event->radarLoc.x );
-	tri[ 2 ].y = REAL_TO_INT( (DOUBLE_TO_REAL( Sin( angle ) ) * eventSize) + event->radarLoc.y );
-
-	// translate radar coords to screen coords
-	radarToPixel( &tri[ 0 ], &tri[ 0 ], pixelX, pixelY, width, height );
-	radarToPixel( &tri[ 1 ], &tri[ 1 ], pixelX, pixelY, width, height );
-	radarToPixel( &tri[ 2 ], &tri[ 2 ], pixelX, pixelY, width, height );
 
 	//
 	// make the colors we're going to use, when we're at our smallest size we will start to
@@ -467,13 +459,7 @@ void W3DRadar::drawSingleBeaconEvent( Int pixelX, Int pixelY, Int width, Int hei
 	}
 	endColor = GameMakeColor( r, g, b, a );
 
-	// draw the lines
-	if( ClipLine2D( &tri[ 0 ], &tri[ 1 ], &start, &end, &clipRegion ) )
-		TheDisplay->drawLine( start.x, start.y, end.x, end.y, lineWidth, startColor, endColor );
-	if( ClipLine2D( &tri[ 1 ], &tri[ 2 ], &start, &end, &clipRegion ) )
-		TheDisplay->drawLine( start.x, start.y, end.x, end.y, lineWidth, startColor, endColor );
-	if( ClipLine2D( &tri[ 2 ], &tri[ 0 ], &start, &end, &clipRegion ) )
-		TheDisplay->drawLine( start.x, start.y, end.x, end.y, lineWidth, startColor, endColor );
+	uaDrawPulse( event->radarLoc, eventSize, startColor, endColor, TRUE, pixelX, pixelY, width, height, clipRegion );
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -481,18 +467,13 @@ void W3DRadar::drawSingleBeaconEvent( Int pixelX, Int pixelY, Int width, Int hei
 void W3DRadar::drawSingleGenericEvent( Int pixelX, Int pixelY, Int width, Int height, Int index )
 {
 	RadarEvent *event = &(m_event[index]);
-	ICoord2D tri[ 3 ];
-	ICoord2D start, end;
-	Real angle, addAngle;
 	Color startColor, endColor;
-	Real lineWidth = 1.0f;
 	UnsignedInt currentFrame = TheGameLogic->getFrame();
 	UnsignedInt frameDiff;							// frames the event has been alive for
 	Real maxEventSize = width / 2.0f;   // max size of the event marker
 	Int minEventSize = 6;     // min size of the event marker
 	Int eventSize;									 // current size of a marker to draw
 	const Real TIME_FROM_FULL_SIZE_TO_SMALL_SIZE = static_cast<float>(LOGICFRAMES_PER_SECOND) * 1.5;
-	Real totalAnglesToSpin = 2.0f * PI;  ///< spin around this many angles going from big to small
 	UnsignedByte r, g, b, a;
 
 	// setup screen clipping region
@@ -511,27 +492,6 @@ void W3DRadar::drawSingleGenericEvent( Int pixelX, Int pixelY, Int width, Int he
 	// we never let the event size get too small
 	if( eventSize < minEventSize )
 		eventSize = minEventSize;
-
-	// compute how much "angle" we will add to each point to make it rotate as it's getting small
-	addAngle = totalAnglesToSpin * (frameDiff / TIME_FROM_FULL_SIZE_TO_SMALL_SIZE);
-
-	// create a triangle around the event
-	angle = 0.0f - addAngle;
-	tri[ 0 ].x = REAL_TO_INT( (DOUBLE_TO_REAL( Cos( angle ) ) * eventSize) + event->radarLoc.x );
-	tri[ 0 ].y = REAL_TO_INT( (DOUBLE_TO_REAL( Sin( angle ) ) * eventSize) + event->radarLoc.y );
-
-	angle = 2.0f * PI / 3.0f - addAngle;
-	tri[ 1 ].x = REAL_TO_INT( (DOUBLE_TO_REAL( Cos( angle ) ) * eventSize) + event->radarLoc.x );
-	tri[ 1 ].y = REAL_TO_INT( (DOUBLE_TO_REAL( Sin( angle ) ) * eventSize) + event->radarLoc.y );
-
-	angle = -2.0f * PI / 3.0f - addAngle;
-	tri[ 2 ].x = REAL_TO_INT( (DOUBLE_TO_REAL( Cos( angle ) ) * eventSize) + event->radarLoc.x );
-	tri[ 2 ].y = REAL_TO_INT( (DOUBLE_TO_REAL( Sin( angle ) ) * eventSize) + event->radarLoc.y );
-
-	// translate radar coords to screen coords
-	radarToPixel( &tri[ 0 ], &tri[ 0 ], pixelX, pixelY, width, height );
-	radarToPixel( &tri[ 1 ], &tri[ 1 ], pixelX, pixelY, width, height );
-	radarToPixel( &tri[ 2 ], &tri[ 2 ], pixelX, pixelY, width, height );
 
 	//
 	// make the colors we're going to use, when we're at our smallest size we will start to
@@ -566,13 +526,7 @@ void W3DRadar::drawSingleGenericEvent( Int pixelX, Int pixelY, Int width, Int he
 	}
 	endColor = GameMakeColor( r, g, b, a );
 
-	// draw the lines
-	if( ClipLine2D( &tri[ 0 ], &tri[ 1 ], &start, &end, &clipRegion ) )
-		TheDisplay->drawLine( start.x, start.y, end.x, end.y, lineWidth, startColor, endColor );
-	if( ClipLine2D( &tri[ 1 ], &tri[ 2 ], &start, &end, &clipRegion ) )
-		TheDisplay->drawLine( start.x, start.y, end.x, end.y, lineWidth, startColor, endColor );
-	if( ClipLine2D( &tri[ 2 ], &tri[ 0 ], &start, &end, &clipRegion ) )
-		TheDisplay->drawLine( start.x, start.y, end.x, end.y, lineWidth, startColor, endColor );
+	uaDrawPulse( event->radarLoc, eventSize, startColor, endColor, FALSE, pixelX, pixelY, width, height, clipRegion );
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -633,6 +587,43 @@ static Bool uaDroneSideIsEast(const Player *owner, Bool *known)
 		if (TheScriptEngine->uaGetFlag(fe)) { *known = TRUE; return TRUE; }
 	}
 	return FALSE;
+}
+
+// UA build: 1 = trench of a lane, 2 = tower of a gate, 0 = anything else. They get a mark of their own, see drawIcons()
+static Int uaTrenchKind( const Object *obj )
+{
+	// the map names them Rz, side W or E, L for a trench of a lane or G for a gate gun, lane, place in the lane
+	const char *name = obj->getName().str();
+	if (!obj->isKindOf(KINDOF_STRUCTURE) || name[0] != 'R' || name[1] != 'z' || (name[2] != 'W' && name[2] != 'E'))
+		return 0;
+	return name[3] == 'L' ? 1 : name[3] == 'G' ? 2 : 0;
+}
+
+// UA build: houses of nobody on the Rubizh map were white dots, stronger than troops and trenches. What can be taken or gives money stays
+static Bool uaIsScenery( const Object *obj )
+{
+	// the houses belong to a player of the map, not to the neutral one
+	return obj->isKindOf(KINDOF_STRUCTURE) && UAHud_sideOfObject(obj) == 0 && !obj->isKindOf(KINDOF_TECH_BUILDING) && !obj->isKindOf(KINDOF_SUPPLY_SOURCE);
+}
+
+// UA build: a house of the map that troops may enter. While somebody is inside it belongs to him, else to nobody
+static Bool uaIsHouse( const Object *obj )
+{
+	const ContainModuleInterface *contain = obj->getContain();
+	return contain && contain->isGarrisonable() && obj->isKindOf(KINDOF_STRUCTURE) && uaTrenchKind(obj) == 0 && !obj->isKindOf(KINDOF_TECH_BUILDING)
+		&& strcmp(obj->getTemplate()->getDefaultOwningSide().str(), "Civilian") == 0;
+}
+
+// UA build: side of the troops in a house as far as this player knows it, 0 = looks empty. An ambush of hidden soldiers does not give itself away
+static Int uaHouseSide( const Object *house, const Player *viewer )
+{
+	const ContainModuleInterface *contain = house->getContain();
+	if (contain->getContainCount() == 0)
+		return 0;
+	// who watches without an army sees everything
+	if (viewer && viewer->isPlayerActive() && contain->getApparentControllingPlayer(viewer) != house->getControllingPlayer())
+		return 0;
+	return UAHud_sideOfObject(house);
 }
 
 #endif
@@ -696,6 +687,28 @@ void W3DRadar::drawIcons( Int pixelX, Int pixelY, Int width, Int height )
 		}
 	}
 #if RTS_ZEROHOUR
+	// the trenches of the lanes and the towers of the gates: squares in the colour of their side. The bar on top says
+	// which ones stand, so nothing is given away. They are not on the list of the radar, the map knows them by name
+	if (UAHud_fixedCamera() && TheScriptEngine)
+		for (Int i = 0; i < 2 * 3 * 5; ++i)
+		{
+			const Bool gate = i % 5 >= 3;
+			AsciiString unit;
+			unit.format("Rz%c%c%d%d", i >= 15 ? 'E' : 'W', gate ? 'G' : 'L', i / 5 % 3, gate ? i % 5 - 3 : i % 5);
+			const Object *obj = TheScriptEngine->getUnitNamed(unit);
+			if (!obj || obj->isEffectivelyDead())
+				continue;
+			ICoord2D tr, tc;
+			tr.x = obj->getPosition()->x / (m_mapExtent.width() / static_cast<float>(RADAR_CELL_WIDTH));
+			tr.y = obj->getPosition()->y / (m_mapExtent.height() / static_cast<float>(RADAR_CELL_HEIGHT));
+			radarToPixel(&tr, &tc, pixelX, pixelY, width, height);
+			const Int half = max(2, REAL_TO_INT(height * (gate ? 0.012f : 0.019f) + 0.5f)), line = max(1, height / 200);
+			const Int side = UAHud_sideOfObject(obj);
+			TheDisplay->drawFillRect(tc.x - half - line, tc.y - half - line, 2 * (half + line), 2 * (half + line), GameMakeColor(10, 12, 10, 235));
+			TheDisplay->drawFillRect(tc.x - half, tc.y - half, 2 * half, 2 * half,
+				side == 1 ? GameMakeColor(92, 152, 255, 255) : side == 2 ? GameMakeColor(236, 78, 58, 255) : GameMakeColor(150, 154, 138, 255));
+		}
+
 	const RadarObject *lists[2] = { m_objectList, m_localObjectList };
 	for (Int li = 0; li < 2; ++li)
 	{
@@ -838,6 +851,9 @@ void W3DRadar::renderObjectList( const RadarObject *listHead, TextureClass *text
 	int pitch;
 	void *pBits = surface->Lock(&pitch);
 	const unsigned int bytesPerPixel = Get_Bytes_Per_Pixel(surfaceDesc.Format);
+#if RTS_ZEROHOUR
+	const Bool onRubizh = UAHud_fixedCamera();
+#endif
 
 	for( const RadarObject *rObj = listHead; rObj; rObj = rObj->friend_getNext() )
 	{
@@ -846,6 +862,13 @@ void W3DRadar::renderObjectList( const RadarObject *listHead, TextureClass *text
 
 		// get object position
 		const Object *obj = rObj->friend_getObject();
+#if RTS_ZEROHOUR
+		// UA build: only houses with troops inside, and trenches have a mark of their own
+		const Bool house = onRubizh && uaIsHouse(obj);
+		const Int houseSide = house ? uaHouseSide(obj, player) : 0;
+		if (house ? houseSide == 0 : onRubizh && (uaIsScenery(obj) || uaTrenchKind(obj) != 0))
+			continue;
+#endif
 		const Coord3D *pos = obj->getPosition();
 
 		// compute object position as a radar blip
@@ -854,6 +877,13 @@ void W3DRadar::renderObjectList( const RadarObject *listHead, TextureClass *text
 
 		// get the color we're going to draw in
 		Color argbColor = rObj->getColor();
+#if RTS_ZEROHOUR
+		// UA build: supplies and what can be taken belong to nobody: the colour of money, white stood out more than troops
+		if (house)
+			argbColor = houseSide == 1 ? GameMakeColor(78, 138, 240, 255) : GameMakeColor(222, 74, 56, 255);
+		else if (onRubizh && UAHud_sideOfObject(obj) == 0)
+			argbColor = GameMakeColor(206, 170, 88, 255);
+#endif
 
 		// adjust the alpha for stealth units so they "fade/blink" on the radar for the controller
 		// if( obj->getRadarPriority() == RADAR_PRIORITY_LOCAL_UNIT_ONLY )
@@ -999,6 +1029,7 @@ W3DRadar::W3DRadar()
 	m_shroudSurfacePitch = 0;
 	m_shroudSurfaceFormat = WW3D_FORMAT_UNKNOWN;
 	m_shroudSurfacePixelSize = 0;
+	m_shroudVersion = 0;
 
 	m_textureWidth = RADAR_CELL_WIDTH;
 	m_textureHeight = RADAR_CELL_HEIGHT;
@@ -1449,6 +1480,8 @@ void W3DRadar::clearShroud()
 	if (!surface)
 		return;
 
+	m_shroudVersion = 0;		// UA build: drawSmoothShroud() has to paint it again
+
 	// fill to clear, shroud will make black.  Don't want to make something black that logic can't clear
 
 	int pitch;
@@ -1476,6 +1509,9 @@ void W3DRadar::setShroudLevel(Int shroudX, Int shroudY, CellShroudStatus setting
 
 	W3DShroud* shroud = TheTerrainRenderObject ? TheTerrainRenderObject->getShroud() : nullptr;
 	if (!shroud)
+		return;
+	// UA build: drawSmoothShroud() paints the texture
+	if (m_shroudSurfaceFormat == WW3D_FORMAT_A8R8G8B8 || m_shroudTextureFormat == WW3D_FORMAT_A8R8G8B8)
 		return;
 
 	Int mapMinX = shroudX * shroud->getCellWidth();
@@ -1558,6 +1594,33 @@ void W3DRadar::setShroudLevel(Int shroudX, Int shroudY, CellShroudStatus setting
 	}
 }
 
+// UA build: the fog of the minimap is the fog of the ground, so both glide together
+void W3DRadar::drawSmoothShroud()
+{
+	W3DShroud *shroud = TheTerrainRenderObject ? TheTerrainRenderObject->getShroud() : nullptr;
+	if (!shroud || !m_shroudTexture || m_shroudTextureFormat != WW3D_FORMAT_A8R8G8B8 || m_shroudVersion == shroud->getDrawnVersion())
+		return;
+	// half of the frames is enough for something that small
+	if (m_shroudVersion != 0 && (TheGameClient->getFrame() & 1))
+		return;
+	SurfaceClass *surface = m_shroudTexture->Get_Surface_Level();
+	if (!surface)
+		return;
+	int pitch;
+	if (char *bits = (char *)surface->Lock(&pitch))
+	{
+		for (Int y = 0; y < m_textureHeight; ++y, bits += pitch)
+			for (Int x = 0; x < m_textureWidth; ++x)
+			{
+				const Real level = shroud->getDrawnLevel((x + 0.5f) * m_xSample, (y + 0.5f) * m_ySample);
+				((UnsignedInt *)bits)[x] = (UnsignedInt)(255 - REAL_TO_INT(level)) << 24;
+			}
+		surface->Unlock();
+		m_shroudVersion = shroud->getDrawnVersion();
+	}
+	REF_PTR_RELEASE(surface);
+}
+
 void W3DRadar::beginSetShroudLevel()
 {
 	DEBUG_ASSERTCRASH( m_shroudSurface == nullptr, ("W3DRadar::beginSetShroudLevel: m_shroudSurface is expected null") );
@@ -1603,9 +1666,11 @@ void W3DRadar::draw( Int pixelX, Int pixelY, Int width, Int height )
 		static GameWindow *hud = nullptr;
 		static Int ox = 0, oy = 0, ow = 0, oh = 0;
 		GameWindow *w = TheWindowManager ? TheWindowManager->winGetWindowFromId( nullptr, TheNameKeyGenerator->nameToKey( "ControlBar.wnd:LeftHUD" ) ) : nullptr;
-		if (w && w != hud)
+		static Real scale = 0.0f;		// the player can change the size of the bar during a match
+		if (w && (w != hud || scale != UAHud_barScale()))
 		{
 			hud = w;
+			scale = UAHud_barScale();
 			w->winGetPosition(&ox, &oy);
 			w->winGetSize(&ow, &oh);
 		}
@@ -1673,6 +1738,8 @@ void W3DRadar::draw( Int pixelX, Int pixelY, Int width, Int height )
 
 	// draw the overlay image
  	TheDisplay->drawImage( m_overlayImage, ul.x, ul.y, lr.x, lr.y );
+
+	drawSmoothShroud();		// UA build
 
 	// draw the shroud image
 #if ENABLE_CONFIGURABLE_SHROUD

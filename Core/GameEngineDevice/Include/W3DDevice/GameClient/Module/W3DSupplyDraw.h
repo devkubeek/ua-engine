@@ -61,4 +61,5 @@ public:
 protected:
 	Int m_totalBones;
 	Int m_lastNumberShown;
+	const void* m_lastRenderObject;	///< UA: the hiding belongs to this one, a new model starts with everything shown
 };

@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include "W3DDevice/GameClient/UAFog.h"
 #include "WW3D2/matpass.h"
 #include "WW3D2/dx8wrapper.h"
 
@@ -45,6 +46,7 @@ public:
 	W3DShroudMaterialPassClass() : m_isTransparentObjectPass(FALSE) {}
 	virtual void	Install_Materials() const override;
 	virtual void	UnInstall_Materials() const override;
+	virtual bool	Covers_Back_Faces() const override { return true; }	///< UA build: else leaves seen from behind stay bright in the fog
 	void enableTransparentObjectPass(Bool enable) {m_isTransparentObjectPass = enable;}
 protected:
 	//customized version to deal with transparent (alpha-tested) polys.
@@ -89,10 +91,18 @@ public:
 	Int getNumShroudCellsX()	{return m_numCellsX;}
 	Real getCellWidth()			{return m_cellWidth;}	///<world-space width (x) of each shroud cell.
 	Real getCellHeight()		{return m_cellHeight;}	///<world-space height (y)of each shroud cell.
+	// UA build: the texture is finer than the cells and its edges glide, see UAFog.h
+	Real getTexelWidth()		{return m_cellWidth/UAFog::FINE;}	///<world-space width (x) of each texel of the shroud texture.
+	Real getTexelHeight()		{return m_cellHeight/UAFog::FINE;}
+	Real getDrawnLevel(Real worldX, Real worldY);	///<0..255 as it is on the screen now
+	Bool isAllBright(Real x0, Real y0, Real x1, Real y1);	///<is the shroud white on this piece of the world now, so that its pass would change nothing? When not sure, no.
+	UnsignedInt getDrawnVersion()	{return m_fogVersion;}	///<changes with the picture
+	static Bool s_uaPlainFog;			///<self-test: the stock look
+	static Real s_uaFogStep;			///<self-test: seconds between two frames of a film, 0 = by the clock
 	Int	 getTextureWidth()		{return m_dstTextureWidth;}	///<internal use by the shader system.
 	Int	 getTextureHeight()		{return m_dstTextureHeight;}
 	W3DShroudLevel getShroudLevel(Int x, Int y);
-	void setShroudLevel(Int x, Int y, W3DShroudLevel,Bool textureOnly=FALSE);
+	void setShroudLevel(Int x, Int y, W3DShroudLevel);
 	void setShroudFilter(Bool enable);	///<turns on bilinear filtering of shroud cells.
 	void setBorderShroudLevel(W3DShroudLevel level);	///<color that will appear in unused border terrain.
 	Real	getDrawOriginX()	{return m_drawOriginX;}	///<returns ws origin of first pixel in shroud texture.
@@ -115,8 +125,10 @@ protected:
 	Bool m_drawFogOfWar;					///<switch to draw alternate fog style instead of solid black
 	Bool m_clearDstTexture;				///<flag indicating we must clear video memory destination texture
 	W3DShroudLevel m_boderShroudLevel;			///<color used to clear the shroud border
-	W3DShroudLevel *m_finalFogData;			///<copy of logical shroud in an easier to access array.
-	W3DShroudLevel *m_currentFogData;		///<copy of intermediate logical shroud while it's interpolated.
-	void interpolateFogLevels(RECT *rect);		///<fade current fog levels to actual logic side levels.
-	void fillBorderShroudData(W3DShroudLevel level, SurfaceClass* pDestSurface);	///<fill the destination texture with a known value
+	UAFog m_fog;								///<UA build: what is drawn
+	enum { UA_MARGIN = 24 };		///< texels of dim land around the playable part, tools/gfx/shaders.py ("air") knows this number
+	Int m_margin;								///< UA_MARGIN on the Rubizh map, whose mountains go on outside; 0 on the others: black from the edge on
+	static Real getMarginLight(Real texels);	///< how bright the land is that far outside, 0..1
+	UnsignedInt m_fogVersion;
+	UnsignedInt getPixel(Int level);		///<colour of a texel of the texture
 };

@@ -41,8 +41,13 @@
 #include "Common/RandomValue.h"
 #include "Common/OptionPreferences.h"
 #include "Common/version.h"
+#include "Common/SkirmishPreferences.h"
+#include "Common/PlayerTemplate.h"
 #include "Common/GameLOD.h"
 #include "GameClient/AnimateWindowManager.h"
+#include "GameClient/UAGuide.h"
+#include "GameClient/UAMoment.h"
+#include "GameClient/UALang.h"
 #include "GameClient/ExtendedMessageBox.h"
 #include "GameClient/MessageBox.h"
 #include "GameClient/Display.h"
@@ -52,6 +57,7 @@
 #include "GameClient/HeaderTemplate.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/Shell.h"
+#include "GameClient/UAScreens.h"
 #include "GameClient/ShellHooks.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GameWindowManager.h"
@@ -70,6 +76,7 @@
 #include "GameNetwork/GameSpyOverlay.h"
 #endif
 #include "GameClient/GameWindowTransitions.h"
+#include "GameNetwork/GameInfo.h"
 #include "GameClient/ChallengeGenerals.h"
 #include "GeneralsX/AI/AIStrategyRegistry.h"
 
@@ -267,6 +274,7 @@ void AcceptResolution();
 void DeclineResolution();
 GameWindow *resAcceptMenu = nullptr;
 extern DisplaySettings oldDispSettings, newDispSettings;
+extern AsciiString UAOldResolution;
 extern Bool dispChanged;
 //static time_t timeStarted = 0, currentTime = 0;
 
@@ -406,6 +414,7 @@ static void shutdownComplete( WindowLayout *layout )
 {
 	isShuttingDown = FALSE;
 	g_uaMenuOverlay = nullptr;
+	UAMoment_photoOver();
 	for (Int uaI = 0; uaI < 3; ++uaI)
 	{
 		if (uaMenuLabels[uaI])
@@ -570,144 +579,130 @@ static void initLabelVersion()
 	}
 }
 
-// UA build: the Rubizh main menu, drawn over the stock one from three mod images (UA_MenuBg/Left/Right)
-static Int s_uaMenuChoice = 0;
-static Int s_uaTopFrames = 0;   // keep the overlay above the stock menu while its fade-in runs   // 1 quick battle, 2 full skirmish setup, 0 decided by Shift
-// Quick game, (custom game, only with the older mod picture), online, options, exit
-static const Int UA_BTN_OLD[5][4] = { {56,142,380,84}, {56,240,380,56}, {56,310,380,56}, {56,386,185,41}, {251,386,185,41} };
-static const Int UA_BTN_NEW[5][4] = { {56,142,380,84}, {0,0,0,0}, {56,240,380,84}, {56,344,185,41}, {251,344,185,41} };
+// UA build: the main screen of RUBIZH, drawn by code over the stock menu: a living scene (UAScenes) and the entries on the left
+#include "GameClient/UAScenes.h"
+#include "GameClient/UAStyle.h"
+#include "GameClient/UAUpdate.h"
+#include "GameClient/UAFront.h"
+#include "GameClient/UAArmory.h"
+#include "GameClient/UAScreens.h"
+#include "GameClient/UAMenu.h"
 
-// UA_MenuMain came with the menu that has only "quick game" and "online"; without it the mod still has the older picture
-static const Image *uaMenuLeftImage( const Int (**buttons)[4] )
+static Int s_uaMenuChoice = 0;		// what the skirmish screen does: 1 a fresh setup of the Rubizh map, 2 the setup of the last time, 0 decided by Shift
+extern Bool g_uaStartLast;			// SkirmishGameOptionsMenu.cpp: starts that setup at once
+static Int s_uaTopFrames = 0;		// keep the overlay above the stock menu while its fade-in runs
+
+enum UAEntry { UAE_BATTLE, UAE_LAST, UAE_FRIENDS, UAE_ARMIES, UAE_BATTLES, UAE_GUIDE, UAE_SETTINGS, UAE_EXIT, UAE_COUNT, UAE_BOTS, UAE_CONTINUE };		// the last two are on the page "Play"
+// x, y, width, height of 1280 x 720
+static const Real UA_ENTRY[UAE_COUNT][4] = { {69,212,313,88}, {69,306,313,52}, {69,384,313,44}, {69,432,313,44}, {69,480,313,44}, {69,528,313,44}, {69,576,313,44}, {69,624,313,44} };
+static Bool s_uaHasLast = FALSE;
+static UnicodeString s_uaLastText;
+static Int s_uaEntry = -1;			// under the pointer
+
+// "Ukraine, 3 on 3" of the saved setup
+static void uaReadLastSetup()
 {
-	const Image *img = TheMappedImageCollection ? TheMappedImageCollection->findImageByName("UA_MenuMain") : nullptr;
-	*buttons = img ? UA_BTN_NEW : UA_BTN_OLD;
-	if (!img && TheMappedImageCollection)
-		img = TheMappedImageCollection->findImageByName("UA_MenuLeft");
-	return img;
-}
-
-static Int uaMenuButtonAt( Int mx, Int my )
-{
-	if (!TheDisplay)
-		return -1;
-	const Real s = (Real)TheDisplay->getHeight() / 720.0f;
-	const Int (*UA_BTN)[4];
-	uaMenuLeftImage(&UA_BTN);
-	for (Int i = 0; i < 5; ++i)
-	{
-		const Int x = (Int)(UA_BTN[i][0] * s), y = (Int)(UA_BTN[i][1] * s);
-		if (mx >= x && my >= y && mx < x + (Int)(UA_BTN[i][2] * s) && my < y + (Int)(UA_BTN[i][3] * s))
-			return i;
-	}
-	return -1;
-}
-
-#include "UAMenuBattle.inl"
-
-// the fight on the model of the map; it runs by the clock on the wall and touches nothing of the game
-struct UAMenuCanvas : public uamb::Canvas
-{
-	const Image *m_pictures[uamb::PICTURES];
-	Int m_x, m_y, m_h;
-	Bool m_ready;
-
-	UAMenuCanvas() : m_x(0), m_y(0), m_h(0), m_ready(TRUE)
-	{
-		for (Int i = 0; i < uamb::PICTURES; ++i)
-		{
-			AsciiString name;
-			if (i < 160)
-				name.format("UA_MB%03d", i);
-			else if (i < uamb::CLOUD)
-				name.format("UA_MX%02d", i - 160);
-			else
-				name.format("UA_MC%d", i - uamb::CLOUD);
-			m_pictures[i] = TheMappedImageCollection->findImageByName(name.str());
-			if (!m_pictures[i])
-				m_ready = FALSE;	// an older mod
-		}
-	}
-	static Int channel( float v ) { return v <= 0.0f ? 0 : v >= 1.0f ? 255 : (Int)(v * 255.0f); }
-	virtual void sprite( int picture, float x, float y, float w, float h, float r, float g, float b, float a, bool light ) override
-	{
-		const Int x0 = m_x + (Int)floorf((x - w * 0.5f) * m_h + 0.5f), y0 = m_y + (Int)floorf((y - h * 0.5f) * m_h + 0.5f);
-		const Int cw = max(2, (Int)(w * m_h + 0.5f)), ch = max(2, (Int)(h * m_h + 0.5f));
-		if (light)	// added as it is: alpha does not count then
-		{
-			r *= a; g *= a; b *= a;
-		}
-		TheDisplay->drawImage(m_pictures[picture], x0, y0, x0 + cw, y0 + ch, GameMakeColor(channel(r), channel(g), channel(b), channel(a)),
-			light ? Display::DRAW_IMAGE_ADDITIVE : Display::DRAW_IMAGE_ALPHA);
-	}
-	virtual void line( float x0, float y0, float x1, float y1, float width, float r, float g, float b, float a ) override
-	{
-		TheDisplay->drawLine(m_x + (Int)(x0 * m_h), m_y + (Int)(y0 * m_h), m_x + (Int)(x1 * m_h), m_y + (Int)(y1 * m_h), max(1.0f, width * m_h),
-			GameMakeColor(channel(r), channel(g), channel(b), channel(a * 0.2f)), GameMakeColor(channel(r), channel(g), channel(b), channel(a)));
-	}
-};
-
-static void uaMenuBattle( Int x, Int y, Int h )
-{
-	static UAMenuCanvas s_canvas;
-	if (!s_canvas.m_ready)
+	s_uaHasLast = FALSE;
+	SkirmishPreferences prefs;
+	const AsciiString slots = prefs.getSlotList();
+	if (slots.isEmpty() || !ThePlayerTemplateStore)
 		return;
-	static uamb::Battle s_battle;
-	static UnsignedInt s_last = timeGetTime();
-	const UnsignedInt now = timeGetTime();
-	s_battle.update((now - s_last) / 1000.0f);
-	s_last = now;
-	s_canvas.m_x = x; s_canvas.m_y = y; s_canvas.m_h = h;
-	s_battle.draw(s_canvas);
+	SkirmishGameInfo *game = NEW SkirmishGameInfo;
+	game->init();
+	if (ParseAsciiStringToGameInfo(game, slots))
+	{
+		Int side[2] = { 0, 0 }, mine = -1;
+		for (Int i = 0; i < MAX_SLOTS; ++i)
+		{
+			const GameSlot *slot = game->getConstSlot(i);
+			if (!slot || !slot->isOccupied() || slot->getPlayerTemplate() == PLAYERTEMPLATE_OBSERVER)
+				continue;
+			if (slot->isHuman())
+				mine = slot->getPlayerTemplate();
+			if (slot->getTeamNumber() == 0 || slot->getTeamNumber() == 1)
+				++side[slot->getTeamNumber()];
+		}
+		if (side[0] > 0 && side[1] > 0)
+		{
+			const PlayerTemplate *army = mine >= 0 ? ThePlayerTemplateStore->getNthPlayerTemplate(mine) : nullptr;
+			const UnicodeString name = army ? army->getDisplayName() : UnicodeString(UA_T(L"\u0412\u0438\u043f\u0430\u0434\u043a\u043e\u0432\u0430 \u0430\u0440\u043c\u0456\u044f", L"Random army"));
+			s_uaLastText.format(UA_T(L"%ls \u00b7 %d \u043d\u0430 %d", L"%ls \u00b7 %d on %d"), name.str(), side[0], side[1]);
+			s_uaHasLast = TRUE;
+		}
+	}
+	delete game;
+}
+
+/// without a last battle its row is closed
+static Real uaEntryY( Int i ) { return UA_ENTRY[i][1] - (i > UAE_LAST && !s_uaHasLast ? 52.0f : 0.0f); }
+
+/// what "once more" of the front screen starts, empty = nothing to repeat
+static const UnicodeString& uaAgain() { return s_uaHasLast ? s_uaLastText : UnicodeString::TheEmptyString; }
+
+static Int uaEntryAt()
+{
+	for (Int i = 0; i < UAE_COUNT; ++i)
+		if ((i != UAE_LAST || s_uaHasLast) && uakit::isOver(UA_ENTRY[i][0], uaEntryY(i), UA_ENTRY[i][2], UA_ENTRY[i][3]))
+			return i;
+	return -1;
 }
 
 static void uaMenuDraw( GameWindow *window, WinInstanceData *instData )
 {
+	using namespace uakit;
 	if (!TheDisplay || !TheMappedImageCollection)
 		return;
-	const Int W = TheDisplay->getWidth(), H = TheDisplay->getHeight();
-	const Real s = (Real)H / 720.0f;
-	const Image *bg = TheMappedImageCollection->findImageByName("UA_MenuBg");
-	const Int (*UA_BTN)[4];
-	const Image *left = uaMenuLeftImage(&UA_BTN);
-	const Image *right = TheMappedImageCollection->findImageByName("UA_MenuRight");
-	// our map as a model on a table; it covers the screen and keeps to the right side, the buttons are on the left
-	const Image *model = TheMappedImageCollection->findImageByName("UA_MenuMap");
-	if (model)
+	if (UAFront_has())
 	{
-		Int mw = H * 16 / 9, mh = H;
-		if (mw < W)
-		{
-			mw = W;
-			mh = W * 9 / 16;
-		}
-		TheDisplay->drawImage(model, W - mw, (H - mh) / 2, W, (H - mh) / 2 + mh);
-		uaMenuBattle(W - mw, (H - mh) / 2, mh);
+		UAFront_draw(uaAgain());
+		UAUpdate_draw();
+		return;
 	}
-	else if (bg)
-		TheDisplay->drawImage(bg, 0, 0, W, H);
-	if (right && !model)
+	s_uaEntry = uaEntryAt();
+	if (!UAScene_draw(UASCENE_DAWN))
+		TheDisplay->drawFillRect(0, 0, TheDisplay->getWidth(), TheDisplay->getHeight(), GameMakeColor(14, 18, 12, 255));
+	UAScene_veil(0.86f, 0.52f);
+
+	if (const Image *logo = TheMappedImageCollection->findImageByName("UA_SLogo"))
+		TheDisplay->drawImage(logo, left() + px(69.0f), top() + px(58.0f), left() + px(69.0f + 348.0f), top() + px(58.0f + 87.0f));
+
+	// the battle: the one yellow button
+	const Real *e = UA_ENTRY[UAE_BATTLE];
+	const Real warm = glow("battle", s_uaEntry == UAE_BATTLE);
+	fill(e[0], e[1], e[2], e[3], GameMakeColor(242 + (Int)(13 * warm), 181 + (Int)(24 * warm), 58 + (Int)(47 * warm), 255));
+	frame(e[0], e[1], e[2], e[3], rgb(0xffd27a));
+	text("battle", UnicodeString(UA_T(L"\u0413\u0420\u0410\u0422\u0418", L"PLAY")), TITLE, 40.0f, e[0] + 19.0f + 4.0f * warm, e[1] + 4.0f, 280.0f, 54.0f, -1, rgb(INK));
+	text("battle2", UnicodeString(UA_T(L"\u043e\u043d\u043b\u0430\u0439\u043d \u0430\u0431\u043e \u043f\u0440\u043e\u0442\u0438 \u0431\u043e\u0442\u0456\u0432", L"online or against bots")), BODY, 16.0f, e[0] + 20.0f + 4.0f * warm, e[1] + 57.0f, 290.0f, 22.0f, -1, rgb(0x33290c));
+
+	if (s_uaHasLast)
 	{
-		const Int rx = W - (Int)(526 * s);
-		TheDisplay->drawImage(right, rx, 0, rx + (Int)(470 * s), H);
+		e = UA_ENTRY[UAE_LAST];
+		const Real on = glow("last", s_uaEntry == UAE_LAST);
+		fill(e[0], e[1], e[2], e[3], GameMakeColor(12 + (Int)(40 * on), 16 + (Int)(38 * on), 12 + (Int)(16 * on), 215));
+		frame(e[0], e[1], e[2], e[3], on > 0.5f ? rgb(AMBER) : rgb(0x6e7e52, 150));
+		text("last", UnicodeString(UA_T(L"\u042f\u043a \u043c\u0438\u043d\u0443\u043b\u043e\u0433\u043e \u0440\u0430\u0437\u0443", L"Same as last time")), STRONG, 16.0f, e[0] + 20.0f, e[1] + 5.0f, 250.0f, 22.0f, -1, rgb(BRIGHT));
+		text("last2", s_uaLastText, BODY, 15.0f, e[0] + 20.0f, e[1] + 27.0f, 260.0f, 20.0f, -1, rgb(TEXT));
+		// a small triangle: starts at once
+		const Int cx = left() + px(e[0] + e[2] - 32.0f + 3.0f * on), cy = top() + px(e[1] + e[3] * 0.5f), half = px(7.0f);
+		for (Int i = 0; i < half * 2; ++i)
+			TheDisplay->drawFillRect(cx + i, cy - half + i / 2, 1, max(1, (half - i / 2) * 2), rgb(AMBER));
 	}
-	// the model reaches under the see-through buttons on narrow screens
-	if (model)
-		for (Int i = 1; i < 5; ++i)
-			if (UA_BTN[i][2] > 0)
-				TheDisplay->drawFillRect((Int)(UA_BTN[i][0] * s), (Int)(UA_BTN[i][1] * s), (Int)(UA_BTN[i][2] * s), (Int)(UA_BTN[i][3] * s), GameMakeColor(9, 15, 11, 205));
-	if (left)
-		TheDisplay->drawImage(left, 0, 0, (Int)(470 * s), H);
-	if (TheMouse)
+
+	const UnicodeString names[UAE_COUNT] = { UnicodeString::TheEmptyString, UnicodeString::TheEmptyString,
+		UnicodeString(UA_T(L"\u041e\u041d\u041b\u0410\u0419\u041d", L"ONLINE")), UnicodeString(UA_T(L"\u0410\u0420\u041c\u0406\u0407", L"ARMIES")), UnicodeString(UA_T(L"\u041c\u041e\u0407 \u0411\u041e\u0407", L"MY BATTLES")),
+		UnicodeString(UA_T(L"\u042f\u041a \u0413\u0420\u0410\u0422\u0418", L"HOW TO PLAY")), UnicodeString(UA_T(L"\u041d\u0410\u041b\u0410\u0428\u0422\u0423\u0412\u0410\u041d\u041d\u042f", L"SETTINGS")), UnicodeString(UA_T(L"\u0412\u0418\u0419\u0422\u0418", L"EXIT")) };
+	for (Int i = UAE_FRIENDS; i < UAE_COUNT; ++i)
 	{
-		const ICoord2D &m = TheMouse->getMouseStatus()->pos;
-		const Int b = uaMenuButtonAt(m.x, m.y);
-		if (b >= 0)
-		{
-			const Color c = (b == 0) ? GameMakeColor(255, 255, 255, 40) : GameMakeColor(242, 181, 58, 34);
-			TheDisplay->drawFillRect((Int)(UA_BTN[b][0] * s), (Int)(UA_BTN[b][1] * s), (Int)(UA_BTN[b][2] * s), (Int)(UA_BTN[b][3] * s), c);
-		}
+		char key[16];
+		snprintf(key, sizeof(key), "entry%d", i);
+		e = UA_ENTRY[i];
+		const Real on = glow(key, s_uaEntry == i);
+		if (on > 0.02f)
+			fill(e[0], uaEntryY(i) + e[3] * 0.5f - 15.0f * on, 4.0f, 30.0f * on, rgb(AMBER));
+		text(key, names[i], TITLE, 28.0f, e[0] + 19.0f + 5.0f * on, uaEntryY(i), e[2], e[3], -1,
+			GameMakeColor(239 + (Int)(16 * on), 236 - (Int)(38 * on), 226 - (Int)(136 * on), i == UAE_EXIT && on < 0.5f ? 190 : 255), TRUE);
 	}
+	UAUpdate_draw();
 }
 
 WindowMsgHandledType MainMenuInput( GameWindow *window, UnsignedInt msg, WindowMsgData mData1, WindowMsgData mData2 );   // below
@@ -721,26 +716,88 @@ static WindowMsgHandledType uaMenuInput( GameWindow *window, UnsignedInt msg, Wi
 		return (msg == GWM_LEFT_DOWN || msg == GWM_LEFT_DRAG || msg == GWM_RIGHT_DOWN || msg == GWM_RIGHT_UP) ? MSG_HANDLED : MSG_IGNORED;
 	if (!TheMouse || !parentMainMenu)
 		return MSG_HANDLED;
-	const ICoord2D &m = TheMouse->getMouseStatus()->pos;
-	GameWindow *target = nullptr;
-	switch (uaMenuButtonAt(m.x, m.y))
+	UAFrontEntry above = UAArmory_takeEntry();		// pressed on the stone over the armies
+	if (above == UAFRONT_NOTHING)
 	{
-		case 0: s_uaMenuChoice = 1; target = buttonSinglePlayer; break;
-		case 1: s_uaMenuChoice = 2; target = buttonSinglePlayer; break;
-		case 2: target = buttonNetwork; break;   // LAN lobby, over the internet through our relay (UARelay.cpp)
-		case 3: target = buttonOptions; break;
-		case 4: target = buttonExit; break;
+		above = UAMenu_takeEntry();										// or on the page "Play"
+		if (above == UAFRONT_NOTHING)
+			UAMenu_forget(TRUE);
+	}
+	if (above == UAFRONT_NOTHING && UAUpdate_isOver())
+	{
+		uakit::click();
+		if (UAUpdate_request())	// the starter waits for the game to close, installs and starts it again
+		{
+			UAUpdate_shutdown();
+			quitCallback();
+		}
+		return MSG_HANDLED;
+	}
+	GameWindow *target = nullptr;
+	Int entry = above == UAFRONT_NOTHING ? uaEntryAt() : -1;
+	if (UAFront_has() || above != UAFRONT_NOTHING)
+	{
+		const UAFrontEntry at = above != UAFRONT_NOTHING ? above : UAFront_at(uaAgain());
+		switch (at)
+		{
+			case UAFRONT_PLAY: entry = UAE_BATTLE; break;
+			case UAFRONT_AGAIN: entry = UAE_LAST; break;
+			case UAFRONT_FRIENDS: entry = UAE_FRIENDS; break;
+			case UAFRONT_BOTS: entry = UAE_BOTS; break;
+			case UAFRONT_CONTINUE: entry = UAE_CONTINUE; break;
+			case UAFRONT_ARMIES: entry = UAE_ARMIES; break;
+			case UAFRONT_BATTLES: entry = UAE_BATTLES; break;
+			case UAFRONT_GUIDE: entry = UAE_GUIDE; break;
+			case UAFRONT_SETTINGS: entry = UAE_SETTINGS; break;
+			case UAFRONT_EXIT: entry = UAE_EXIT; break;
+			default: entry = -1; break;
+		}
+		if (at != UAFRONT_NOTHING && entry < 0)
+			uakit::click();
+		if (at >= UAFRONT_MARK)
+			UAFront_show(at - UAFRONT_MARK);
+		else if (at == UAFRONT_TABLE)
+			UAMenu_battles(UAFront_battle());
+		else if (at == UAFRONT_HINTS)
+			UAGuide_firstBattle();
+	}
+	if (entry >= 0)
+		uakit::click();
+	switch (entry)
+	{
+		case UAE_BATTLE: UAMenu_play(); break;
+		case UAE_BOTS: s_uaMenuChoice = 1; target = buttonSinglePlayer; break;
+		case UAE_LAST: s_uaMenuChoice = 2; g_uaStartLast = TRUE; target = buttonSinglePlayer; break;
+		case UAE_FRIENDS:	// everybody in a match needs the same version
+			if (UAUpdate_available())
+				UAUpdate_remind();
+			else
+				target = buttonNetwork;
+			break;   // LAN lobby, over the internet through our relay (UARelay.cpp)
+		case UAE_CONTINUE: target = buttonLoad; break;
+		case UAE_BATTLES: UAMenu_battles(); break;
+		case UAE_ARMIES: UAArmory_open(); break;
+		case UAE_GUIDE: UAGuide_open(); break;
+		case UAE_SETTINGS: target = buttonOptions; break;
+		case UAE_EXIT: target = buttonExit; break;
 		default: break;
 	}
+	if (target && !buttonPushed)
+		dontAllowTransitions = FALSE;		// the fade of the stock menu runs unseen below ours and must not swallow the click
 	if (target)
+	{
+		if (target != buttonExit)		// that one brings a question, not a screen
+			UAFront_leave();
 		TheWindowManager->winSendSystemMsg(parentMainMenu, GBM_SELECTED, (WindowMsgData)target, target->winGetWindowId());
+	}
 	return MSG_HANDLED;
 }
 
 static GameWindow *uaMenuOverlay()
 {
-	if (!TheDisplay || !TheWindowManager || !TheMappedImageCollection || !TheMappedImageCollection->findImageByName("UA_MenuLeft"))
+	if (!TheDisplay || !TheWindowManager || !TheMappedImageCollection || !UAStyle_on())
 		return nullptr;
+	uaReadLastSetup();
 	GameWindow *w = TheWindowManager->winCreate(nullptr, WIN_STATUS_ENABLED, 0, 0, TheDisplay->getWidth(), TheDisplay->getHeight(), nullptr, nullptr);
 	if (w)
 	{
@@ -748,6 +805,8 @@ static GameWindow *uaMenuOverlay()
 		w->winSetInputFunc(uaMenuInput);
 		w->winBringToTop();
 		s_uaTopFrames = 90;
+		g_uaMenuOverlay = w;
+		UAMenu_back();		// from a page that "Play" had opened
 		if (TheMouse)
 			TheMouse->setVisibility(TRUE);   // no shell map loads behind the menu any more, and loading it used to show the pointer
 	}
@@ -1249,13 +1308,13 @@ void MainMenuInit( WindowLayout *layout, void *userData )
 	{
 		GameWindow *single = TheWindowManager->winGetWindowFromId( parentMainMenu, buttonSinglePlayerID );
 		if (single)
-			GadgetButtonSetText( single, UnicodeString(L"\u0428\u0412\u0418\u0414\u041a\u0418\u0419 \u0411\u0406\u0419") );
+			GadgetButtonSetText( single, UnicodeString(UA_T(L"\u0428\u0412\u0418\u0414\u041a\u0418\u0419 \u0411\u0406\u0419", L"QUICK BATTLE")) );
 		GameWindow *multi = TheWindowManager->winGetWindowFromId( parentMainMenu, buttonMultiPlayerID );
 		if (multi)
-			GadgetButtonSetText( multi, UnicodeString(L"\u0413\u0420\u0410 \u0417 \u0414\u0420\u0423\u0417\u042f\u041c\u0418") );
+			GadgetButtonSetText( multi, UnicodeString(UA_T(L"\u041e\u041d\u041b\u0410\u0419\u041d", L"ONLINE")) );
 		GameWindow *version = TheWindowManager->winGetWindowFromId( nullptr, TheNameKeyGenerator->nameToKey( "MainMenu.wnd:LabelVersion" ) );
 		if (version)
-			GadgetStaticTextSetText( version, UnicodeString(L"\u0420\u0423\u0411\u0406\u0416 \u00b7 \u0440\u0443\u0448\u0456\u0439 UA \u00b7 F9 \u2014 \u043f\u0430\u0443\u0437\u0430") );
+			GadgetStaticTextSetText( version, UnicodeString(UA_T(L"\u0420\u0423\u0411\u0406\u0416 \u00b7 \u0440\u0443\u0448\u0456\u0439 UA \u00b7 F9 \u2014 \u043f\u0430\u0443\u0437\u0430", L"RUBIZH \u00b7 UA engine \u00b7 F9 \u2014 pause")) );
 	}
 
 	layout->bringForward();
@@ -1267,9 +1326,9 @@ void MainMenuInit( WindowLayout *layout, void *userData )
 	}
 	if (!uaMenuLabels[0])
 	{
-			uaMenuLabels[0] = uaMenuLabel(0.05f, 0.06f, 0.45f, 0.12f, 44, TRUE, GameMakeColor(242, 181, 58, 255), UnicodeString(L"\u0420\u0423\u0411\u0406\u0416"));
-			uaMenuLabels[1] = uaMenuLabel(0.05f, 0.17f, 0.45f, 0.05f, 14, FALSE, GameMakeColor(232, 230, 220, 255), UnicodeString(L"\u0417\u0430\u0445\u0456\u0434 \u043f\u0440\u043e\u0442\u0438 \u0421\u0445\u043e\u0434\u0443 \u00b7 \u0442\u0440\u0438 \u043b\u0456\u043d\u0456\u0457 \u00b7 \u0430\u0435\u0440\u043e\u0434\u0440\u043e\u043c \u00b7 \u0433\u043b\u0456\u0444"));
-			uaMenuLabels[2] = uaMenuLabel(0.05f, 0.23f, 0.45f, 0.05f, 11, FALSE, GameMakeColor(169, 176, 154, 255), UnicodeString(L"\u0428\u0432\u0438\u0434\u043a\u0438\u0439 \u0431\u0456\u0439: \u043e\u0434\u0440\u0430\u0437\u0443 \u0432 \u0433\u0440\u0443 \u043d\u0430 \u043d\u0430\u0448\u0456\u0439 \u043a\u0430\u0440\u0442\u0456 \u00b7 Shift+\u043a\u043b\u0456\u043a \u2014 \u0441\u0432\u043e\u0457 \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u043d\u043d\u044f \u00b7 F9 \u2014 \u043f\u0430\u0443\u0437\u0430"));
+			uaMenuLabels[0] = uaMenuLabel(0.05f, 0.06f, 0.45f, 0.12f, 44, TRUE, GameMakeColor(242, 181, 58, 255), UnicodeString(UA_T(L"\u0420\u0423\u0411\u0406\u0416", L"RUBIZH")));
+			uaMenuLabels[1] = uaMenuLabel(0.05f, 0.17f, 0.45f, 0.05f, 14, FALSE, GameMakeColor(232, 230, 220, 255), UnicodeString(UA_T(L"\u0417\u0430\u0445\u0456\u0434 \u043f\u0440\u043e\u0442\u0438 \u0421\u0445\u043e\u0434\u0443 \u00b7 \u0442\u0440\u0438 \u043b\u0456\u043d\u0456\u0457 \u00b7 \u0430\u0435\u0440\u043e\u0434\u0440\u043e\u043c \u00b7 \u00ab\u0422\u0440\u0438\u043c\u0430\u0442\u0438 \u0440\u0443\u0431\u0456\u0436\u00bb", L"West against East \u00b7 three lanes \u00b7 airfield \u00b7 \u201cHold the line\u201d")));
+			uaMenuLabels[2] = uaMenuLabel(0.05f, 0.23f, 0.45f, 0.05f, 11, FALSE, GameMakeColor(169, 176, 154, 255), UnicodeString(UA_T(L"\u0428\u0432\u0438\u0434\u043a\u0438\u0439 \u0431\u0456\u0439: \u043e\u0434\u0440\u0430\u0437\u0443 \u0432 \u0433\u0440\u0443 \u043d\u0430 \u043d\u0430\u0448\u0456\u0439 \u043a\u0430\u0440\u0442\u0456 \u00b7 Shift+\u043a\u043b\u0456\u043a \u2014 \u0441\u0432\u043e\u0457 \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u043d\u043d\u044f \u00b7 F9 \u2014 \u043f\u0430\u0443\u0437\u0430", L"Quick battle: straight into a game on our map \u00b7 Shift+click \u2014 your own settings \u00b7 F9 \u2014 pause")));
 		}
 
 
@@ -1394,11 +1453,8 @@ void DeclineResolution()
 		TheHeaderTemplateManager->onResolutionChanged();
 		TheMouse->onResolutionChanged();
 
-		AsciiString prefString;
-		prefString.format("%d %d", newDispSettings.xRes, newDispSettings.yRes);
-
 		OptionPreferences optionPref;
-		optionPref["Resolution"] = prefString;
+		optionPref["Resolution"] = UAOldResolution;
 		optionPref.write();
 
 		TheShell->recreateWindowLayouts();
@@ -1464,15 +1520,24 @@ void ResolutionDialogUpdate()
 void DownloadMenuUpdate( WindowLayout *layout, void *userData );
 void MainMenuUpdate( WindowLayout *layout, void *userData )
 {
-	if (s_uaTopFrames > 0 && uaMenuLabels[0] && !uaMenuLabels[0]->winIsHidden())
+	// The stock menu comes up after ours when it fades in, so ours is lifted for a while; never over a page that was opened
+	// meanwhile: it would be hidden and still take every click. Once that page is gone ours is lifted again.
+	static Bool s_uaCovered = FALSE;
+	if (TheWindowManager->uaHasModal())
+		s_uaCovered = TRUE;
+	else if ((s_uaTopFrames > 0 || s_uaCovered) && uaMenuLabels[0] && !uaMenuLabels[0]->winIsHidden())
 	{
-		--s_uaTopFrames;
+		s_uaCovered = FALSE;
 		uaMenuLabels[0]->winBringToTop();
 	}
+	if (s_uaTopFrames > 0)
+		--s_uaTopFrames;
 	if( TheGameLogic->isInGame() && !TheGameLogic->isInShellGame() )
 	{
 		return;
 	}
+	if (s_uaTopFrames == 0 && !TheWindowManager->uaHasModal() && uaMenuLabels[0] && !uaMenuLabels[0]->winIsHidden() && !buttonPushed && TheShell->isAnimFinished())
+		UAGuide_ask();
 	if(DontShowMainMenu && justEntered)
 		justEntered = FALSE;
 
@@ -2385,6 +2450,7 @@ WindowMsgHandledType MainMenuSystem( GameWindow *window, UnsignedInt msg,
 				else
 				{
 					QuitMessageBoxYesNo(TheGameText->fetch("GUI:QuitPopupTitle"), TheGameText->fetch("GUI:QuitPopupMessage"),quitCallback,nullptr);
+					UAScreens_leaveQuestion(FALSE);	// UA build
 				}
 //#endif
 

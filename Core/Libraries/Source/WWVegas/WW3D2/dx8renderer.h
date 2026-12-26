@@ -50,6 +50,12 @@ class IndexBufferClass;
 class VertexBufferClass;
 class DX8RenderTypeArrayClass;
 class MeshClass;
+class TextureBaseClass;
+class Matrix3D;
+
+// UA: the large models of the menu are drawn by a program of their own, see UAMetal.cpp. Null in a match
+extern bool (*g_uaBeforeMesh)(MeshClass *mesh, TextureBaseClass *texture, const Matrix3D &world);
+extern void (*g_uaAfterMesh)();
 class MeshModelClass;
 class DX8PolygonRendererClass;
 class Vertex_Split_Table;

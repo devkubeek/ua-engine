@@ -50,6 +50,10 @@
 #include "GameLogic/UABlackout.h"
 #include "GameLogic/UASuperReset.h"
 #include "GameLogic/UACage.h"
+#include "GameLogic/UACyber.h"
+#include "GameLogic/UATrade.h"
+#include "GameLogic/UAJammer.h"
+#include "GameLogic/UASalvo.h"
 
 // UA build: drones from the Rubizh shop are bought like Dota wards: the power costs money when it is used
 UnsignedInt UAShop_powerCost( const SpecialPowerTemplate *t )
@@ -62,6 +66,8 @@ UnsignedInt UAShop_powerCost( const SpecialPowerTemplate *t )
 		return 400;
 	if (UACage_isPower(t))
 		return UACAGE_PRICE;	// for one tank
+	if (UAJammer_isPower(t))
+		return UAJAMMER_PRICE;	// for one tank
 	return 0;
 }
 
@@ -209,6 +215,13 @@ void OCLSpecialPower::doSpecialPowerAtLocation( const Coord3D *loc, Real angle, 
 		UACage_buy( getObject()->getControllingPlayer(), loc );
 		return;
 	}
+	if (UAJammer_isPower( getSpecialPowerTemplate() ))
+	{
+		UAJammer_buy( getObject()->getControllingPlayer(), loc );
+		return;
+	}
+	if (UASalvo_isPower( getSpecialPowerTemplate() ))
+		return;		// not for sale any more, see UASalvo.h
 	if (UASuperReset_isPower( getSpecialPowerTemplate() ))
 	{
 		UASuperReset_use( getObject()->getControllingPlayer() );
@@ -328,6 +341,8 @@ void OCLSpecialPower::doSpecialPower( UnsignedInt commandOptions )
 		UABlackout_use( getObject()->getControllingPlayer() );
 		return;
 	}
+	if (UASalvo_isPower( getSpecialPowerTemplate() ))
+		return;		// not for sale any more, see UASalvo.h
 	if (UASuperReset_isPower( getSpecialPowerTemplate() ))
 	{
 		UASuperReset_use( getObject()->getControllingPlayer() );
@@ -346,6 +361,20 @@ void OCLSpecialPower::doSpecialPower( UnsignedInt commandOptions )
 	if (m_availableOnFrame == 0xFFFFFFFF)
 		return;
 #endif
+
+	// UA build: the crypto raid of North Korea, its reload has just begun
+	if (UACyber_isPower( getSpecialPowerTemplate() ))
+	{
+		UACyber_raid( getObject() );
+		return;
+	}
+
+	// UA build: mobilisation of Russia, the strait closed by Iran
+	if (UATrade_isPower( getSpecialPowerTemplate() ))
+	{
+		UATrade_use( getObject(), getSpecialPowerTemplate() );
+		return;
+	}
 
 	const ObjectCreationList* ocl = findOCL();
 	ObjectCreationList::create( ocl, getObject(), &creationCoord, &creationCoord, false );

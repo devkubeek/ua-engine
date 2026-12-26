@@ -4,12 +4,17 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include <vector>
+
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/Radar.h"
 #include "Common/RandomValue.h"
+#include "Common/ScoreKeeper.h"
 #include "Common/ThingTemplate.h"
+#include "GameClient/UAFeed.h"
 #include "GameClient/UAHud.h"
+#include "GameClient/UALang.h"
 #include "GameClient/UASelfTest.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/Damage.h"
@@ -18,6 +23,7 @@
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/ScriptEngine.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/UAAirfield.h"
 #include "GameLogic/Weapon.h"
@@ -133,9 +139,129 @@ namespace
 	}
 }
 
+//-------------------------------------------------------------------------------------------------
+// The prize of the airfield belongs to the side: the money of the first two guards is shared by its players, the crate of the
+// third and later guards opens the gates of the enemy instead, for a while. Both sides hear a minute before that the guard comes
+// and that somebody attacks it.
+//-------------------------------------------------------------------------------------------------
+namespace
+{
+	const UnsignedInt BREACH = 180 * LOGICFRAMES_PER_SECOND, SOON = 60 * LOGICFRAMES_PER_SECOND, ALARM_AGAIN = 180 * LOGICFRAMES_PER_SECOND;
+	const Real BREACH_DAMAGE = 1.5f;			///< what a gate tower of the enemy suffers more while the breach lasts
+	const Int FIRST_WAVE = 5;							///< AF_START of the map
+	UnsignedInt s_breach[3] = {}, s_alarm = 0, s_last = 0;		///< by side: until this frame its enemy's gates are weak
+	Bool s_toldSoon = FALSE;
+
+	void fresh( UnsignedInt frame )
+	{
+		if (frame < s_last || frame < 3)
+		{
+			s_breach[1] = s_breach[2] = s_alarm = 0;
+			s_toldSoon = FALSE;
+		}
+		s_last = frame;
+	}
+
+	Int counted( const char *name )
+	{
+		const TCounter *c = TheScriptEngine->getCounter(name);
+		return c ? c->value : 0;
+	}
+
+	void announce()
+	{
+		if (TheScriptEngine->getCounter("RubizhWave") == nullptr || TheScriptEngine->uaGetFlag("RzAfLive"))
+		{
+			s_toldSoon = FALSE;
+			return;
+		}
+		const Bool waits = TheScriptEngine->uaGetFlag("RzAfWait");
+		if (!waits && (counted("RzAfRound") > 0 || counted("RubizhWave") != FIRST_WAVE - 1))
+			return;
+		if (s_toldSoon || (waits && (counted("RzAfTimer") <= 0 || counted("RzAfTimer") > (Int)SOON)))
+			return;
+		s_toldSoon = TRUE;
+		UAFeed_say(UAFEED_NOTE, TRUE, UA_T(L"\u0410\u0435\u0440\u043e\u043f\u043e\u0440\u0442: \u0441\u0435\u043f\u0430\u0440\u0430\u0442\u0438\u0441\u0442\u0438 \u0431\u0443\u0434\u0443\u0442\u044c \u0437\u0430 \u0445\u0432\u0438\u043b\u0438\u043d\u0443", L"The airfield: separatists arrive in a minute"));
+	}
+
+	void alarm( UnsignedInt frame, const Object *foe )
+	{
+		const Int side = foe && foe->getControllingPlayer() ? UAHud_side(foe->getControllingPlayer()) : 0;
+		if (side == 0 || frame < s_alarm)
+			return;
+		s_alarm = frame + ALARM_AGAIN;
+		UAFeed_say(UAFEED_NOTE, TRUE, side == 1 ? UA_T(L"\u0417\u0430\u0445\u0456\u0434 \u0448\u0442\u0443\u0440\u043c\u0443\u0454 \u0430\u0435\u0440\u043e\u043f\u043e\u0440\u0442", L"The West attacks the airfield") : UA_T(L"\u0421\u0445\u0456\u0434 \u0448\u0442\u0443\u0440\u043c\u0443\u0454 \u0430\u0435\u0440\u043e\u043f\u043e\u0440\u0442", L"The East attacks the airfield"));
+	}
+}
+
+/// TRUE = the crate was a prize of the airfield and is paid out
+Bool UAAirfield_prize( const Object *crate, Player *who, UnsignedInt money )
+{
+	const Int side = who ? UAHud_side(who) : 0;
+	if (side == 0 || !crate->getTemplate()->getName().startsWith("UA_AfCrateMoney"))
+		return FALSE;
+	UnicodeString t;
+	if (crate->getTemplate()->getName() == "UA_AfCrateMoneyL")
+	{
+		s_breach[side] = TheGameLogic->getFrame() + BREACH;
+		const Bool ours = UAHud_side(ThePlayerList->getLocalPlayer()) == side;
+		UAFeed_say(ours ? UAFEED_GOOD : UAFEED_BAD, TRUE, ours ? UA_T(L"\u041f\u0440\u043e\u0440\u0438\u0432! \u0412\u043e\u0440\u043e\u0436\u0456 \u0431\u0440\u0430\u043c\u0438 3 \u0445\u0432\u0438\u043b\u0438\u043d\u0438 \u043e\u0442\u0440\u0438\u043c\u0443\u044e\u0442\u044c \u0431\u0456\u043b\u044c\u0448\u0435 \u0448\u043a\u043e\u0434\u0438", L"Breach! Enemy gates take more damage for 3 minutes") : UA_T(L"\u0412\u043e\u0440\u043e\u0433 \u0443\u0437\u044f\u0432 \u0430\u0435\u0440\u043e\u043f\u043e\u0440\u0442: \u043d\u0430\u0448\u0456 \u0431\u0440\u0430\u043c\u0438 3 \u0445\u0432\u0438\u043b\u0438\u043d\u0438 \u0441\u043b\u0430\u0431\u0448\u0456", L"The enemy took the airfield: our gates are weaker for 3 minutes"));
+		return TRUE;
+	}
+	std::vector<Player *> friends;
+	for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+	{
+		Player *p = ThePlayerList->getNthPlayer(i);
+		if (p && UAHud_side(p) == side && p->isPlayerActive())
+			friends.push_back(p);
+	}
+	if (friends.empty())
+		return FALSE;
+	const UnsignedInt share = money / (UnsignedInt)friends.size();
+	for (Player *p : friends)
+	{
+		p->getMoney()->deposit(share);
+		p->getScoreKeeper()->addMoneyEarned(share);
+	}
+	if (UAHud_side(ThePlayerList->getLocalPlayer()) == side)
+	{
+		t.format(UA_T(L"\u0410\u0435\u0440\u043e\u043f\u043e\u0440\u0442 \u043d\u0430\u0448: \u043f\u043e +$%u \u043a\u043e\u0436\u043d\u043e\u043c\u0443", L"The airfield is ours: +$%u for each"), share);
+		UAFeed_say(UAFEED_MONEY, TRUE, t);
+	}
+	return TRUE;
+}
+
+// A match has to end: from this minute the trenches, gates, posts and headquarters of both sides wear out and suffer more
+// from every hit, a little more each minute.
+namespace
+{
+	const UnsignedInt WEAR_FROM = 20;			///< minute, the same as UATRENCH_LAST: one notice for both rules
+	const Real WEAR_EACH = 0.3f, WEAR_MOST = 4.0f;	///< more damage for each minute since then, and at most
+
+	Bool wears( const Object *victim )
+	{
+		const AsciiString& name = victim->getTemplate()->getName();
+		return victim->isKindOf(KINDOF_STRUCTURE) && (name.startsWith("UA_RubizhFort") || name.startsWith("UA_RubizhGateFort") || name.startsWith("UA_RubizhPost") || name.startsWith("UA_RubizhHQ"));
+	}
+}
+
+Real UAAirfield_damage( const Object *victim, Real amount )
+{
+	const UnsignedInt minute = TheGameLogic->getFrame() / (60 * LOGICFRAMES_PER_SECOND);
+	if (amount > 0.0f && minute >= WEAR_FROM && wears(victim))
+		amount *= 1.0f + min(WEAR_MOST, WEAR_EACH * (Real)(minute - WEAR_FROM + 1));
+	if (amount <= 0.0f || (s_breach[1] == 0 && s_breach[2] == 0) || !victim->getTemplate()->getName().startsWith("UA_RubizhGateFort"))
+		return amount;
+	const Int side = UAHud_sideOfObject(victim);
+	return side != 0 && TheGameLogic->getFrame() < s_breach[3 - side] ? amount * BREACH_DAMAGE : amount;
+}
+
 void UAAirfield_logicUpdate()
 {
 	const UnsignedInt frame = TheGameLogic->getFrame();
+	fresh(frame);
+	if (frame == WEAR_FROM * 60 * LOGICFRAMES_PER_SECOND && TheScriptEngine->getCounter("RubizhWave"))
+		UAFeed_say(UAFEED_NOTE, TRUE, UA_T(L"\u0414\u0432\u0430\u0434\u0446\u044f\u0442\u0430 \u0445\u0432\u0438\u043b\u0438\u043d\u0430: \u0437\u0440\u0443\u0439\u043d\u043e\u0432\u0430\u043d\u0456 \u043e\u043a\u043e\u043f\u0438 \u0432\u0436\u0435 \u043d\u0435 \u0432\u0456\u0434\u043d\u043e\u0432\u0438\u0442\u0438, \u0430 \u0432\u0441\u0456 \u0443\u043a\u0440\u0456\u043f\u043b\u0435\u043d\u043d\u044f \u0449\u043e\u0445\u0432\u0438\u043b\u0438\u043d\u0438 \u0441\u043b\u0430\u0431\u0448\u0430\u044e\u0442\u044c", L"Minute twenty: ruined trenches stay ruins now, and all defences grow weaker every minute"));
 	if (TheTerrainLogic)
 		drops(frame);
 	if (frame < 5)
@@ -148,6 +274,7 @@ void UAAirfield_logicUpdate()
 	}
 	if (frame % LOOK != 0 || !TheTerrainLogic)
 		return;
+	announce();
 	const Waypoint *pad = TheTerrainLogic->getWaypointByName("AfH"), *mid = TheTerrainLogic->getWaypointByName("AfC1");
 	if (!pad || !mid)
 		return;
@@ -182,6 +309,7 @@ void UAAirfield_logicUpdate()
 			guestGap = gap(obj->getPosition(), &middle);
 		}
 	}
+	alarm(frame, foe);
 	if (!heli || !heli->getAIUpdateInterface() || !heli->getBodyModule())
 		return;
 	AIUpdateInterface *ai = heli->getAIUpdateInterface();

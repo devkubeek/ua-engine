@@ -1031,7 +1031,7 @@ LegalBuildCode BuildAssistant::isLocationLegalToBuild( const Coord3D *worldPos,
 	// ordinary overlap check lets a building stand right on them.
 	if (TheScriptEngine && TheScriptEngine->getCounter("RzA6Clock") != nullptr)
 	{
-		if (BitIsSet(options, TERRAIN_RESTRICTIONS) && UATraffic_onRoad(build, worldPos, angle))
+		if (BitIsSet(options, TERRAIN_RESTRICTIONS) && UATraffic_onRoad(build, worldPos, angle, player && player->getPlayerType() == PLAYER_COMPUTER))
 			return LBC_NO_CLEAR_PATH;
 		PartitionFilterAcceptByKindOf fs(MAKE_KINDOF_MASK(KINDOF_STRUCTURE), KINDOFMASK_NONE);
 		PartitionFilter *fsList[] = { &fs, nullptr };
@@ -1039,12 +1039,7 @@ LegalBuildCode BuildAssistant::isLocationLegalToBuild( const Coord3D *worldPos,
 		MemoryPoolObjectHolder holdAround(around);
 		for (Object *it = around->first(); it; it = around->next())
 		{
-			const AsciiString &name = it->getTemplate()->getName();
-			Real border = 0.0f;
-			if (it->isKindOf(KINDOF_SUPPLY_SOURCE)) border = 15.0f;
-			else if (name == "UA_RubizhFort") border = 38.0f;
-			else if (name.startsWith("UA_RubizhGateFort")) border = 22.0f;
-			else if (name == "UA_RubizhPost" || name == "UA_RubizhHQ") border = 14.0f;
+			const Real border = UATraffic_border(it);
 			if (border == 0.0f)
 				continue;
 			GeometryInfo wide = it->getGeometryInfo();
@@ -1131,7 +1126,7 @@ LegalBuildCode BuildAssistant::isLocationLegalToBuild( const Coord3D *worldPos,
 	}
 
 	// UA build: nor may a building close the last way to a part of the base
-	if (BitIsSet(options, TERRAIN_RESTRICTIONS) && UATraffic_shutsOff(build, worldPos, angle, player && player->getPlayerType() == PLAYER_COMPUTER && player->getMoney()->countMoney() < 9000))
+	if (BitIsSet(options, TERRAIN_RESTRICTIONS) && UATraffic_shutsOff(build, worldPos, angle, player && player->getPlayerType() == PLAYER_COMPUTER && (player->getMoney()->countMoney() < 9000 || TheGameLogic->getFrame() < 600 * LOGICFRAMES_PER_SECOND)))
 		return LBC_NO_CLEAR_PATH;
 
 	// we passed all the checks
@@ -1526,6 +1521,7 @@ void BuildAssistant::clearRemovableForConstruction( const ThingTemplate *whatToB
 
 	}
 	TheTerrainVisual->removeTreesAndPropsForConstruction(pos, whatToBuild->getTemplateGeometryInfo(), angle);
+	UASight_built(pos, whatToBuild->getTemplateGeometryInfo(), angle);	// UA build
 
 }
 

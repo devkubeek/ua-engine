@@ -67,6 +67,7 @@
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/TerrainLogic.h"
 #include "W3DDevice/GameClient/TerrainTex.h"
+#include "WW3D2/dx8renderer.h"
 #include "W3DDevice/GameClient/W3DDynamicLight.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DTerrainTracks.h"
@@ -1889,6 +1890,40 @@ Int BaseHeightMapRenderObjClass::initHeightData(Int x, Int y, WorldHeightMap *pM
 	return 0;
 }
 
+Int BaseHeightMapRenderObjClass::uaPropsFromSun(RenderInfoClass &rinfo, Int first, Int budget)
+{
+	return m_propBuffer ? m_propBuffer->drawPropsFromSun(rinfo, first, budget) : -1;
+}
+
+void BaseHeightMapRenderObjClass::uaMirror(RenderInfoClass &rinfo)
+{
+	if (m_propBuffer)
+		m_propBuffer->drawProps(rinfo);
+	TheDX8MeshRenderer.Flush();
+	ShaderClass::Invalidate();
+	Renderer::Invalidate_Cached_Render_States();
+	Renderer::Set_Transform(RenderTransform_World, Matrix3D(true));
+	Renderer::Set_Texture(0, nullptr);
+	Renderer::Set_Texture(1, nullptr);
+	if (m_bridgeBuffer)
+		m_bridgeBuffer->drawBridges(&rinfo.Camera, FALSE, nullptr);
+	ShaderClass::Invalidate();
+	Renderer::Invalidate_Cached_Render_States();
+	if (m_treeBuffer)
+	{
+		m_treeBuffer->setIsTerrain();
+		renderTrees(&rinfo.Camera);
+	}
+}
+
+void BaseHeightMapRenderObjClass::uaTreesFromSun()
+{
+	if (m_treeBuffer)
+		m_treeBuffer->drawTreesFromSun();
+	if (m_bridgeBuffer)
+		m_bridgeBuffer->uaBridgesFromSun();
+}
+
 //=============================================================================
 // BaseHeightMapRenderObjClass::clearAllScorches
 //=============================================================================
@@ -2241,6 +2276,10 @@ void BaseHeightMapRenderObjClass::staticLightingChanged()
 
 	if (m_roadBuffer)
 		m_roadBuffer->updateLighting();
+
+	// UA build: light made ahead for the ground (uaPrepareLight) takes the full update back, and the bridges kept the light of the night in the day
+	if (m_bridgeBuffer)
+		m_bridgeBuffer->doFullUpdate();
 
 }
 

@@ -53,6 +53,8 @@
 #include "GameClient/InGameUI.h"  // useful for printing quick debug strings when we need to
 
 #include "GameLogic/UACage.h"
+#include "GameLogic/UADrive.h"
+#include "GameLogic/UAMud.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/Locomotor.h"
@@ -794,8 +796,9 @@ WhichTurretType AIUpdateInterface::getWhichTurretForWeaponSlot(WeaponSlotType ws
 //=============================================================================
 Real AIUpdateInterface::getCurLocomotorSpeed() const
 {
+	// UA build: a group formed while one of its tanks spins in the mud must not keep that speed for the whole way
 	if (m_curLocomotor != nullptr)
-		return m_curLocomotor->getMaxSpeedForCondition(getObject()->getBodyModule()->getDamageState());
+		return m_curLocomotor->uaUsualSpeed(getObject()->getBodyModule()->getDamageState());
 
 	DEBUG_LOG(("no current locomotor!"));
 	return 0.0f;
@@ -1321,7 +1324,10 @@ Bool AIUpdateInterface::blockedBy(Object *other)
 	}
 	if (!aiOther) return FALSE; // Ignore it.
 
-	if (getCurLocomotor() && getCurLocomotor()->isMovingBackwards()) {
+	// UA build: a tank that backs off looks for others behind it, a truck in its three-point turn does not look at all
+	const Bool weBackOff = getCurLocomotor() && getCurLocomotor()->uaBacksOff();
+	const Bool theyBackOff = aiOther->getCurLocomotor() && aiOther->getCurLocomotor()->uaBacksOff();
+	if (getCurLocomotor() && getCurLocomotor()->isMovingBackwards() && !weBackOff) {
 		return false; // don't collide.
 	}
 	Bool otherMoving = ( aiOther->m_locomotorGoalType != NONE );
@@ -1356,6 +1362,10 @@ Bool AIUpdateInterface::blockedBy(Object *other)
 	// we've been blocked for a while.  If we're crossing, just move through.
 	Coord3D ourDir = *obj->getUnitDirectionVector2D();
 	Coord3D theirDir = *other->getUnitDirectionVector2D();
+	if (weBackOff)
+		ourDir.scale(-1.0f);
+	if (theyBackOff)
+		theirDir.scale(-1.0f);
 	// Dot product is our directions projected onto each other.
 	Real dotProduct = ourDir.x*theirDir.x	+ ourDir.y*theirDir.y;
 	if (getNumFramesBlocked()>LOGICFRAMES_PER_SECOND) {
@@ -1364,6 +1374,10 @@ Bool AIUpdateInterface::blockedBy(Object *other)
 
 	Real collisionAngle = ThePartitionManager->getRelativeAngle2D( obj, &otherPos );
 	Real otherAngle = ThePartitionManager->getRelativeAngle2D( other, &pos );
+	if (weBackOff)
+		collisionAngle = normalizeAngle(collisionAngle + PI);
+	if (theyBackOff)
+		otherAngle = normalizeAngle(otherAngle + PI);
 	//DEBUG_LOG(("Collision angle %.2f, %.2f, %s, %x %s", collisionAngle*180/PI, otherAngle*180/PI, obj->getTemplate()->getName().str(), obj, other->getTemplate()->getName().str()));
 	Real angleLimit = PI/4; // 45 degrees.
 	if (collisionAngle>PI/2 || collisionAngle<-PI/2) {
@@ -1374,8 +1388,6 @@ Bool AIUpdateInterface::blockedBy(Object *other)
 		if (dotProduct<=0.0f) return FALSE;  // we are not moving in the same direction.
 		if (otherMoving && (otherAngle>angleLimit || otherAngle<-angleLimit) ) {
 			// See if we're running into each other.
-			Coord3D ourDir = *obj->getUnitDirectionVector2D();
-			Coord3D theirDir = *other->getUnitDirectionVector2D();
 			dx += ourDir.x - theirDir.x;
 			dy += ourDir.y - theirDir.y;
 			if (curDSqr>dx*dx+dy*dy) {
@@ -1418,6 +1430,8 @@ Bool AIUpdateInterface::needToRotate()
 		CRCDEBUG_LOG(("AIUpdateInterface::needToRotate() - calling computePointOnPath() for object %d", getObject()->getID()));
 		getPath()->computePointOnPath(getObject(), m_locomotorSet, *getObject()->getPosition(), info);
 		deltaAngle = ThePartitionManager->getRelativeAngle2D( getObject(), &info.posOnPath );
+		if (getCurLocomotor() && getCurLocomotor()->uaBacksOff())	// UA build
+			deltaAngle = normalizeAngle(deltaAngle + PI);
 	}
 
 	if (WWMath::Fabs(deltaAngle)>PI/30)
@@ -2055,6 +2069,8 @@ void AIUpdateInterface::friend_endingMove()
 {
 	m_movementComplete = TRUE;
 	m_isMoving = FALSE;
+	if (m_curLocomotor)
+		m_curLocomotor->uaSetBacksOff(FALSE);	// UA build: it was for this way only
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2158,7 +2174,11 @@ UpdateSleepTime AIUpdateInterface::doLocomotor()
 	if (m_curLocomotor)
 	{
 		m_curLocomotor->setPhysicsOptions(getObject());
-		m_curLocomotor->uaSetLoad(UACage_speed(getObject()));
+		m_curLocomotor->uaSetLoad(UACage_speed(getObject()) * UADrive_speed(this));
+		UADrive_reload(this);
+		Real grip, usualGrip;
+		UAMud_speed(getObject(), m_curLocomotor->getAppearance(), &grip, &usualGrip);
+		m_curLocomotor->uaSetGrip(grip, usualGrip);
 
 		if (isAiInDeadState() && !m_curLocomotor->getLocomotorWorksWhenDead())
 		{
@@ -2659,6 +2679,7 @@ void AIUpdateInterface::aiDoCommand(const AICommandParms* parms)
 	}
 #endif
 
+	UADriveOrder drive(this, parms);	// UA build: the gun keeps its target on the way
 
 	switch (parms->m_cmd)
 	{
@@ -2885,6 +2906,7 @@ void AIUpdateInterface::aiDoCommand(const AICommandParms* parms)
 			DEBUG_CRASH(("unhandled AI command!"));
 			break;
 	}
+	drive.taken();
 }
 
 

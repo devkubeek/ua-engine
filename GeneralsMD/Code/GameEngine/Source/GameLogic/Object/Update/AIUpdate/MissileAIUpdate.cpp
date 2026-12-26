@@ -44,6 +44,7 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/TerrainLogic.h"
+#include "GameLogic/UAJammer.h"
 #include "GameLogic/Weapon.h"
 
 #include "GameClient/Drawable.h"
@@ -693,6 +694,8 @@ UpdateSleepTime MissileAIUpdate::update()
 		}
 	}
 
+	uaTryJammer();
+
 	if (newPos.z < 0)
 	{
 		// we ended up under the world.  go away.
@@ -806,6 +809,41 @@ void MissileAIUpdate::setFramesTillCountermeasureDiversionOccurs( UnsignedInt fr
 {
 	UnsignedInt now = TheGameLogic->getFrame();
 	m_framesTillDecoyed = now + frames;
+}
+
+//-------------------------------------------------------------------------------------------------
+// UA build: a drone near a machine with a jammer (UAJammer.cpp) gets one roll; on a miss it flies to the ground beside it.
+//-------------------------------------------------------------------------------------------------
+void MissileAIUpdate::uaTryJammer()
+{
+	const Real NEAR_ENOUGH = 90.0f;		// the FPV drone starts its dive at 45
+	if( m_uaJammerRolled || m_isJammed || !m_isTrackingTarget || (m_state != IGNITION && m_state != ATTACK_NOTURN && m_state != ATTACK) )
+		return;
+	Object *me = getObject();
+	const Object *victim = TheGameLogic->findObjectByID( m_victimID );
+	if( !victim || UAJammer_chance( me->getTemplate(), victim ) <= 0
+			|| ThePartitionManager->getDistanceSquared( me, victim, FROM_CENTER_2D ) > sqr( NEAR_ENOUGH ) )
+		return;
+	m_uaJammerRolled = TRUE;
+
+	Real blast = 0.0f;
+	if( m_detonationWeaponTmpl )
+	{
+		const WeaponBonus none;
+		blast = max( m_detonationWeaponTmpl->getPrimaryDamageRadius( none ), m_detonationWeaponTmpl->getSecondaryDamageRadius( none ) );
+	}
+	Coord3D beside;
+	if( !UAJammer_misses( me->getTemplate(), victim, me->getPosition(), blast, &beside ) )
+		return;
+
+	// the same steps as projectileNowJammed, to a place beside the machine instead of a random one
+	me->setModelConditionState( MODELCONDITION_JAMMED );
+	getStateMachine()->setGoalObject( nullptr );
+	aiMoveToPosition( &beside, CMD_FROM_AI );
+	m_isTrackingTarget = FALSE;
+	m_originalTargetPos = beside;
+	m_victimID = INVALID_ID;
+	UAJammer_say( victim );
 }
 
 //-------------------------------------------------------------------------------------------------

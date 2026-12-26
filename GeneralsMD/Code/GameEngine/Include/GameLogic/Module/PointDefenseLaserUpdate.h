@@ -48,6 +48,7 @@ public:
 	WeaponTemplate	*m_weaponTemplate;
 	KindOfMaskType	m_primaryTargetKindOf;
 	KindOfMaskType  m_secondaryTargetKindOf;
+	std::vector<AsciiString> m_targetObjects;		///< primary targets by name: small drones have no kind of their own
 	SimulationFrameValue<UnsignedInt>			m_scanFrames;
 	Real						m_scanRange;
 	Real						m_velocityFactor;

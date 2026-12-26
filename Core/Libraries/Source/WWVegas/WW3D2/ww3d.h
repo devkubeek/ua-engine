@@ -224,6 +224,9 @@ public:
 	** Get_Ext_Swap_Interval - what is our current setting for the swap interval?
 	*/
 	static void             Set_Ext_Swap_Interval(long swap);
+	static bool             Can_Switch_VSync();	// UA build, see DX8Wrapper
+	static void             Set_VSync(bool on);
+	static bool             Get_VSync();
    static long             Get_Ext_Swap_Interval();
 
 	/*
@@ -244,7 +247,12 @@ public:
 	static bool					Get_Thumbnail_Enabled() { return ThumbnailEnabled; }
 
 	static void					Enable_Sorting(bool onoff);
-	static bool					Is_Sorting_Enabled()					{ return IsSortingEnabled; }
+	static bool					Is_Sorting_Enabled()					{ return IsSortingEnabled && !IsSortingPaused; }
+	// UA build: draw at once for a while, without sorting. Enable_Sorting throws the buffers of all meshes away, and the shadow
+	// maps and the mirror of the river did that several times in every picture. The meshes stay where they were put,
+	// and whatever puts them there has to ask Is_Sorting_Of_Buffers.
+	static void					Pause_Sorting(bool onoff)				{ IsSortingPaused = onoff; }
+	static bool					Is_Sorting_Of_Buffers()				{ return IsSortingEnabled; }
 
 	static void					Set_Screen_UV_Bias( bool onoff )			{ IsScreenUVBiased = onoff; }
 	static bool					Is_Screen_UV_Biased()				{ return IsScreenUVBiased; }
@@ -376,6 +384,7 @@ private:
 	static bool							IsRendering;
 	static bool							IsCapturing;
 	static bool							IsSortingEnabled;
+	static bool							IsSortingPaused;
 	static bool							IsScreenUVBiased;
 	static bool							IsBackfaceDebugEnabled;
 

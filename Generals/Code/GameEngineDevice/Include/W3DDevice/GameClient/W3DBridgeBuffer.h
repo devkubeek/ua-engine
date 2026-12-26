@@ -137,6 +137,7 @@ public:
 	Bool isEnabled() {return m_enabled;};
 	void setEnabled(Bool enable) {m_enabled = enable;};
 	void renderBridge(Bool wireframe);
+	void uaRenderFromSun();
 	void getBridgeInfo(BridgeInfo *pInfo);
 };
 
@@ -158,6 +159,7 @@ public:
 	// GeneralsX @feature Olcay Seygan / Ilyas Akin 08/10/2026 Draws the decks for shadow map casting
 	/// Draws the decks into whatever depth target is bound, for shadow casting.
 	void drawBridgeShadowCasters(void);
+	void uaBridgesFromSun();	///< UA build: into the shadow map, also those outside the picture
 	/// Called when the view changes, and sort key needs to be recalculated.
 	/// Normally sortKey gets calculated when a bridge becomes visible.
 	void doFullUpdate() {m_updateVis = true;};

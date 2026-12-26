@@ -30,6 +30,7 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/UASpike.h"
 #include "Common/ThingFactory.h"
 #include "Common/ThingTemplate.h"
 #include "Common/FileSystem.h"
@@ -327,7 +328,9 @@ Object *ThingFactory::newObject( const ThingTemplate *tmplate, Team *team, Objec
 	// (this will throw an exception on failure.)
 	//Added ability to pass in optional statusBits. This is needed to be set prior to
 	//the onCreate() calls... in the case of constructing.
+	const UASpike::Clock::time_point began = UASpike::Clock::now();
 	Object *obj = TheGameLogic->friend_createObject( tmplate, statusBits, team );
+	const UASpike::Clock::time_point made = UASpike::Clock::now();
 
 	// run the create function for the thing
 	for (BehaviorModule** m = obj->getBehaviorModules(); *m; ++m)
@@ -347,6 +350,13 @@ Object *ThingFactory::newObject( const ThingTemplate *tmplate, Team *team, Objec
 
 	obj->initObject();
 
+	if (UASpike::on())
+	{
+		const UASpike::Clock::time_point done = UASpike::Clock::now();
+		const double all = std::chrono::duration<double, std::milli>(done - began).count();
+		if (all > 4.0)
+			fprintf(stderr, "[SPIKE] new object %s: made %.1f, all %.1f ms\n", tmplate->getName().str(), std::chrono::duration<double, std::milli>(made - began).count(), all);
+	}
 	return obj;
 
 }

@@ -253,6 +253,10 @@ public:
 	virtual void winSetGrabWindow( GameWindow *window );  ///< set the grab window
 	virtual GameWindow *winGetGrabWindow();  ///< who is currently 'held' by mouse
 	virtual void winSetLoneWindow( GameWindow *window );  ///< set the open window
+	/// UA build: what Escape closes before the screen gets it: an open list, or a message box (as its "no" button)
+	Bool uaEscape();
+	GameWindow *uaModal() const { return m_modalHead ? m_modalHead->window : nullptr; }		///< the topmost of them
+	Bool uaHasModal() const { return m_modalHead != nullptr; }		///< UA build: a page or a question lies over the screen
 
 	// Finds the top-level window at the mouse position that matches the required and forbidden status masks.
 	virtual GameWindow* findWindowUnderMouse(GameWindow*& toolTipWindow, const ICoord2D* mousePos, unsigned int requiredStatusMask, unsigned int forbiddenStatusMask);

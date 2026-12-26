@@ -679,7 +679,7 @@ GlobalData::GlobalData()
 	// GeneralsX @tweak felipebraz 20/06/2026 Default render FPS limit to 60 FPS instead of uncapped/0.
 	m_useFpsLimit = TRUE;
 	m_dumpAssetUsage = FALSE;
-	m_framesPerSecondLimit = 60;
+	m_framesPerSecondLimit = 120;	// UA build: the picture only, the game itself runs at its own 30
 	// GeneralsX @feature felipebraz 17/09/2026 Skirmish simulation tick rate configuration (#281)
 	m_skirmishTickRate = BaseFps;
 	m_chipSetType = 0;
@@ -1194,7 +1194,13 @@ GlobalData *GlobalData::newOverride()
 
 	// copy the data from the latest override (TheWritableGlobalData) to the newly created instance
 	DEBUG_ASSERTCRASH( TheWritableGlobalData, ("GlobalData::newOverride() - no existing data") );
+	// UA build: the copy took the pointer to the weapon bonuses of the original too. Leaving a match then deleted them there, the
+	// next match of the same session got a cleared set (no bonuses for veterans, hordes and so on, other than on a computer
+	// that has just started the game), and quitting from a match freed them twice. So the override keeps a set of its own.
+	WeaponBonusSet *ownBonuses = overrideData->m_weaponBonusSet;
 	*overrideData = *TheWritableGlobalData;
+	*ownBonuses = *TheWritableGlobalData->m_weaponBonusSet;
+	overrideData->m_weaponBonusSet = ownBonuses;
 
 	//
 	// link the override to the previously created one, the link order is important here
@@ -1511,6 +1517,22 @@ UnsignedInt GlobalData::generateExeCRC()
 AsciiString GlobalData::BuildUserDataPathFromRegistry()
 {
 	AsciiString userDataDir;
+
+	// UA build: the separate game RUBIZH keeps settings and saves in a folder of its own. Not set: everything as before
+	if (const char* own = getenv("GENERALSUA_USER_DIR"))
+	{
+		if (own[0] != '\0')
+		{
+			userDataDir = own;
+			if (!userDataDir.endsWith("/") && !userDataDir.endsWith("\\"))
+#ifdef _WIN32
+				userDataDir.concat('\\');
+#else
+				userDataDir.concat('/');
+#endif
+			return userDataDir;
+		}
+	}
 
 #ifdef _WIN32
 	// GeneralsX @refactor Bender 01/04/2026 Windows-specific path handling (Registry-based)

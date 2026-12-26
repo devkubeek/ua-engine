@@ -23,6 +23,8 @@
 
 #include "GameClient/Display.h"
 #include "GameClient/GameWindowManager.h"
+#include "GameClient/UAMoment.h"
+#include "GameClient/UASelfTest.h"
 
 
 Intro::Intro()
@@ -30,6 +32,14 @@ Intro::Intro()
 	, m_allowedStateFlags(0)
 	, m_waitUntilMs(0)
 {
+	// UA build: ours is short and any key ends it, so it plays also after -nologo, which the launcher gives because of the movies
+	const Bool toMatch = TheGlobalData->m_loadSaveGame.isNotEmpty() || TheGlobalData->m_loadReplayGame.isNotEmpty();
+	if (!TheGlobalData->m_headless && !toMatch && UAMoment_hasIntro() && (!UASelfTest_on() || getenv("UA_SELFTEST_INTRO")))
+	{
+		m_allowedStateFlags = 1u << IntroState_UAMoment;
+		return;
+	}
+
 	if (TheGlobalData->m_playIntro)
 	{
 		m_allowedStateFlags |= 1u << IntroState_EALogoMovie;
@@ -59,12 +69,13 @@ void Intro::enterNextState()
 
 void Intro::update()
 {
-	if (!TheDisplay->isMoviePlaying() && m_waitUntilMs < timeGetTime())
+	if (!TheDisplay->isMoviePlaying() && !UAMoment_introRuns() && m_waitUntilMs < timeGetTime())
 	{
 		enterNextState();
 
 		switch (m_currentState)
 		{
+		case IntroState_UAMoment: doUAMoment(); break;
 		case IntroState_EALogoMovie: doEALogoMovie(); break;
 		case IntroState_SizzleMovieWait: doAsyncWait(1000); break;
 		case IntroState_SizzleMovie: doSizzleMovie(); break;
@@ -83,6 +94,9 @@ Bool Intro::skipCurrentIntroStage()
 
 	switch (m_currentState)
 	{
+	case IntroState_UAMoment:
+		UAMoment_press();
+		break;
 	case IntroState_EALogoMovie:
 	case IntroState_SizzleMovie:
 		TheDisplay->stopMovie();
@@ -92,6 +106,11 @@ Bool Intro::skipCurrentIntroStage()
 
 	return isSkipping;
 }
+void Intro::doUAMoment()
+{
+	UAMoment_startIntro();
+}
+
 void Intro::doEALogoMovie()
 {
 	if (TheGameLODManager && TheGameLODManager->didMemPass())
@@ -110,6 +129,7 @@ void Intro::doSizzleMovie()
 
 void Intro::doPostIntro()
 {
+	UAMoment_introOver();
 	TheWritableGlobalData->m_breakTheMovie = TRUE;
 }
 

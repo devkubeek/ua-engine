@@ -33,6 +33,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "GameClient/DisconnectMenu.h"
+#include "GameClient/UALang.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/Gadget.h"
 #include "GameClient/GadgetTextEntry.h"
@@ -146,7 +147,7 @@ void SetInGameChatType( InGameChatType chatType )
 		if (UAHud_on() && ThePlayerList->getLocalPlayer()->isPlayerActive())
 		{
 			const Bool allies = inGameChatType == INGAME_CHAT_ALLIES;
-			GadgetStaticTextSetText( chatTypeStaticText, UnicodeString(allies ? L"\u0421\u043e\u044e\u0437\u043d\u0438\u043a\u0430\u043c:" : L"\u0423\u0441\u0456\u043c:") );
+			GadgetStaticTextSetText( chatTypeStaticText, UnicodeString(allies ? UA_T(L"\u0421\u043e\u044e\u0437\u043d\u0438\u043a\u0430\u043c:", L"To allies:") : UA_T(L"\u0423\u0441\u0456\u043c:", L"To all:")) );
 			chatTypeStaticText->winSetEnabledTextColors( allies ? GameMakeColor(140, 214, 104, 255) : GameMakeColor(255, 206, 110, 255), GameMakeColor(0, 0, 0, 255) );
 		}
 	}
@@ -262,7 +263,7 @@ void ToggleInGameChat( Bool immediate )
 						// a game with bots only: nobody to read it, but the line works the same
 						RGBColor rgb;
 						rgb.setFromInt(localPlayer->getPlayerColor());
-						TheInGameUI->messageColor(&rgb, inGameChatType == INGAME_CHAT_ALLIES ? L"[\u0421\u043e\u044e\u0437\u043d\u0438\u043a\u0430\u043c] %ls" : L"[\u0423\u0441\u0456\u043c] %ls", msg.str());
+						TheInGameUI->messageColor(&rgb, inGameChatType == INGAME_CHAT_ALLIES ? UA_T(L"[\u0421\u043e\u044e\u0437\u043d\u0438\u043a\u0430\u043c] %ls", L"[Allies] %ls") : UA_T(L"[\u0423\u0441\u0456\u043c] %ls", L"[All] %ls"), msg.str());
 					}
 				}
 				GadgetTextEntrySetText( chatTextEntry, UnicodeString::TheEmptyString );

@@ -614,6 +614,18 @@ void SDL3GameEngine::pollSDL3Events(void)
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 			case SDL_EVENT_MOUSE_BUTTON_UP:
 			case SDL_EVENT_MOUSE_WHEEL:
+				// UA build: the side buttons go to the keyboard, the game knows only three buttons of a mouse
+				if (event.type != SDL_EVENT_MOUSE_MOTION && event.type != SDL_EVENT_MOUSE_WHEEL && (event.button.button == SDL_BUTTON_X1 || event.button.button == SDL_BUTTON_X2)) {
+					SDL_Event side;
+					SDL_zero(side);
+					side.type = event.button.down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+					side.key.down = event.button.down;
+					side.key.scancode = (SDL_Scancode)(event.button.button == SDL_BUTTON_X1 ? UA_SCANCODE_MOUSE4 : UA_SCANCODE_MOUSE5);
+					if (SDL3Keyboard* keyboard = dynamic_cast<SDL3Keyboard*>(TheKeyboard)) {
+						keyboard->addSDLEvent(&side);
+					}
+					break;
+				}
 				// Fighter19 pattern: direct addSDLEvent() call with raw SDL_Event
 				// GeneralsX @refactor felipebraz 16/02/2026 Simplified event routing
 				if (TheMouse) {

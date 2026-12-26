@@ -49,6 +49,8 @@
 //-----------------------------------------------------------------------------
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include <chrono>
+
 #include "Common/ActionManager.h"
 #include "Common/DiscreteCircle.h"
 #include "Common/GameEngine.h"
@@ -304,6 +306,7 @@ inline Real calcSqrDist_3D(const Coord3D *dist)
 //-----------------------------------------------------------------------------
 void hLineAddLooker(Int x1, Int x2, Int y, void *playerIndexVoid);
 void hLineRemoveLooker(Int x1, Int x2, Int y, void *playerIndexVoid);
+void hLineSight(Int x1, Int x2, Int y, void *pass);	// UA build
 void hLineAddShrouder(Int x1, Int x2, Int y, void *playerIndexVoid);
 void hLineRemoveShrouder(Int x1, Int x2, Int y, void *playerIndexVoid);
 void hLineAddThreat(Int x1, Int x2, Int y, void *threatValueParms);
@@ -1217,6 +1220,7 @@ PartitionCell::PartitionCell()
 		// Default is "passive shroud".  1,0.
 		m_shroudLevel[i].m_currentShroud = 1;
 		m_shroudLevel[i].m_activeShroudLevel = 0;
+		m_skyLook[i] = 0;
 
 		// default cash value is 0
 		m_cashValue[i] = 0;
@@ -1240,6 +1244,15 @@ void PartitionCell::invalidateShroudedStatusForAllCois(Int playerIndex)
 	{
 		coi->getModule()->invalidateShroudedStatusForPlayer(playerIndex);
 	}
+}
+
+//-----------------------------------------------------------------------------
+void PartitionCell::addSkyLook( Int playerIndex, Int d )
+{
+	const Bool before = isSkySeen(playerIndex);
+	m_skyLook[playerIndex] += d;
+	if (before != isSkySeen(playerIndex))
+		invalidateShroudedStatusForAllCois(playerIndex);
 }
 
 //-----------------------------------------------------------------------------
@@ -1492,12 +1505,15 @@ void PartitionCell::xfer( Xfer *xfer )
 {
 
 	// version
-	XferVersion currentVersion = 1;
+	// UA build: 2 = m_skyLook
+	XferVersion currentVersion = 2;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	// xfer shroud data
 	xfer->xferUser( &m_shroudLevel, sizeof( ShroudLevel ) * MAX_PLAYER_COUNT );
+	if( version >= 2 )
+		xfer->xferUser( &m_skyLook, sizeof( m_skyLook ) );
 
 }
 
@@ -1610,8 +1626,11 @@ ObjectShroudStatus PartitionData::getShroudedStatus(Int playerIndex)
 		Int shroudedCells = 0;
 		Int foggedCells = 0;
 		CellAndObjectIntersection* coi = m_coiArray;
+		const Bool overTrees = UASight_on() && m_object && UASight_flies(m_object);	// UA build
 		for (Int i = m_coiInUseCount; i; --i, ++coi)
 		{
+			if( overTrees && coi->getCell()->isSkySeen(playerIndex) )
+				continue;
 			if( coi->getCell()->getShroudStatusForPlayer(playerIndex) == CELLSHROUD_SHROUDED )
 				++shroudedCells;
 			else if( coi->getCell()->getShroudStatusForPlayer(playerIndex) == CELLSHROUD_FOGGED )
@@ -2732,6 +2751,7 @@ void PartitionManager::reset()
 void PartitionManager::shutdown()
 {
 	m_updatedSinceLastReset = false;
+	UASight_reset();	// UA build
 	removeAllDirtyModules();
 
 #ifdef RTS_DEBUG
@@ -4074,7 +4094,10 @@ void PartitionManager::processPendingUndoShroudRevealQueue( Bool considerTimesta
 	{
 		SightingInfo *thisInfo = m_pendingUndoShroudReveals.front();
 
-		undoShroudReveal( thisInfo->m_where.x, thisInfo->m_where.y, thisInfo->m_howFar, thisInfo->m_forWhom );
+		if( thisInfo->m_seen.empty() )
+			undoShroudReveal( thisInfo->m_where.x, thisInfo->m_where.y, thisInfo->m_howFar, thisInfo->m_forWhom );
+		else
+			undoSight( thisInfo );
 
 		deleteInstance(thisInfo);
 		m_pendingUndoShroudReveals.pop();
@@ -4134,9 +4157,99 @@ void PartitionManager::queueUndoShroudReveal(Real centerX, Real centerY, Real ra
 	newInfo->m_where.y = centerY;
 	newInfo->m_howFar = radius;
 	newInfo->m_forWhom = playerMask;
-	newInfo->m_data = now + TheGlobalData->m_unlookPersistDuration;
+	newInfo->m_data = now + UASight_memory();	// UA build: was m_unlookPersistDuration, and is it on all other maps
 
 	m_pendingUndoShroudReveals.push(newInfo);
+}
+
+//-----------------------------------------------------------------------------
+// UA build: a look that woods and hills close, see UASight.h
+struct SightPass
+{
+	Int player;							///< -1 = nobody yet, find out which squares are seen
+	Int d;									///< 1 look, -1 look no more
+	UASightBits *bits;
+	Int next;
+	const Coord3D *from;
+	Int eye, cellX, cellY;
+	Int closed;
+};
+
+//-----------------------------------------------------------------------------
+void hLineSight(Int x1, Int x2, Int y, void *passVoid)
+{
+	SightPass *pass = (SightPass *)passVoid;
+	PartitionManager *pm = ThePartitionManager;
+	for (Int x = x1; x <= x2; ++x)
+	{
+		const Int i = pass->next++;
+		if (pass->player < 0 && (i & 31) == 0)
+			pass->bits->push_back(0);
+		if (x < 0 || y < 0 || x >= pm->m_cellCountX || y >= pm->m_cellCountY)
+			continue;
+		UnsignedInt& word = (*pass->bits)[i >> 5];
+		const UnsignedInt bit = 1u << (i & 31);
+		if (pass->player < 0)
+		{
+			const Real size = pm->m_cellSize;
+			// one always sees what stands next to him
+			if ((abs(x - pass->cellX) <= 1 && abs(y - pass->cellY) <= 1) || UASight_square(pass->from, pass->eye,
+				pm->m_worldExtents.lo.x + (x + 0.5f) * size, pm->m_worldExtents.lo.y + (y + 0.5f) * size, size))
+				word |= bit;
+			else
+				++pass->closed;
+			continue;
+		}
+		PartitionCell& cell = pm->m_cells[y * pm->m_cellCountX + x];
+		cell.addSkyLook(pass->player, pass->d);
+		if ((word & bit) == 0)
+			continue;
+		if (pass->d > 0)
+			cell.addLooker(pass->player);
+		else
+			cell.removeLooker(pass->player);
+	}
+}
+
+//-----------------------------------------------------------------------------
+static void sightForPlayers( DiscreteCircle& circle, PlayerMaskType playerMask, Int d, UASightBits *bits )
+{
+	for( Int i = ThePlayerList->getPlayerCount() - 1; i >= 0; i-- )
+		if( BitIsSet( playerMask, ThePlayerList->getNthPlayer( i )->getPlayerMask() ) )
+		{
+			SightPass pass = { i, d, bits, 0, nullptr, 0, 0, 0, 0 };
+			circle.drawCircle( hLineSight, &pass );
+		}
+}
+
+//-----------------------------------------------------------------------------
+void PartitionManager::doSight( const Object *viewer, const Coord3D *from, Real radius, PlayerMaskType playerMask, UASightBits *seen )
+{
+	seen->clear();
+	Int x, y;
+	worldToCell(from->x, from->y, &x, &y);
+	DiscreteCircle circle(x, y, max(1, worldToCellDist(radius)));
+	SightPass find = { -1, 0, seen, 0, from, UASight_eye(viewer), x, y, 0 };
+	const auto start = std::chrono::steady_clock::now();		// only for the self-test
+	circle.drawCircle(hLineSight, &find);
+	UASight_count(find.next, find.closed, std::chrono::duration<Real, std::milli>(std::chrono::steady_clock::now() - start).count());
+	sightForPlayers(circle, playerMask, 1, seen);
+}
+
+//-----------------------------------------------------------------------------
+void PartitionManager::undoSight( const SightingInfo *look )
+{
+	Int x, y;
+	worldToCell(look->m_where.x, look->m_where.y, &x, &y);
+	DiscreteCircle circle(x, y, max(1, worldToCellDist(look->m_howFar)));
+	sightForPlayers(circle, look->m_forWhom, -1, const_cast<UASightBits *>(&look->m_seen));
+}
+
+//-----------------------------------------------------------------------------
+void PartitionManager::queueUndoSight( const SightingInfo *look )
+{
+	queueUndoShroudReveal(look->m_where.x, look->m_where.y, look->m_howFar, look->m_forWhom);
+	m_pendingUndoShroudReveals.back()->m_seen = look->m_seen;
 }
 
 //-----------------------------------------------------------------------------
@@ -4674,15 +4787,18 @@ static Int legacyFastFloatCeil( Real value )
 	* Version Info:
 	* 1: Initial version
 	* 2: m_pendingUndoShroudReveals stores Unlooks waiting to happen.
+	* 3: UA build: fallen trees and the switch of UASight
 	*/
 // ------------------------------------------------------------------------------------------------
 void PartitionManager::xfer( Xfer *xfer )
 {
 
 	// version
-	XferVersion currentVersion = 2;
+	XferVersion currentVersion = 3;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
+	if( version >= 3 )
+		UASight_xfer( xfer );
 
 	// cell size information
 	Real cellSize = m_cellSize;
@@ -5118,7 +5234,9 @@ Bool PartitionFilterRejectBuildings::allow( Object *other )
 //-----------------------------------------------------------------------------
 Bool PartitionFilterFreeOfFog::allow( Object *other )
 {
-	return other->getShroudedStatus(m_comparisonIndex) == OBJECTSHROUD_CLEAR;
+	// UA build: at the edge of a wood half of a tank is seen, that is enough to shoot at it
+	const ObjectShroudStatus status = other->getShroudedStatus(m_comparisonIndex);
+	return status == OBJECTSHROUD_CLEAR || (status == OBJECTSHROUD_PARTIAL_CLEAR && UASight_on());
 }
 
 //-----------------------------------------------------------------------------
@@ -5929,6 +6047,7 @@ void SightingInfo::reset()
 	m_howFar = 0.0f;
 	m_forWhom = 0;
 	m_data = 0;
+	m_seen.clear();
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -5949,13 +6068,14 @@ void SightingInfo::crc( Xfer *xfer )
 // ------------------------------------------------------------------------------------------------
 /** Xfer Method
 	* Version Info:
-	* 1: Initial version */
+	* 1: Initial version
+	* 2: UA build: m_seen */
 // ------------------------------------------------------------------------------------------------
 void SightingInfo::xfer( Xfer *xfer )
 {
 
 	// version
-	XferVersion currentVersion = 1;
+	XferVersion currentVersion = 2;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
@@ -5970,6 +6090,17 @@ void SightingInfo::xfer( Xfer *xfer )
 
 	// how much
 	xfer->xferUnsignedInt( &m_data );
+
+	if( version >= 2 )
+	{
+		Int words = (Int)m_seen.size();
+		xfer->xferInt( &words );
+		if( words < 0 || words > 4096 )
+			throw SC_INVALID_DATA;
+		m_seen.resize( words );
+		for( UnsignedInt& word : m_seen )
+			xfer->xferUnsignedInt( &word );
+	}
 
 }
 

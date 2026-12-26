@@ -22,6 +22,10 @@
 
 void W3D_TakeCompressedScreenshot(ScreenshotFormat format, Int jpegQuality);
 
+// UA build: what stands on the display now, cut to the shape of width x height and made that small, as a JPEG at this path.
+// It is written by a thread of its own. FALSE: too bright, too dark or too even to show anything, nothing is written
+Bool W3D_SavePhoto(const char* path, Int width, Int height);
+
 // Called once per frame on the main thread to show messages for screenshots
 // that the screenshot thread has finished writing.
 void W3D_UpdateScreenshotMessages();

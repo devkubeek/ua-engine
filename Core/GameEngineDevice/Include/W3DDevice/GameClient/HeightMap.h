@@ -34,6 +34,8 @@
 #include "WW3D2/vertmaterial.h"
 #include "Lib/BaseType.h"
 #include "Common/GameType.h"
+#include "Common/GlobalData.h"
+#include <vector>
 #include "W3DDevice/GameClient/WorldHeightMap.h"
 #include "W3DDevice/GameClient/BaseHeightMap.h"
 
@@ -76,6 +78,8 @@ public:
 	virtual void updateCenter(CameraClass *camera, const Vector3 *cameraPivot, RefRenderObjListIterator *pLightsIterator) override;
 
 	virtual void staticLightingChanged() override;
+	virtual Bool uaPrepareLight(const GlobalData::TerrainLighting *ground) override;
+	virtual Bool uaPreparingLight() override { return m_uaLightState == UALIGHT_MAKING; }
 	virtual	void adjustTerrainLOD(Int adj) override;
 	virtual void reset() override;
 	virtual void doPartialUpdate(const IRegion2D &partialRange, WorldHeightMap *htMap, RefRenderObjListIterator *pLightsIterator) override;
@@ -105,6 +109,18 @@ protected:
 	Int	m_numBlockColumnsInLastVB;///<a VB tile may be partially filled, this indicates how many 2x2 vertex blocks are filled.
 	Int	m_numBlockRowsInLastVB;///<a VB tile may be partially filled, this indicates how many 2x2 vertex blocks are filled.
 
+	// UA build: a new light for the ground is worked out in the backup of the vertices, a few tiles in every picture, and goes to the screen in one
+	enum { UALIGHT_NONE, UALIGHT_MAKING, UALIGHT_READY, UALIGHT_SHOW };
+	Int m_uaLightState = UALIGHT_NONE;
+	Bool m_uaOnlyBackup = FALSE;				///< updateVB leaves the buffers of the graphics card alone
+	std::vector<Byte> m_uaLit;					///< tiles of the backup that have the new light
+	GlobalData::TerrainLighting m_uaLight[MAX_GLOBAL_LIGHTS];
+	void uaGoOnWithLight(WorldHeightMap *pMap, RefRenderObjListIterator *pLightsIterator);
+	void uaShowLight();
+	// UA build: ground tiles that lie outside the view are not drawn
+	struct UATileBox { Vector3 middle, extent; Bool known = FALSE; };
+	std::vector<UATileBox> m_uaTileBoxes;		///< what the vertices of a tile really cover; the origin slides, so a tile can lie on both edges
+	Bool uaTileSeen(const CameraClass &camera, Int x, Int y);
 	DX8VertexBufferClass *getVertexBufferTile(Int x, Int y);
 	VERTEX_FORMAT *getVertexBufferBackup(Int x, Int y);
 	UnsignedInt doTheDynamicLight(VERTEX_FORMAT *vb, VERTEX_FORMAT *vbMirror, Vector3*light, Vector3*normal, W3DDynamicLight *pLights[], Int numLights);
@@ -117,7 +133,7 @@ protected:
 	Int updateVB(DX8VertexBufferClass	*pVB, VERTEX_FORMAT *data, Int x0, Int y0, Int x1, Int y1, Int originX, Int originY, WorldHeightMap *pMap, RefRenderObjListIterator *pLightsIterator);
 	///update vertex buffers associated with the given rectangle
 	void initDestAlphaLUT();	///<initialize water depth LUT stored in m_destAlphaTexture
-	void renderTerrainPass(CameraClass *pCamera);	///< renders additional terrain pass.
+	void renderTerrainPass(CameraClass *pCamera, Bool isShroud = FALSE);	///< renders additional terrain pass. UA build: the pass of the shroud leaves out what is fully lit
 	virtual Int	getNumExtraBlendTiles(Bool visible) override { return visible?m_numVisibleExtraBlendTiles:m_numExtraBlendTiles;}
 	void freeIndexVertexBuffers();
 	void renderExtraBlendTiles();	///< render 3-way blend tiles that have blend of 3 textures.

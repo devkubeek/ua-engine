@@ -463,7 +463,9 @@ void W3DGadgetTextEntryImageDraw( GameWindow *window, WinInstanceData *instData 
 
 	width = size.x - (2 * startOffset);
 	start.x = origin.x + startOffset;  // offset a little bit into the entry
-		if( BitIsSet( window->winGetStatus(), WIN_STATUS_ONE_LINE ) )
+	if( UAStyle_on() )
+		start.y = origin.y + max( 0, (size.y - fontHeight) / 2 );  // UA build: our fields are of any height
+	else if( BitIsSet( window->winGetStatus(), WIN_STATUS_ONE_LINE ) )
 		start.y = size.y / 2 - fontHeight / 2;
 	else
 		start.y = origin.y + startOffset;  // offset a little bit into the entry

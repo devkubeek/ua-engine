@@ -11,6 +11,7 @@
 #include "Common/Team.h"
 #include "Common/ThingTemplate.h"
 #include "GameClient/Color.h"
+#include "GameClient/UALang.h"
 #include "GameClient/Display.h"
 #include "GameClient/DisplayString.h"
 #include "GameClient/DisplayStringManager.h"
@@ -18,7 +19,10 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/UAFeed.h"
+#include "GameClient/UAGuide.h"
 #include "GameClient/UAHud.h"
+#include "GameClient/UAMoment.h"
+#include "GameClient/UAMusic.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/TerrainLogic.h"
@@ -104,8 +108,8 @@ namespace
 				continue;
 			}
 			const Real seen = age > CHAT_SECONDS ? 1.0f - (age - CHAT_SECONDS) / FADE_SECONDS : 1.0f;
-			const Int size = (Int)(16.0f * 0.935f * k + 0.5f);
-			GameFont *font = TheWindowManager->winFindFont("Arial", size < 8 ? 8 : size, TRUE);
+			const Int size = (Int)(16.0f * 0.82f * k + 0.5f);
+			GameFont *font = TheWindowManager->winFindFont("UAInterBold", size < 8 ? 8 : size, FALSE);
 			if (font != l.font)
 			{
 				l.font = font;
@@ -207,9 +211,12 @@ Bool UAFeed_finale( const AsciiString& speech )
 {
 	if (!onOurMap() || !starts(speech.str(), "UA_Rz_hqlost"))
 		return FALSE;
+	UAGuide_finale(speech.endsWithNoCase("e") ? 2 : 1);		// UA_Rz_hqlostw, UA_Rz_hqloste
 	s_finale = TRUE;
+	UAMoment_fall(speech.endsWithNoCase("e") ? 2 : 1);
 	s_finaleFrame = TheGameLogic->getFrame();
-	TheAudio->removeAudioEvent(AHSV_StopTheMusicFade);
+	if (!UAMusic_finale(speech))
+		TheAudio->removeAudioEvent(AHSV_StopTheMusicFade);
 	return TRUE;
 }
 
@@ -255,7 +262,7 @@ void UAFeed_crate( const Object *crate, const Player *who, UnsignedInt money )
 	const UnsignedInt now = TheGameLogic->getFrame();
 	if (money == 0)
 	{
-		t.format(L"%ls: \u043f\u0440\u0438\u0437 \u0437 \u044f\u0449\u0438\u043a\u0430", name.str());
+		t.format(UA_T(L"%ls: \u043f\u0440\u0438\u0437 \u0437 \u044f\u0449\u0438\u043a\u0430", L"%ls: prize from a crate"), name.str());
 		UAFeed_say(UAFEED_MONEY, FALSE, t);
 		return;
 	}
@@ -263,7 +270,7 @@ void UAFeed_crate( const Object *crate, const Player *who, UnsignedInt money )
 	s_moneySum = more ? s_moneySum + money : money;
 	s_moneyWho = who;
 	s_moneyFrame = now;
-	t.format(L"%ls: +$%u \u0437 \u044f\u0449\u0438\u043a\u0430", name.str(), s_moneySum);
+	t.format(UA_T(L"%ls: +$%u \u0437 \u044f\u0449\u0438\u043a\u0430", L"%ls: +$%u from a crate"), name.str(), s_moneySum);
 	s_moneyText = t;
 	if (more)
 	{
@@ -283,9 +290,9 @@ void UAFeed_destroyed( const Object *victim )
 	if (!starts(name, "UA_Rubizh"))
 		return;
 	const WideChar *what = nullptr;
-	if (strcmp(name, "UA_RubizhFort") == 0) what = L"\u043e\u043a\u043e\u043f";
-	else if (strcmp(name, "UA_RubizhPost") == 0) what = L"\u043a\u0430\u0437\u0430\u0440\u043c\u0443";
-	else if (starts(name, "UA_RubizhGateFort")) what = L"\u0431\u043b\u043e\u043a\u043f\u043e\u0441\u0442";
+	if (strcmp(name, "UA_RubizhFort") == 0) what = UA_T(L"\u043e\u043a\u043e\u043f", L"a trench");
+	else if (strcmp(name, "UA_RubizhPost") == 0) what = UA_T(L"\u043a\u0430\u0437\u0430\u0440\u043c\u0443", L"a barracks");
+	else if (starts(name, "UA_RubizhGateFort")) what = UA_T(L"\u0431\u043b\u043e\u043a\u043f\u043e\u0441\u0442", L"a checkpoint");
 	const Int side = what ? UAHud_sideOfObject(victim) : 0;
 	if (side == 0)
 		return;
@@ -293,8 +300,8 @@ void UAFeed_destroyed( const Object *victim )
 	TheTerrainLogic->getExtent(&map);
 	const Real place = (victim->getPosition()->y - map.lo.y) / max(1.0f, map.hi.y - map.lo.y);
 	UnicodeString t;
-	t.format(L"%ls \u0432\u0442\u0440\u0430\u0442\u0438\u0432 %ls \u043d\u0430 %ls \u0434\u043e\u0440\u043e\u0437\u0456", side == 1 ? L"\u0417\u0430\u0445\u0456\u0434" : L"\u0421\u0445\u0456\u0434", what,
-		place > 0.6667f ? L"\u0432\u0435\u0440\u0445\u043d\u0456\u0439" : place < 0.3333f ? L"\u043d\u0438\u0436\u043d\u0456\u0439" : L"\u0446\u0435\u043d\u0442\u0440\u0430\u043b\u044c\u043d\u0456\u0439");
+	t.format(UA_T(L"%ls \u0432\u0442\u0440\u0430\u0442\u0438\u0432 %ls \u043d\u0430 %ls \u0434\u043e\u0440\u043e\u0437\u0456", L"%ls lost %ls on the %ls road"), side == 1 ? UA_T(L"\u0417\u0430\u0445\u0456\u0434", L"West") : UA_T(L"\u0421\u0445\u0456\u0434", L"East"), what,
+		place > 0.6667f ? UA_T(L"\u0432\u0435\u0440\u0445\u043d\u0456\u0439", L"upper") : place < 0.3333f ? UA_T(L"\u043d\u0438\u0436\u043d\u0456\u0439", L"lower") : UA_T(L"\u0446\u0435\u043d\u0442\u0440\u0430\u043b\u044c\u043d\u0456\u0439", L"centre"));
 	UAFeed_say(newsFor(3 - side), TRUE, t);
 }
 
@@ -303,11 +310,12 @@ void UAFeed_bought( const Player *who )
 	if (!onOurMap() || !who || !ThePlayerList)
 		return;
 	Player *me = ThePlayerList->getLocalPlayer();
+	UAGuide_bought(who);
 	if (who == me || UAHud_side(me) == 0 || UAHud_side(who) != UAHud_side(me))
 		return;
 	Player *friendly = const_cast<Player *>(who);
 	UnicodeString t;
-	t.format(L"%ls \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0432 \u0434\u0440\u043e\u043d", friendly->getPlayerDisplayName().str());
+	t.format(UA_T(L"%ls \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0432 \u0434\u0440\u043e\u043d", L"%ls launched a drone"), friendly->getPlayerDisplayName().str());
 	UAFeed_say(UAFEED_NOTE, FALSE, t);
 }
 
@@ -335,8 +343,8 @@ void UAFeed_draw()
 		if (bottom <= top)
 			continue;
 		const Real seen = age > stay ? 1.0f - (age - stay) / FADE_SECONDS : 1.0f;
-		const Int size = (Int)((l.important ? 16.5f : 14.0f) * 0.935f * k + 0.5f);
-		GameFont *font = TheWindowManager->winFindFont("Arial", size < 8 ? 8 : size, l.important);
+		const Int size = (Int)((l.important ? 16.5f : 14.0f) * 0.82f * k + 0.5f);
+		GameFont *font = TheWindowManager->winFindFont(l.important ? "UAInterBold" : "UAInter", size < 8 ? 8 : size, FALSE);
 		if (font != l.font)
 		{
 			l.font = font;

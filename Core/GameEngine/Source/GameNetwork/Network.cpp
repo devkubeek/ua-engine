@@ -42,6 +42,7 @@
 #include "GameNetwork/NetworkInterface.h"
 #include "GameNetwork/UAPause.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/UALang.h"
 #include "GameClient/Mouse.h"
 #include "GameNetwork/udp.h"
 #include "GameNetwork/Transport.h"
@@ -1162,7 +1163,7 @@ void UAPause_toggleRequest()
 		if (!s_uaPausedByMe && held < UA_PAUSER_ONLY_MS)
 		{
 			if (TheInGameUI)
-				TheInGameUI->message(UnicodeString(L"\u0417\u043d\u044f\u0442\u0438 \u043f\u0430\u0443\u0437\u0443 \u043c\u043e\u0436\u0435 \u0442\u0456\u043b\u044c\u043a\u0438 %ls, \u0449\u0435 %d \u0441."), s_uaPauser.str(), (Int)((UA_PAUSER_ONLY_MS - held + 999) / 1000));
+				TheInGameUI->message(UnicodeString(UA_T(L"\u0417\u043d\u044f\u0442\u0438 \u043f\u0430\u0443\u0437\u0443 \u043c\u043e\u0436\u0435 \u0442\u0456\u043b\u044c\u043a\u0438 %ls, \u0449\u0435 %d \u0441.", L"Only %ls can end the pause, for %d more s.")), s_uaPauser.str(), (Int)((UA_PAUSER_ONLY_MS - held + 999) / 1000));
 			return;
 		}
 		text = UA_PLAY_CMD;
@@ -1199,7 +1200,7 @@ Bool UAPause_handleChat(const UnicodeString &text, const UnicodeString &playerNa
 			s_uaPausedByMe = s_uaSendingMine;
 			s_uaPauser = playerName;
 			if (TheInGameUI)
-				TheInGameUI->message(UnicodeString(L"%ls \u0441\u0442\u0430\u0432\u0438\u0442\u044c \u0433\u0440\u0443 \u043d\u0430 \u043f\u0430\u0443\u0437\u0443 \u0447\u0435\u0440\u0435\u0437 3 \u0441\u0435\u043a\u0443\u043d\u0434\u0438."), playerName.str());
+				TheInGameUI->message(UnicodeString(UA_T(L"%ls \u0441\u0442\u0430\u0432\u0438\u0442\u044c \u0433\u0440\u0443 \u043d\u0430 \u043f\u0430\u0443\u0437\u0443 \u0447\u0435\u0440\u0435\u0437 3 \u0441\u0435\u043a\u0443\u043d\u0434\u0438.", L"%ls pauses the game in 3 seconds.")), playerName.str());
 		}
 		return TRUE;
 	}
@@ -1210,7 +1211,7 @@ Bool UAPause_handleChat(const UnicodeString &text, const UnicodeString &playerNa
 			s_uaResumeAt = uaNowMs() + UA_RESUME_DELAY_MS;
 			s_uaLastShownSecond = -1;
 			if (TheInGameUI)
-				TheInGameUI->message(UnicodeString(L"%ls \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0443\u0454 \u0433\u0440\u0443 \u0447\u0435\u0440\u0435\u0437 3 \u0441\u0435\u043a\u0443\u043d\u0434\u0438."), playerName.str());
+				TheInGameUI->message(UnicodeString(UA_T(L"%ls \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0443\u0454 \u0433\u0440\u0443 \u0447\u0435\u0440\u0435\u0437 3 \u0441\u0435\u043a\u0443\u043d\u0434\u0438.", L"%ls resumes the game in 3 seconds.")), playerName.str());
 		}
 		return TRUE;
 	}
@@ -1228,7 +1229,7 @@ Bool UAPause_blocksFrame(UnsignedInt frame)
 		if (left <= 3 && left != s_uaLastShownSecond && TheInGameUI)
 		{
 			s_uaLastShownSecond = left;
-			TheInGameUI->message(UnicodeString(L"\u041f\u0430\u0443\u0437\u0430 \u0447\u0435\u0440\u0435\u0437 %d..."), left);
+			TheInGameUI->message(UnicodeString(UA_T(L"\u041f\u0430\u0443\u0437\u0430 \u0447\u0435\u0440\u0435\u0437 %d...", L"Pause in %d...")), left);
 		}
 		return FALSE;
 	}
@@ -1244,14 +1245,14 @@ Bool UAPause_blocksFrame(UnsignedInt frame)
 				TheGameLogic->setGamePaused(FALSE);
 			s_uaPauseShown = FALSE;
 			if (TheInGameUI)
-				TheInGameUI->message(UnicodeString(L"\u0413\u0440\u0430 \u0442\u0440\u0438\u0432\u0430\u0454!"));
+				TheInGameUI->message(UnicodeString(UA_T(L"\u0413\u0440\u0430 \u0442\u0440\u0438\u0432\u0430\u0454!", L"The game goes on!")));
 			return FALSE;
 		}
 		Int left = (Int)((s_uaResumeAt - now + 999) / 1000);
 		if (left != s_uaLastShownSecond && TheInGameUI)
 		{
 			s_uaLastShownSecond = left;
-			TheInGameUI->message(UnicodeString(L"\u0413\u0440\u0430 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u0442\u044c\u0441\u044f \u0447\u0435\u0440\u0435\u0437 %d..."), left);
+			TheInGameUI->message(UnicodeString(UA_T(L"\u0413\u0440\u0430 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u0442\u044c\u0441\u044f \u0447\u0435\u0440\u0435\u0437 %d...", L"The game resumes in %d...")), left);
 		}
 		return TRUE;
 	}
@@ -1261,7 +1262,7 @@ Bool UAPause_blocksFrame(UnsignedInt frame)
 			TheGameLogic->setGamePaused(TRUE, FALSE, FALSE);
 		s_uaPauseShown = TRUE;
 		if (TheInGameUI)
-			TheInGameUI->message(UnicodeString(L"\u041f\u0410\u0423\u0417\u0410. F9 \u2014 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u0442\u0438 \u0433\u0440\u0443."));
+			TheInGameUI->message(UnicodeString(UA_T(L"\u041f\u0410\u0423\u0417\u0410. F9 \u2014 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u0442\u0438 \u0433\u0440\u0443.", L"PAUSE. F9 \u2014 resume the game.")));
 	}
 	return TRUE;
 }
@@ -1338,17 +1339,17 @@ Bool UAPause_banner(UnicodeString &title, UnicodeString &sub)
 		if (left < 1) left = 1;
 		if (s_uaLocalState == UA_LOCAL_TO_PAUSE)
 		{
-			title.format(L"\u041f\u0410\u0423\u0417\u0410 \u0427\u0415\u0420\u0415\u0417 %d", left);
-			sub = UnicodeString(L"F9 \u2014 \u0441\u043a\u0430\u0441\u0443\u0432\u0430\u0442\u0438");
+			title.format(UA_T(L"\u041f\u0410\u0423\u0417\u0410 \u0427\u0415\u0420\u0415\u0417 %d", L"PAUSE IN %d"), left);
+			sub = UnicodeString(UA_T(L"F9 \u2014 \u0441\u043a\u0430\u0441\u0443\u0432\u0430\u0442\u0438", L"F9 \u2014 cancel"));
 		}
 		else if (s_uaLocalState == UA_LOCAL_PAUSED)
 		{
-			title = UnicodeString(L"\u041f\u0410\u0423\u0417\u0410");
-			sub = UnicodeString(L"F9 \u2014 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u0442\u0438 \u0433\u0440\u0443");
+			title = UnicodeString(UA_T(L"\u041f\u0410\u0423\u0417\u0410", L"PAUSE"));
+			sub = UnicodeString(UA_T(L"F9 \u2014 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u0442\u0438 \u0433\u0440\u0443", L"F9 \u2014 resume the game"));
 		}
 		else
 		{
-			title.format(L"\u0413\u0420\u0410 \u0422\u0420\u0418\u0412\u0410\u0404 \u0427\u0415\u0420\u0415\u0417 %d", left);
+			title.format(UA_T(L"\u0413\u0420\u0410 \u0422\u0420\u0418\u0412\u0410\u0404 \u0427\u0415\u0420\u0415\u0417 %d", L"GAME RESUMES IN %d"), left);
 		}
 		return TRUE;
 	}
@@ -1359,25 +1360,25 @@ Bool UAPause_banner(UnicodeString &title, UnicodeString &sub)
 	if (frame < s_uaPauseFrame)
 	{
 		Int left = (Int)((s_uaPauseFrame - frame + LOGICFRAMES_PER_SECOND - 1) / LOGICFRAMES_PER_SECOND);
-		title.format(L"\u041f\u0410\u0423\u0417\u0410 \u0427\u0415\u0420\u0415\u0417 %d", left);
+		title.format(UA_T(L"\u041f\u0410\u0423\u0417\u0410 \u0427\u0415\u0420\u0415\u0417 %d", L"PAUSE IN %d"), left);
 	}
 	else if (s_uaResumeAt != 0)
 	{
 		Int left = (Int)(((Int)(s_uaResumeAt - now) + 999) / 1000);
 		if (left < 1) left = 1;
-		title.format(L"\u0413\u0420\u0410 \u0422\u0420\u0418\u0412\u0410\u0404 \u0427\u0415\u0420\u0415\u0417 %d", left);
+		title.format(UA_T(L"\u0413\u0420\u0410 \u0422\u0420\u0418\u0412\u0410\u0404 \u0427\u0415\u0420\u0415\u0417 %d", L"GAME RESUMES IN %d"), left);
 	}
 	else
 	{
-		title = UnicodeString(L"\u041f\u0410\u0423\u0417\u0410");
+		title = UnicodeString(UA_T(L"\u041f\u0410\u0423\u0417\u0410", L"PAUSE"));
 		UnsignedInt held = now - s_uaPausedAtMs;
 		if (!s_uaPausedByMe && held < UA_PAUSER_ONLY_MS)
-			sub.format(L"\u041f\u043e\u0441\u0442\u0430\u0432\u0438\u0432 %ls \u00b7 \u0437\u043d\u044f\u0442\u0438 \u043c\u043e\u0436\u0435 \u0442\u0456\u043b\u044c\u043a\u0438 \u0432\u0456\u043d, \u0449\u0435 %d \u0441.", s_uaPauser.str(), (Int)((UA_PAUSER_ONLY_MS - held + 999) / 1000));
+			sub.format(UA_T(L"\u041f\u043e\u0441\u0442\u0430\u0432\u0438\u0432 %ls \u00b7 \u0437\u043d\u044f\u0442\u0438 \u043c\u043e\u0436\u0435 \u0442\u0456\u043b\u044c\u043a\u0438 \u0432\u0456\u043d, \u0449\u0435 %d \u0441.", L"Paused by %ls \u00b7 only they can resume, for %d more s."), s_uaPauser.str(), (Int)((UA_PAUSER_ONLY_MS - held + 999) / 1000));
 		else
-			sub = UnicodeString(L"F9 \u2014 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u0442\u0438 \u0433\u0440\u0443");
+			sub = UnicodeString(UA_T(L"F9 \u2014 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0438\u0442\u0438 \u0433\u0440\u0443", L"F9 \u2014 resume the game"));
 	}
 	if (!s_uaPauser.isEmpty() && sub.isEmpty())
-		sub.format(L"\u041f\u043e\u0441\u0442\u0430\u0432\u0438\u0432 %ls", s_uaPauser.str());
+		sub.format(UA_T(L"\u041f\u043e\u0441\u0442\u0430\u0432\u0438\u0432 %ls", L"Paused by %ls"), s_uaPauser.str());
 	return TRUE;
 }
 

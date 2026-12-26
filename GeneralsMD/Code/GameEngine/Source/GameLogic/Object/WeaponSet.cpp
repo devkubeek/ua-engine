@@ -425,7 +425,13 @@ void WeaponSet::updateWeaponSet(const Object* obj)
 //-------------------------------------------------------------------------------------------------
 static Int getVictimAntiMask(const Object* victim)
 {
-	if( victim->isKindOf( KINDOF_SMALL_MISSILE ) )
+	// GeneralsX @feature 24/12/2026 A drone that is a projectile (Shahed, FPV) can be shot at by everything that shoots at aircraft.
+	// No object of the game or the mod has both kinds, only the new drones of Rubizh.
+	if( victim->isKindOf( KINDOF_PROJECTILE ) && victim->isKindOf( KINDOF_DRONE ) )
+	{
+		return WEAPON_ANTI_AIRBORNE_VEHICLE | ( victim->isKindOf( KINDOF_BALLISTIC_MISSILE ) ? WEAPON_ANTI_BALLISTIC_MISSILE : WEAPON_ANTI_SMALL_MISSILE );
+	}
+	else if( victim->isKindOf( KINDOF_SMALL_MISSILE ) )
 	{
 		//All missiles are also projectiles!
 		return WEAPON_ANTI_SMALL_MISSILE;

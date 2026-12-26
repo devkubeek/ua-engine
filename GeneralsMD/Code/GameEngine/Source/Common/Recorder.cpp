@@ -1770,7 +1770,9 @@ AsciiString RecorderClass::getReplayPathForRead(const AsciiString& filenameOrPat
 	}
 
 	// GeneralsX @bugfix BenderAI 20/02/2026 Distinguish between CWD-relative paths (with directories) and bare filenames
-	if (strchr(filenameOrPath.str(), '/') != nullptr || strchr(filenameOrPath.str(), '\\') != nullptr)
+	// UA build: the replays of the last battles have a folder of their own among the replays
+	const Bool ofHistory = strncmp(filenameOrPath.str(), "UA_History/", 11) == 0;
+	if (!ofHistory && (strchr(filenameOrPath.str(), '/') != nullptr || strchr(filenameOrPath.str(), '\\') != nullptr))
 	{
 		return filenameOrPath;
 	}

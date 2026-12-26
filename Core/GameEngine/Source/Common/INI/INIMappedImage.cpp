@@ -55,7 +55,7 @@ void INI::parseMappedImageDefinition( INI* ini )
 		//We don't need it if we're in the builder... which doesn't have this.
 		return;
 	}
-	Image *image = const_cast<Image*>(TheMappedImageCollection->findImageByName( name ));
+	Image *image = const_cast<Image*>(TheMappedImageCollection->findExactly( name ));
 	if(image)
 		DEBUG_ASSERTCRASH(!image->getRawTextureData(), ("We are trying to parse over an existing image that contains a non-null rawTextureData, you should fix that"));
 

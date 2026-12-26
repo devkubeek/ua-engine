@@ -70,6 +70,7 @@
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/UABlackout.h"
+#include "GameLogic/UAJammer.h"
 #include "GameLogic/WeaponTiming.h"
 
 #include "GameLogic/Module/AIUpdate.h"
@@ -206,7 +207,8 @@ const FieldParse WeaponTemplate::TheWeaponTemplateFieldParseTable[] =
 	{ "ContinuousFireOne",				INI::parseInt,													nullptr,							offsetof(WeaponTemplate, m_continuousFireOneShotsNeeded) },
 	{ "ContinuousFireTwo",				INI::parseInt,													nullptr,							offsetof(WeaponTemplate, m_continuousFireTwoShotsNeeded) },
 	{ "ContinuousFireCoast",			INI::parseDurationUnsignedInt,					nullptr,							offsetof(WeaponTemplate, m_continuousFireCoastFrames) },
- 	{ "AutoReloadWhenIdle",				INI::parseDurationUnsignedInt,					nullptr,							offsetof(WeaponTemplate, m_autoReloadWhenIdleFrames) },
+ 	{ "VolleyFromFirstTube",				INI::parseBool,									nullptr,							offsetof(WeaponTemplate, m_uaVolley) },	// UA build
+	{ "AutoReloadWhenIdle",				INI::parseDurationUnsignedInt,					nullptr,							offsetof(WeaponTemplate, m_autoReloadWhenIdleFrames) },
 	{ "ClipReloadTime",						INI::parseDurationUnsignedInt,					nullptr,							offsetof(WeaponTemplate, m_clipReloadTime) },
 	{ "DelayBetweenShots",				WeaponTemplate::parseShotDelay,					nullptr,							0 },
 	{ "ShotsPerBarrel",						INI::parseInt,													nullptr,							offsetof(WeaponTemplate, m_shotsPerBarrel) },
@@ -1016,6 +1018,23 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 		projectileDestination.x = victimPos->x + scatterRadius * Cos( angle );
 		projectileDestination.y = victimPos->y + scatterRadius * Sin( angle );
 		projectileDestination.z = TheTerrainLogic->getGroundHeight( projectileDestination.x, projectileDestination.y );
+	}
+
+	// UA build: a jammer leads a one-strike drone away from its machine (drones that fly as projectiles: MissileAIUpdate.cpp)
+	if( !isProjectileDetonation && !uaMiss && victimObj )
+	{
+		Coord3D beside;
+		const Real blast = max( getPrimaryDamageRadius( bonus ), getSecondaryDamageRadius( bonus ) );
+		if( UAJammer_misses( sourceObj->getTemplate(), victimObj, sourcePos, blast, &beside ) )
+		{
+			uaMiss = TRUE;
+			projectileDestination = beside;
+			scatterRadius = blast + 1.0f;
+			// a drone that is the warhead itself blows up where it is: it has veered off to that place
+			if( getDamageDealtAtSelfPosition() )
+				const_cast<Object *>( sourceObj )->setPosition( &beside );
+			UAJammer_say( victimObj );
+		}
 	}
 
 	if (getProjectileTemplate() == nullptr || isProjectileDetonation)
@@ -2692,6 +2711,12 @@ Bool Weapon::privateFireWeapon(
 		// barrelCount shouln't depend on Drawable, which belongs to client.
 		Int barrelCount = sourceObj->getDrawable()->getBarrelCount(m_wslot);
 		if (m_curBarrel >= barrelCount)
+		{
+			m_curBarrel = 0;
+			m_numShotsForCurBarrel = m_template->getShotsPerBarrel();
+		}
+		// UA build: a clip starts at the first tube again, so that the cover that goes is the one of the rocket
+		if (m_template->uaIsVolley() && m_ammoInClip == m_template->getClipSize())
 		{
 			m_curBarrel = 0;
 			m_numShotsForCurBarrel = m_template->getShotsPerBarrel();

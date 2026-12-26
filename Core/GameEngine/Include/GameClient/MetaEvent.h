@@ -396,6 +396,11 @@ public:
 	MetaMap();
 	virtual ~MetaMap() override;
 
+	/// UA build: the key of the network pause by its name without "KEY_"; FALSE if unknown
+	Bool setPauseKey(const char* name);
+	/// UA build: what to press for a command, such as "Q" or "Ctrl + A"; empty if it has no key
+	AsciiString uaKeyName(GameMessage::Type meta) const;
+
 	virtual void init() override { }
 	virtual void reset() override { }
 	virtual void update() override { }

@@ -45,6 +45,7 @@
 #include "WW3D2/texproject.h"
 #include "WW3D2/dx8renderer.h"
 #include "Lib/BaseType.h"
+#include "W3DDevice/GameClient/W3DPostProcess.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "d3dx8math.h"
 #include "Common/GlobalData.h"
@@ -402,6 +403,8 @@ Int W3DProjectedShadowManager::renderProjectedTerrainShadow(W3DProjectedShadow *
 			return 0;	//nothing to render
 
 		Int numVerts = vertsPerRow *vertsPerColumn;	//number of terrain vertices
+		if (numVerts > SHADOW_VERTEX_SIZE || (vertsPerRow-1)*(vertsPerColumn-1)*6 > SHADOW_INDEX_SIZE)
+			return 0;	// UA build: more than the buffers hold was written past their end
 
 		if (nShadowVertsInBuf > (SHADOW_VERTEX_SIZE-numVerts))	//check if room for model verts
 		{
@@ -1465,7 +1468,7 @@ Int W3DProjectedShadowManager::renderShadows(RenderInfoClass & rinfo)
 	nShadowDecalVertsInBuf = 0xffff;
 	nShadowDecalIndicesInBuf = 0xffff;
 
-	if (TheGlobalData->m_useShadowDecals)
+	if (TheGlobalData->m_useShadowDecals && !(TheW3DPostProcess && TheW3DPostProcess->haveSunMap()))	// UA build: the shadow map has them all
 	{
 		// Render the object
 		TheDX8MeshRenderer.Set_Camera(&rinfo.Camera);

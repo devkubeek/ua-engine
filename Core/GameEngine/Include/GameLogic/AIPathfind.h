@@ -345,6 +345,9 @@ protected:
 
 	void checkChangeLayers(PathfindCell *parentCell);
 
+	/// UA build: true only if no way can reach the goal from the cells of the running search (the goal lies in a small closed off place)
+	Bool uaGoalClosedOff(const Object *obj, const LocomotorSet& locomotorSet, const ICoord2D &goal, Bool isHuman, Bool isCrusher, Bool centerInCell, Int radius);
+
 	bool checkCellOutsideExtents(ICoord2D& cell);
 
 #if defined(RTS_DEBUG)

@@ -37,6 +37,7 @@
 #include "GameLogic/Module/SupplyCenterDockUpdate.h"
 #include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
 #include "GameLogic/Module/WorkerAIUpdate.h"
+#include "GameLogic/UACargoDrone.h"
 
 #include "GameClient/Drawable.h"
 #include "GameClient/InGameUI.h"
@@ -99,6 +100,8 @@ UpdateSleepTime SupplyTruckAIUpdate::update()
 {
 
 	StateReturnType stRet = m_supplyTruckStateMachine->updateStateMachine();
+	if (UACargoDrone_is(getObject()))
+		UACargoDrone_fly(getObject());
 
 	UpdateSleepTime mine = IS_STATE_SLEEP(stRet) ? UPDATE_SLEEP(GET_STATE_SLEEP_FRAMES(stRet)) : UPDATE_SLEEP_NONE;
 

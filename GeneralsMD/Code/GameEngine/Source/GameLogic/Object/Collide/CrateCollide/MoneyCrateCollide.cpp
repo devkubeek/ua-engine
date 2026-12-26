@@ -35,6 +35,7 @@
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
 #include "GameClient/UAFeed.h"
+#include "GameLogic/UAAirfield.h"
 #include "GameLogic/UASuperReset.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/MoneyCrateCollide.h"
@@ -70,9 +71,12 @@ Bool MoneyCrateCollide::executeCrateBehavior( Object *other )
 
 	money += getUpgradedSupplyBoost(other);
 
-	other->getControllingPlayer()->getMoney()->deposit( money );
-	other->getControllingPlayer()->getScoreKeeper()->addMoneyEarned( money );
-	UAFeed_crate( getObject(), other->getControllingPlayer(), money );
+	if (!UAAirfield_prize( getObject(), other->getControllingPlayer(), money ))		// UA build: that of the airfield is for the whole side
+	{
+		other->getControllingPlayer()->getMoney()->deposit( money );
+		other->getControllingPlayer()->getScoreKeeper()->addMoneyEarned( money );
+		UAFeed_crate( getObject(), other->getControllingPlayer(), money );
+	}
 
 	//Play a crate pickup sound.
 	AudioEventRTS soundToPlay = TheAudio->getMiscAudio()->m_crateMoney;

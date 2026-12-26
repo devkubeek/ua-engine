@@ -337,6 +337,8 @@ public:
 	const AttackPriorityInfo *getAttackInfo(const AsciiString& name);
 
 	const TCounter *getCounter(const AsciiString& counterName);
+	void uaEnableScript(const AsciiString& name, Bool on);	///< UA build: the engine takes over what a script of the map did
+	void uaSetFlag(const AsciiString& flagName, Bool on);	///< UA build: the engine decides something that the scripts asked before
 	Bool uaGetFlag(const AsciiString& flagName) const;	///< UA build: read a script flag by name (FALSE when unknown)
 
 	void createNamedMapReveal(const AsciiString& revealName, const AsciiString& waypointName, Real radiusToReveal, const AsciiString& playerName);

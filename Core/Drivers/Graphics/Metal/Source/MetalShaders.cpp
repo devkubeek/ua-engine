@@ -911,6 +911,17 @@ MetalVertexUniformBlock packMetalVertexUniformBlock(
 	float fbHeight)
 {
 	MetalVertexUniformBlock dst;
+	writeMetalVertexUniformBlock(dst, src, fvfFlags, fbWidth, fbHeight);
+	return dst;
+}
+
+void writeMetalVertexUniformBlock(
+	MetalVertexUniformBlock &dst,
+	const RHI::GfxVertexUniforms &src,
+	uint32_t fvfFlags,
+	float fbWidth,
+	float fbHeight)
+{
 	std::memcpy(dst.world, src.world, sizeof(dst.world));
 	std::memcpy(dst.view, src.view, sizeof(dst.view));
 	std::memcpy(dst.projection, src.projection, sizeof(dst.projection));
@@ -966,6 +977,10 @@ MetalVertexUniformBlock packMetalVertexUniformBlock(
 		MetalLightBlock &lightDst = dst.lights[i];
 		lightDst.meta[0] = lightSrc.type;
 		lightDst.meta[1] = lightSrc.enabled;
+		if (!lightSrc.enabled)
+		{
+			continue;	// the shader reads no further
+		}
 		std::memcpy(lightDst.position, lightSrc.position, sizeof(lightDst.position));
 		std::memcpy(lightDst.direction, lightSrc.direction, sizeof(lightDst.direction));
 		std::memcpy(lightDst.diffuse, lightSrc.diffuse, sizeof(lightDst.diffuse));
@@ -980,8 +995,6 @@ MetalVertexUniformBlock packMetalVertexUniformBlock(
 		lightDst.spotAngles[2] = lightSrc.falloff;
 		lightDst.spotAngles[3] = 0.0f;
 	}
-
-	return dst;
 }
 
 MetalCombinerUniformBlock packMetalCombinerUniformBlock(const RHI::GfxDrawBindings &bindings, bool gammaEnable)

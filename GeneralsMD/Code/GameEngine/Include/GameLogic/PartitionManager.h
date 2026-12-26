@@ -49,6 +49,7 @@
 //-----------------------------------------------------------------------------
 //           Includes
 //-----------------------------------------------------------------------------
+#include "GameLogic/UASight.h"
 #include "Common/GameCommon.h"	// ensure we get DUMP_PERF_STATS, or not
 #include "GameLogic/ObjectIter.h"
 #include "Common/ObjectStatusTypes.h"
@@ -256,6 +257,7 @@ public:
 	PlayerMaskType	m_forWhom;	// ask not for whom the sighting is masked; it masks for thee
 
 	UnsignedInt			m_data;			// Threat and value use as the value.  Sighting uses it for a Timestamp
+	UASightBits			m_seen;			// UA build: the squares that were seen when the view is closed by woods and hills, else empty
 
 protected:
 
@@ -300,6 +302,7 @@ private:
 	Real													m_loTerrainZ;			///< lowest terrain-pt in this cell
 	Real													m_hiTerrainZ;			///< highest terrain-pt in this cell
 #endif
+	Short													m_skyLook[MAX_PLAYER_COUNT];	///< UA build: who would look here if there were no trees and hills
 	Int														m_threatValue[MAX_PLAYER_COUNT];
 	Int														m_cashValue[MAX_PLAYER_COUNT];
 	Short													m_coiCount;					///< number of COIs in this cell.
@@ -331,6 +334,8 @@ public:
 	void addShrouder( Int playerIndex );
 	void removeShrouder( Int playerIndex );
 	CellShroudStatus getShroudStatusForPlayer( Int playerIndex ) const;
+	void addSkyLook( Int playerIndex, Int d );			///< UA build: see UASight.h
+	Bool isSkySeen( Int playerIndex ) const { return m_skyLook[playerIndex] > 0; }
 
 	// @todo: All of these are inline candidates
 	UnsignedInt getThreatValue( Int playerIndex );
@@ -1300,6 +1305,7 @@ protected:
 	// These are all friend functions now. They will continue to function as before, but can be passed into
 	// the DiscreteCircle::drawCircle function.
 	friend void hLineAddLooker(Int x1, Int x2, Int y, void *playerIndex);
+	friend void hLineSight(Int x1, Int x2, Int y, void *pass);			// UA build
 	friend void hLineRemoveLooker(Int x1, Int x2, Int y, void *playerIndex);
 	friend void hLineAddShrouder(Int x1, Int x2, Int y, void *playerIndex);
 	friend void hLineRemoveShrouder(Int x1, Int x2, Int y, void *playerIndex);
@@ -1352,6 +1358,10 @@ public:
 	void doShroudReveal( Real centerX, Real centerY, Real radius, PlayerMaskType playerMask);
 	void undoShroudReveal( Real centerX, Real centerY, Real radius, PlayerMaskType playerMask);
 	void queueUndoShroudReveal( Real centerX, Real centerY, Real radius, PlayerMaskType playerMask );
+	/// UA build: the same three for a viewer whose view is closed by woods and hills. "seen" is filled by the first, the others need it back
+	void doSight( const Object *viewer, const Coord3D *from, Real radius, PlayerMaskType playerMask, UASightBits *seen );
+	void undoSight( const SightingInfo *look );
+	void queueUndoSight( const SightingInfo *look );
 
 	void doShroudCover( Real centerX, Real centerY, Real radius, PlayerMaskType playerMask);
 	void undoShroudCover( Real centerX, Real centerY, Real radius, PlayerMaskType playerMask);

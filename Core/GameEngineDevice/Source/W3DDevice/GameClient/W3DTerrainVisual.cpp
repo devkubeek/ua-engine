@@ -40,6 +40,7 @@
 #include "Common/Xfer.h"
 #include "Common/UnitTimings.h" //Contains the DO_UNIT_TIMINGS define jba.
 
+#include "GameClient/UABorders.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/ClientRandomValue.h"
 #include "GameClient/View.h"
@@ -952,6 +953,8 @@ Int W3DTerrainVisual::getRawMapHeight(const ICoord2D *gridPos)
 // ------------------------------------------------------------------------------------------------
 void W3DTerrainVisual::addFactionBibDrawable(Drawable *factionBuilding, Bool highlight, Real extra)
 {
+	if (UABorders_active())
+		return;		// UA build: thin lines instead, UABorders.h
 #ifdef DO_SEISMIC_SIMULATIONS
 	if (m_clientHeightMap)
 #else
@@ -994,6 +997,8 @@ void W3DTerrainVisual::addFactionBibDrawable(Drawable *factionBuilding, Bool hig
 // ------------------------------------------------------------------------------------------------
 void W3DTerrainVisual::addFactionBib(Object *factionBuilding, Bool highlight, Real extra)
 {
+	if (UABorders_blocker(factionBuilding))
+		return;		// UA build: thin lines instead, UABorders.h
 #ifdef DO_SEISMIC_SIMULATIONS
 	if (m_clientHeightMap)
 #else

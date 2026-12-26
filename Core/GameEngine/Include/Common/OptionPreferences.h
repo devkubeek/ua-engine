@@ -116,6 +116,7 @@ public:
 	Real getGammaValue();
 	Int getTextureReduction();
 	void getResolution(Int *xres, Int *yres);
+	Bool getChosenResolution(Int *xres, Int *yres);	///< UA build: FALSE when the picture follows the size of the screen
 	Bool get3DShadowsEnabled();
 	Bool get2DShadowsEnabled();
 	Bool getCloudShadowsEnabled();
@@ -144,6 +145,7 @@ public:
 
 	Real getMaxCameraHeight() const;
 	// GeneralsX @feature grege117 20/11/2026 Expose the configurable wheel zoom step count.
+	Bool getSmoothCamera() const;
 	Int getWheelZoomStepCount() const;
 	Real getMinCameraHeight() const;
 	Real getCameraPitch() const;

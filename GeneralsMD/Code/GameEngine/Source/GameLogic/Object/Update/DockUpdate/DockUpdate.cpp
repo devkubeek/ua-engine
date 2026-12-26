@@ -35,6 +35,7 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/Module/DockUpdate.h"
+#include "GameLogic/UACargoDrone.h"
 
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
@@ -215,6 +216,10 @@ Bool DockUpdate::advanceApproachPosition( Object* docker, Coord3D *position, Int
 
 Bool DockUpdate::isClearToEnter( Object const* docker ) const
 {
+	// UA: the cargo drone comes from above and does not wait for the pickups on the ground, nor they for it
+	if( UACargoDrone_is( docker ) )
+		return !m_dockCrippled && UACargoDrone_mayEnter( getObject(), docker );
+
 	ObjectID dockerID = docker->getID();
 	return dockerID == m_activeDocker;
 }
@@ -242,6 +247,14 @@ void DockUpdate::getEnterPosition( Object* docker, Coord3D *position )
 	// sanity
 	if( position == nullptr )
 		return;
+
+	// UA: the cargo drone has a pad on the roof of the supply building, and stands over the middle of a pile of crates
+	if( UACargoDrone_is( docker ) )
+	{
+		if( !UACargoDrone_pad( getObject(), position ) )
+			*position = *getObject()->getPosition();
+		return;
+	}
 
 	// If I don't have a bone, you are fine where you are, unless you fly, in which case I should recenter you
 	Coord3D zero;
@@ -276,7 +289,7 @@ void DockUpdate::getDockPosition( Object* docker, Coord3D *position )
 	// If I don't have a bone, you are fine where you are.
 	Coord3D zero;
 	zero.zero();
-	if( m_enterPosition == zero )
+	if( m_enterPosition == zero || UACargoDrone_is( docker ) )
 	{
 		*position = *docker->getPosition();
 		return;
@@ -301,7 +314,7 @@ void DockUpdate::getExitPosition( Object* docker, Coord3D *position )
 	// If I don't have a bone, you are fine where you are.
 	Coord3D zero;
 	zero.zero();
-	if( m_enterPosition == zero )
+	if( m_enterPosition == zero || UACargoDrone_is( docker ) )
 	{
 		*position = *docker->getPosition();
 		return;
@@ -332,7 +345,8 @@ void DockUpdate::onEnterReached( Object* docker )
 																			MAKE_MODELCONDITION_MASK2(MODELCONDITION_DOCKING_BEGINNING, MODELCONDITION_DOCKING) );
 	docker->clearAndSetModelConditionFlags( MAKE_MODELCONDITION_MASK(MODELCONDITION_DOCKING_ENDING),
 																					MAKE_MODELCONDITION_MASK2(MODELCONDITION_DOCKING_BEGINNING, MODELCONDITION_DOCKING) );
-	m_dockerInside = TRUE;
+	if( !UACargoDrone_is( docker ) )
+		m_dockerInside = TRUE;
 
 	ObjectID dockerID = docker->getID();
 	for( size_t positionIndex = 0; positionIndex < m_approachPositionOwners.size(); ++positionIndex )
@@ -360,6 +374,8 @@ void DockUpdate::onExitReached( Object* docker )
 																			MAKE_MODELCONDITION_MASK(MODELCONDITION_DOCKING_ENDING) );
 	docker->clearAndSetModelConditionFlags( MAKE_MODELCONDITION_MASK2(MODELCONDITION_DOCKING_ACTIVE, MODELCONDITION_DOCKING),
 																					MAKE_MODELCONDITION_MASK(MODELCONDITION_DOCKING_ENDING) );
+	if( UACargoDrone_is( docker ) )
+		return;	// UA: it was never the active docker
 	m_dockerInside = FALSE;
 
 	ObjectID dockerID = docker->getID();
@@ -422,6 +438,8 @@ UpdateSleepTime DockUpdate::update()
 		{
 			if( m_approachPositionReached[positionIndex] )
 			{
+				if( UACargoDrone_is( TheGameLogic->findObjectByID( m_approachPositionOwners[positionIndex] ) ) )
+					continue;	// UA: see isClearToEnter
 				m_activeDocker = m_approachPositionOwners[positionIndex];
 				return UPDATE_SLEEP_NONE;
 			}

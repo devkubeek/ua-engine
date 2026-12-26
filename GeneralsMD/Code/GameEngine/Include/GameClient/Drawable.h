@@ -299,6 +299,8 @@ class Drawable : public Thing,
 
 public:
 
+	const Coord3D &uaShift() const { return m_uaShift; }	///< UA build: from where it is for the game to where it was drawn, see uaGlide
+
 	Drawable( const ThingTemplate *thing, DrawableStatusBits statusBits = DRAWABLE_STATUS_DEFAULT );
 
 	void onDestroy();																							///< run from GameClient::destroyDrawable
@@ -711,6 +713,11 @@ private:
 	DrawableLocoInfo*	m_locoInfo;	// lazily allocated
 
 	PhysicsXformInfo* m_physicsXform;
+
+	void uaGlide( Matrix3D *mtx );	///< UA build: troops move thirty times a second; between two steps of the game they are drawn on their way
+	Matrix3D m_uaFrom, m_uaTo;		///< at the last step of the game and at this one, only for the picture
+	UnsignedInt m_uaFrame;
+	Coord3D m_uaShift;				///< from where it is for the game to where it was drawn
 
 	RefCountPtr<DynamicAudioEventRTS> m_ambientSound;		///< sound module for ambient sound (lazily allocated)
 

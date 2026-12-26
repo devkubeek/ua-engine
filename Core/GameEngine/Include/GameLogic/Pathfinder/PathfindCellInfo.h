@@ -43,7 +43,11 @@ protected:
 	PathfindCellInfo *m_pathParent;												///< "parent" cell from pathfinder
 	PathfindCell *m_cell;															///< Cell this info belongs to currently.
 
-	UnsignedShort m_totalCost, m_costSoFar;	///< cost estimates for A* search
+	UnsignedInt m_totalCost, m_costSoFar;	///< cost estimates for A* search (UA build: 32 bits, a long way around ran over 16)
+
+	// UA build: where the index of the open list (PathfindCell.cpp) keeps this info
+	UnsignedInt m_openKey;			///< total cost at the time it was put in
+	UnsignedInt m_openRound;		///< which filling of the index it belongs to
 
 	/// have to include cell's coordinates, since cells are often accessed via pointer only
 	ICoord2D m_pos;

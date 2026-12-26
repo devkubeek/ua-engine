@@ -55,6 +55,7 @@
 #include "Common/CRCDebug.h"
 #include "Common/GlobalData.h"
 
+#include "GameClient/UASettings.h"
 #include "GameClient/DebugDisplay.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GameClient.h"
@@ -109,6 +110,60 @@ void preInitOpenALDriver()
 enum { INFINITE_LOOP_COUNT = 1000000 };
 
 #define LOAD_ALC_PROC(N) N = reinterpret_cast<decltype(N)>(alcGetProcAddress(m_alcDevice, #N))
+
+// UA: a drone is heard before it is seen. Events whose files are named ua_fly... are one endless loop (engines, and fires that burn on
+// one spot; files of the original are strung together piece by piece, which clicks). The pitch follows the machine:
+// the motors rise with the speed and scream in a dive, and it sounds higher when it comes and lower when it has passed.
+// Only what this player hears, the game knows nothing of it.
+static inline bool uaIsFlying(const AudioEventRTS* event)
+{
+	const AudioEventInfo* info = event ? event->getAudioEventInfo() : nullptr;
+	return info && !info->m_sounds.empty() && strncmp(info->m_sounds[0].str(), "ua_fly", 6) == 0;
+}
+
+/// FALSE = let the sound go: the machine is dead, parked or out of earshot
+static bool uaFly(PlayingAudio* playing, const Coord3D& pos, const Coord3D& ear, Real volume)
+{
+	AudioEventRTS* event = playing->m_audioEventRTS.Peek();
+	const char* name = event->getEventName().str();
+	// a small drone is cut off at once, that is how one hears that it has hit; everything else dies away quickly
+	const bool ends = playing->m_requestStop || event->isDead(), burns = strstr(name, "Fire") != nullptr;
+	if (ends && (strncmp(name, "UA_Fly", 6) == 0 || playing->m_flyTime == 0 || playing->m_flyGain < 0.02f))
+		return false;
+	Coord3D away = pos;
+	away.sub(ear);
+	const Real distance = away.length(), reach = max(event->getAudioEventInfo()->m_maxDistance, 1.0f);
+	if (distance > reach * 1.05f)
+		return false;
+
+	const UnsignedInt now = timeGetTime();
+	if (playing->m_flyTime != 0 && now != playing->m_flyTime)
+	{
+		const Real dt = min((now - playing->m_flyTime) / 1000.0f, 0.25f), keep = expf(-dt / 0.18f), take = (1.0f - keep) / dt;
+		Coord3D step = pos;
+		step.sub(playing->m_flyAt);
+		if (step.length() < 120.0f)		// else it was put somewhere else
+		{
+			const Real closer = distance > 1.0f ? -(step.x * away.x + step.y * away.y + step.z * away.z) / distance : 0.0f;
+			playing->m_flySpeed = playing->m_flySpeed * keep + step.length() * take;
+			playing->m_flyDive = playing->m_flyDive * keep - step.z * take;
+			playing->m_flyNear = playing->m_flyNear * keep + closer * take;
+		}
+		const Real edge = ends ? 0.0f : min(max((reach - distance) / (reach * 0.35f), 0.0f), 1.0f);	// no sudden end at the edge of earshot
+		playing->m_flyGain += (edge - playing->m_flyGain) * (1.0f - expf(-dt / (burns ? 0.45f : 0.12f)));
+	}
+	playing->m_flyAt = pos;
+	playing->m_flyTime = now;
+
+	const bool copter = strstr(name, "Fpv") || strstr(name, "Quad");		// small motors change their speed at once, an engine with a big propeller hardly
+	const Real speed = min(playing->m_flySpeed / 130.0f, 1.3f), dive = min(max(playing->m_flyDive / 60.0f, -0.4f), 1.0f);
+	const Real motor = copter ? 0.88f + 0.20f * speed + 0.32f * dive : 0.96f + 0.05f * speed + 0.12f * dive;
+	const Real doppler = 1.0f / (1.0f - min(max(playing->m_flyNear / 1100.0f, -0.18f), 0.18f));
+	const Real own = event->getPitchShift() != 0.0f ? event->getPitchShift() : 1.0f;
+	alSourcef(playing->m_source, AL_PITCH, min(max(own * motor * doppler, 0.5f), 2.0f));
+	alSourcef(playing->m_source, AL_GAIN, volume * playing->m_flyGain);
+	return true;
+}
 
 static inline bool sourceIsStopped(ALuint source)
 {
@@ -1548,6 +1603,13 @@ Bool OpenALAudioManager::hasMusicTrackCompleted(const AsciiString& trackName, In
 	return FALSE;
 }
 
+// UA build: one factor over all sounds, films included
+void OpenALAudioManager::applyMasterGain()
+{
+	if (m_alcContext)
+		alListenerf(AL_GAIN, UASettings_masterGain());
+}
+
 //-------------------------------------------------------------------------------------------------
 void OpenALAudioManager::openDevice(void)
 {
@@ -1582,6 +1644,8 @@ void OpenALAudioManager::openDevice(void)
 		setOn(false, AudioAffect_All);
 		return;
 	}
+
+	applyMasterGain();
 
 #ifdef AL_EXT_debug
 	if (alcIsExtensionPresent(m_alcDevice, "ALC_EXT_debug")) {
@@ -2510,6 +2574,13 @@ void OpenALAudioManager::processPlayingList(void)
 			}
 
 			const Coord3D* pos = getCurrentPositionFromEvent(playing->m_audioEventRTS.Peek());
+			if (pos && uaIsFlying(playing->m_audioEventRTS.Peek()) &&
+				!uaFly(playing, *pos, *getListenerPosition(), getEffectiveVolume(playing->m_audioEventRTS.Peek())))
+			{
+				releasePlayingAudio(playing);
+				it = m_playing3DSounds.erase(it);
+				continue;
+			}
 			if (pos)
 			{
 				if (playing->m_audioEventRTS->isDead())
@@ -2990,6 +3061,11 @@ ALuint OpenALAudioManager::playSample3D(AudioEventRTS* event, PlayingAudio* samp
 
 			// GeneralsX @bugfix Mr. Meeseeks 19/06/2026 - Initialize 3D sample volume
 			adjustPlayingVolume(sample3D);
+			if (uaIsFlying(event))
+			{
+				alSourcei(source, AL_LOOPING, AL_TRUE);
+				alSourcef(source, AL_GAIN, 0.0f);		// uaFly() brings it in
+			}
 
 			// Start playback
 			alSourcePlay(source);

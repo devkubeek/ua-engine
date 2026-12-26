@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Common/ThingTemplate.h"
+#include "Common/UASpike.h"
 #include "GameClient/UASelfTest.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
@@ -17,6 +18,7 @@
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/UATraffic.h"
+#include "GameLogic/UABase.h"
 
 namespace
 {
@@ -27,8 +29,20 @@ namespace
 		{ 972.8f, 2304.6f, 729.6f, 2287.0f }, { 729.6f, 2287.0f, 542.4f, 2256.2f },
 		{ 573.2f, 3049.5f, 429.9f, 2845.7f }, { 429.9f, 2845.7f, 542.4f, 2256.2f },
 		{ 701.5f, 1534.3f, 526.1f, 1709.3f }, { 526.1f, 1709.3f, 542.4f, 2256.2f },
-		{ 542.4f, 2256.2f, 332.4f, 2256.2f } };
+		{ 542.4f, 2256.2f, 215.0f, 2256.2f } };		// the headquarters stand at the edge of the map
 	const Real HALF_ROAD = 32.0f;
+	// players may build on the roads too; only these pieces stay free: behind every gate, and in front of the headquarters
+	enum { GATES = 3 };
+	const Real GATE_KEPT = 120.0f, HQ_KEPT = 60.0f;
+
+	/// a place on road r, d units from its start (d < 0: from its end)
+	void onWay( Int r, Real d, Real *x, Real *y )
+	{
+		const Real vx = ROADS[r][2] - ROADS[r][0], vy = ROADS[r][3] - ROADS[r][1], len = sqrtf(vx * vx + vy * vy);
+		const Real at = (d < 0.0f ? len + d : d) / len;
+		*x = ROADS[r][0] + vx * at;
+		*y = ROADS[r][1] + vy * at;
+	}
 
 	// a part of the pathfinding grid around one base, in cells of 10 units
 	enum { GW = 104, GH = 212, GY = 118, CAR = 4, POCKET = 12, CELLS = 460 };
@@ -59,8 +73,19 @@ namespace
 	{
 		Real x, y, c, s, major, minor;
 		Bool box;
-		Print( const GeometryInfo& geo, const Coord3D& at, Real angle )
-			: x(at.x), y(at.y), c((Real)Cos(angle)), s((Real)Sin(angle)), major(geo.getMajorRadius()), minor(geo.getMinorRadius()), box(geo.getGeomType() == GEOMETRY_BOX) { }
+		/// what: its soft edges do not count, vehicles drive over them (the same as in Pathfinder::internal_classifyObjectFootprint)
+		Print( const GeometryInfo& geo, const ThingTemplate *what, const Coord3D& at, Real angle )
+			: x(at.x), y(at.y), c((Real)Cos(angle)), s((Real)Sin(angle)), major(geo.getMajorRadius()), minor(geo.getMinorRadius()), box(geo.getGeomType() == GEOMETRY_BOX)
+		{
+			const Real *soft = what->uaSoftEdge();
+			if (!box)
+				return;
+			const Real u = 0.5f * (soft[1] - soft[0]), v = 0.5f * (soft[3] - soft[2]);
+			x += u * c - v * s;
+			y += u * s + v * c;
+			major -= 0.5f * (soft[0] + soft[1]);
+			minor -= 0.5f * (soft[2] + soft[3]);
+		}
 		Bool has( Real px, Real py, Real border ) const
 		{
 			const Real dx = px - x, dy = py - y;
@@ -70,10 +95,28 @@ namespace
 		}
 	};
 
-	/// every place of the base a vehicle can get to from the roads; a place = the lower left cell of a square of CAR cells
+	/// every place of the base a vehicle can get to from one of its gates; a place = the lower left cell of a square of CAR cells
 	struct Ground
 	{
 		std::vector<UnsignedByte> open, fits, seen;
+
+		/// the cells of the base, the same for ever: 0 outside
+		static const std::vector<UnsignedByte>& inside( Bool east )
+		{
+			static std::vector<UnsignedByte> s_inside[2];
+			std::vector<UnsignedByte>& in = s_inside[east != FALSE];
+			if (in.empty())
+			{
+				in.assign(GW * GH, 0);
+				for (Int j = 0; j < GH; ++j)
+					for (Int i = 0; i < GW; ++i)
+					{
+						const Int cx = east ? CELLS - 1 - i : i, cy = east ? CELLS - 1 - (j + GY) : j + GY;
+						in[j * GW + i] = inBase((cx + 0.5f) * PATHFIND_CELL_SIZE_F, (cy + 0.5f) * PATHFIND_CELL_SIZE_F, east);
+					}
+			}
+			return in;
+		}
 
 		void cellAt( Int i, Int j, Bool east, Int *cx, Int *cy ) const
 		{
@@ -97,14 +140,15 @@ namespace
 			fits.assign(GW * GH, 0);
 			seen.assign(GW * GH, 0);
 			Pathfinder *paths = TheAI->pathfinder();
+			const std::vector<UnsignedByte>& in = inside(east);
 			for (Int j = 0; j < GH; ++j)
 				for (Int i = 0; i < GW; ++i)
 				{
 					Int cx, cy;
 					cellAt(i, j, east, &cx, &cy);
-					const Real x = (cx + 0.5f) * PATHFIND_CELL_SIZE_F, y = (cy + 0.5f) * PATHFIND_CELL_SIZE_F;
-					if (!inBase(x, y, east))
+					if (!in[j * GW + i])
 						continue;
+					const Real x = (cx + 0.5f) * PATHFIND_CELL_SIZE_F, y = (cy + 0.5f) * PATHFIND_CELL_SIZE_F;
 					PathfindCell *cell = paths->getCell(LAYER_GROUND, cx, cy);
 					if (!cell || (cell->getType() != PathfindCell::CELL_CLEAR && cell->getType() != PathfindCell::CELL_RUBBLE))
 						continue;
@@ -113,32 +157,64 @@ namespace
 						free = !kept[k].has(x, y, 3.0f);
 					open[j * GW + i] = free;
 				}
-			for (Int j = 0; j + CAR <= GH; ++j)
-				for (Int i = 0; i + CAR <= GW; ++i)
+			// a square of CAR cells: how many free ones follow to the right, then CAR such rows on top of each other
+			static UnsignedByte right[GW * GH];
+			for (Int j = 0; j < GH; ++j)
+				for (Int i = GW - 1, run = 0; i >= 0; --i)
 				{
-					Bool all = TRUE;
-					for (Int v = 0; v < CAR && all; ++v)
-						for (Int u = 0; u < CAR && all; ++u)
-							all = open[(j + v) * GW + i + u] != 0;
-					fits[j * GW + i] = all;
+					run = open[j * GW + i] ? min(run + 1, (Int)CAR) : 0;
+					right[j * GW + i] = (UnsignedByte)run;
 				}
+			for (Int i = 0; i + CAR <= GW; ++i)
+				for (Int j = GH - 1, rows = 0; j >= 0; --j)
+				{
+					rows = right[j * GW + i] >= CAR ? rows + 1 : 0;
+					fits[j * GW + i] = rows >= CAR;
+				}
+		}
+		static Int index( Real x, Real y )
+		{
+			const Int i = REAL_TO_INT_FLOOR(x / PATHFIND_CELL_SIZE_F) - CAR / 2, j = REAL_TO_INT_FLOOR(y / PATHFIND_CELL_SIZE_F) - CAR / 2 - GY;
+			return i < 0 || j < 0 || i >= GW || j >= GH ? -1 : j * GW + i;
+		}
+		/// can a vehicle that came in by the chosen gate get to the kept piece of this road
+		Bool reached( Int road, Bool end ) const
+		{
+			for (Real d = 0.0f; d <= (end ? HQ_KEPT : GATE_KEPT); d += 5.0f)
+			{
+				Real x, y;
+				onWay(road, end ? -d - 1.0f : d, &x, &y);
+				const Int k = index(x, y);
+				if (k >= 0 && seen[k])
+					return TRUE;
+			}
+			return FALSE;
+		}
+		/// drives in by this gate and marks all it can reach; how many places
+		Int enter( Int gate )
+		{
+			seen.assign(GW * GH, 0);
 			std::vector<Int> todo;
-			for (const Real *r : ROADS)
-				for (Int k = 0; k <= 40; ++k)
-				{
-					const Int i = REAL_TO_INT_FLOOR((r[0] + (r[2] - r[0]) * k / 40.0f) / PATHFIND_CELL_SIZE_F) - CAR / 2;
-					const Int j = REAL_TO_INT_FLOOR((r[1] + (r[3] - r[1]) * k / 40.0f) / PATHFIND_CELL_SIZE_F) - CAR / 2 - GY;
-					push(i, j, todo);
-				}
+			for (Real d = 0.0f; d <= GATE_KEPT; d += 5.0f)
+			{
+				Real x, y;
+				onWay(gate * 2, d, &x, &y);
+				const Int k = index(x, y);
+				if (k >= 0)
+					push(k % GW, k / GW, todo);
+			}
+			Int count = 0;
 			while (!todo.empty())
 			{
 				const Int at = todo.back(), i = at % GW, j = at / GW;
 				todo.pop_back();
+				++count;
 				push(i + 1, j, todo);
 				push(i - 1, j, todo);
 				push(i, j + 1, todo);
 				push(i, j - 1, todo);
 			}
+			return count;
 		}
 		void push( Int i, Int j, std::vector<Int>& todo )
 		{
@@ -177,30 +253,98 @@ namespace
 	};
 }
 
-Bool UATraffic_onRoad( const ThingTemplate *plan, const Coord3D *at, Real angle )
+UATrafficNote &UATraffic_note()
+{
+	static UATrafficNote s_note = { UATRAFFIC_FREE, FALSE, nullptr };
+	return s_note;
+}
+
+static Bool note( UATrafficWhy why, Bool forbidden, const ThingTemplate *whose = nullptr )
+{
+	UATrafficNote &n = UATraffic_note();
+	n.why = why;
+	n.forbidden = forbidden;
+	n.whose = whose;
+	return forbidden;
+}
+
+Real UATraffic_border( const Object *obj )
+{
+	const AsciiString &name = obj->getTemplate()->getName();
+	if (obj->isKindOf(KINDOF_SUPPLY_SOURCE)) return 15.0f;
+	if (name == "UA_RubizhFort") return 38.0f;
+	if (name.startsWith("UA_RubizhGateFort")) return 22.0f;
+	if (name == "UA_RubizhPost" || name == "UA_RubizhHQ") return 14.0f;
+	return 0.0f;
+}
+
+/// from-to of the kept piece of road r along the road; FALSE: a player may build on all of it as long as another way is left
+static Bool keptPiece( Int r, Real *from, Real *to )
+{
+	const Real vx = ROADS[r][2] - ROADS[r][0], vy = ROADS[r][3] - ROADS[r][1], len = sqrtf(vx * vx + vy * vy);
+	const Bool hq = r == 6;
+	if (!hq && !(r < GATES * 2 && r % 2 == 0))
+		return FALSE;
+	*from = hq ? len - HQ_KEPT : 0.0f;
+	*to = hq ? len : GATE_KEPT;
+	return TRUE;
+}
+
+Bool UATraffic_keptRoad( Int index, Coord3D *from, Coord3D *to, Real *half )
+{
+	if (index < 0 || index >= 2 * (GATES + 1) || !rubizh())
+		return FALSE;
+	const Int r = (index % (GATES + 1)) * 2;
+	Real a = 0.0f, b = 0.0f;
+	keptPiece(r, &a, &b);
+	from->zero();
+	to->zero();
+	onWay(r, a, &from->x, &from->y);
+	onWay(r, b, &to->x, &to->y);
+	if (index > GATES)						// the East base is the mirror
+	{
+		from->x = MAP_SIDE - from->x;
+		from->y = MAP_SIDE - from->y;
+		to->x = MAP_SIDE - to->x;
+		to->y = MAP_SIDE - to->y;
+	}
+	*half = HALF_ROAD;
+	return TRUE;
+}
+
+Bool UATraffic_onRoad( const ThingTemplate *plan, const Coord3D *at, Real angle, Bool bot )
 {
 	if (!rubizh() || !plan->isKindOf(KINDOF_STRUCTURE))
 		return FALSE;
-	const Print print(plan->getTemplateGeometryInfo(), *at, angle);
+	const Print print(plan->getTemplateGeometryInfo(), plan, *at, angle);
 	const Bool east = at->x > MAP_SIDE * 0.5f;
-	for (const Real *r : ROADS)
+	for (Int r = 0; r < 7; ++r)
+	{
+		const Real vx = ROADS[r][2] - ROADS[r][0], vy = ROADS[r][3] - ROADS[r][1], len = sqrtf(vx * vx + vy * vy);
+		Real from = 0.0f, to = len;
+		if (!bot && !keptPiece(r, &from, &to))
+			continue;				// a player may build here as long as another way is left (UATraffic_shutsOff)
 		for (Int k = 0; k <= 60; ++k)
 		{
-			const Real x = r[0] + (r[2] - r[0]) * k / 60.0f, y = r[1] + (r[3] - r[1]) * k / 60.0f;
+			Real x, y;
+			onWay(r, from + (to - from) * k / 60.0f, &x, &y);
 			if (print.has(east ? MAP_SIDE - x : x, east ? MAP_SIDE - y : y, HALF_ROAD))
-				return TRUE;
+				return note(r == 6 ? UATRAFFIC_HQ : UATRAFFIC_GATE, TRUE);
 		}
+	}
 	return FALSE;
 }
 
 Bool UATraffic_shutsOff( const ThingTemplate *plan, const Coord3D *at, Real angle, Bool bot )
 {
-	if (s_letShut || !rubizh() || !TheAI || !plan->isKindOf(KINDOF_STRUCTURE) || plan->getTemplateGeometryInfo().getIsSmall())
+	UASpike spike("a way left past the building", 3.0);
+	note(UATRAFFIC_FREE, FALSE);
+	if (!rubizh() || !TheAI || !plan->isKindOf(KINDOF_STRUCTURE))
 		return FALSE;
 	const Bool east = at->x > MAP_SIDE * 0.5f;
 	if (!inBase(at->x, at->y, east))
 		return FALSE;
-	const Print print(plan->getTemplateGeometryInfo(), *at, angle);
+	const Print print(plan->getTemplateGeometryInfo(), plan, *at, angle);
 	static Ground was, will;
 	std::vector<Print> kept;
 	if (bot)
@@ -212,30 +356,61 @@ Bool UATraffic_shutsOff( const ThingTemplate *plan, const Coord3D *at, Real angl
 			const Real reach = print.major + k.plan->getTemplateGeometryInfo().getMajorRadius();
 			const Real dx = k.at.x - at->x, dy = k.at.y - at->y;
 			if ((k.at.x > MAP_SIDE * 0.5f) == (east != FALSE) && (k.plan != plan || dx * dx + dy * dy > reach * reach))		// not the place it is meant for
-				kept.push_back(Print(k.plan->getTemplateGeometryInfo(), k.at, k.angle));
+				kept.push_back(Print(k.plan->getTemplateGeometryInfo(), k.plan, k.at, k.angle));
 		}
 	}
 	was.look(east, nullptr, kept);
 	will.look(east, &print, kept);
+	Int gate = 0, most = -1;
+	for (Int g = 0; g < GATES; ++g)			// the gate with the most ground behind it; all else is seen from there
+	{
+		const Int count = was.enter(g);
+		if (count > most)
+		{
+			most = count;
+			gate = g;
+		}
+	}
+	was.enter(gate);
+	will.enter(gate);
+
+	// the gates stay joined to each other and to the headquarters, whoever builds
+	for (Int g = 0; g < GATES; ++g)
+		if (was.reached(g * 2, FALSE) && !will.reached(g * 2, FALSE))
+			return note(UATRAFFIC_GATE, TRUE);
+	if (was.reached(6, TRUE) && !will.reached(6, TRUE))
+		return note(UATRAFFIC_HQ, TRUE);
+	if (s_letShut)
+		return FALSE;
 	for (const Print& k : kept)
 		if (was.at(k, east) && !will.at(k, east))
 			return TRUE;
 
-	// the new building itself, and the side where its units come out
-	if (was.at(print, east) && !will.at(print, east))
-		return TRUE;
+	// the side where its units come out
+	const Bool small_ = plan->getTemplateGeometryInfo().getIsSmall();
 	if (plan->isKindOf(KINDOF_FS_WARFACTORY) || plan->isKindOf(KINDOF_FS_BARRACKS))
 	{
 		const Real out = print.major + 30.0f;
 		if (!will.close(at->x + print.c * out, at->y + print.s * out, east))
-			return TRUE;
+			return note(UATRAFFIC_OWN_DOOR, TRUE);
 	}
+
+	// From here on it is the matter of a player whether he leaves room; a bot is stopped at the first fault
+	if (!small_ && was.at(print, east) && !will.at(print, east) && note(UATRAFFIC_BUILDING, bot, plan))
+		return TRUE;
 
 	// a yard that nobody can get into or out of any more
 	Int lost = 0;
 	for (Int k = 0; k < GW * GH; ++k)
 		if (was.seen[k] && will.fits[k] && !will.seen[k] && ++lost >= POCKET)
-			return TRUE;
+		{
+			if (note(UATRAFFIC_YARD, bot))
+				return TRUE;
+			break;
+		}
+
+	if (small_)
+		return FALSE;				// it may stand close to a door, as before
 
 	// the buildings that stand already
 	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
@@ -248,12 +423,16 @@ Bool UATraffic_shutsOff( const ThingTemplate *plan, const Coord3D *at, Real angl
 		const Real far_ = print.major + print.minor + obj->getGeometryInfo().getBoundingCircleRadius() + 120.0f;
 		if ((pos.x - at->x) * (pos.x - at->x) + (pos.y - at->y) * (pos.y - at->y) > far_ * far_)
 			continue;				// what is far away is covered by the yards
-		const Print his(obj->getGeometryInfo(), pos, obj->getOrientation());
-		if (was.at(his, east) && !will.at(his, east))
-			return TRUE;
 		const ExitInterface *door = obj->getObjectExitInterface();
 		Coord3D out;
 		if (door && door->getNaturalRallyPoint(out, FALSE) && was.close(out.x, out.y, east) && !will.close(out.x, out.y, east))
+		{
+			// nobody may lock the machines of a factory in, not even a friend
+			if (note(UATRAFFIC_DOOR, bot || obj->isKindOf(KINDOF_FS_WARFACTORY) || obj->isKindOf(KINDOF_FS_BARRACKS), obj->getTemplate()))
+				return TRUE;
+		}
+		const Print his(obj->getGeometryInfo(), obj->getTemplate(), pos, obj->getOrientation());
+		if (was.at(his, east) && !will.at(his, east) && note(UATRAFFIC_BUILDING, bot, obj->getTemplate()))
 			return TRUE;
 	}
 	return FALSE;
@@ -278,7 +457,7 @@ void UATraffic_logicUpdate()
 		if (!ai || !obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_AIRCRAFT) || obj->isEffectivelyDead() || !ai->isMoving() || ai->isAttacking())
 			continue;
 		const Coord3D pos = *obj->getPosition();
-		if (!inBase(pos.x, pos.y, pos.x > MAP_SIDE * 0.5f))
+		if (!inBase(pos.x, pos.y, pos.x > MAP_SIDE * 0.5f) && !UABase::yard(pos.x, pos.y, UABase::east(pos.x)))
 			continue;
 		Still s;
 		s.at = pos;

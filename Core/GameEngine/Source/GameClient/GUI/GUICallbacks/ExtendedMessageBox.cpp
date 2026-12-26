@@ -41,6 +41,7 @@
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GadgetStaticText.h"
 #include "GameClient/GameWindowManager.h"
+#include "GameClient/UAScreens.h"
 #include "GameClient/ExtendedMessageBox.h"
 
 WindowMsgHandledType ExtendedMessageBoxSystem( GameWindow *window, UnsignedInt msg,
@@ -184,6 +185,7 @@ static GameWindow *gogoExMessageBox(Int x, Int y, Int width, Int height, Unsigne
 	//make sure the dialog is showing and bring it to the top
 	parent->winHide(FALSE);
 	parent->winBringToTop();
+	UAScreens_message( parent, "MessageBox.wnd", titleString, bodyString, (buttonFlags & MSG_BOX_YES) != 0 );
 
 	return parent;
 }

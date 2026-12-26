@@ -127,6 +127,13 @@ static void parseKindOfFromINI(INI* ini, void* instance, void *store, const void
 */
 
 // NOTE NOTE NOTE -- s_objectFieldParseTable and s_objectReskinFieldParseTable must be updated in tandem -- see comment above
+/// UA build: four widths, front back left right
+static void uaParseSoftEdge( INI *ini, void *, void *store, const void * )
+{
+	for (Int i = 0; i < 4; ++i)
+		((Real *)store)[i] = ini->scanReal(ini->getNextToken());
+}
+
 const FieldParse ThingTemplate::s_objectFieldParseTable[] =
 {
 	{ "DisplayName",					INI::parseAndTranslateLabel,					nullptr,								offsetof( ThingTemplate, m_displayName ) },
@@ -145,6 +152,7 @@ const FieldParse ThingTemplate::s_objectFieldParseTable[] =
 
 	{ "FactoryExitWidth",			INI::parseReal,												nullptr,		offsetof( ThingTemplate, m_factoryExitWidth ) },
 	{ "FactoryExtraBibWidth",	INI::parseReal,												nullptr,		offsetof( ThingTemplate, m_factoryExtraBibWidth ) },
+	{ "UASoftEdge",					uaParseSoftEdge,									nullptr,		offsetof( ThingTemplate, m_uaSoftEdge ) },
 
 	{ "SkillPointValue",			ThingTemplate::parseIntList,					(void*)LEVEL_COUNT,		offsetof( ThingTemplate, m_skillPointValues ) },
 	{ "ExperienceValue",			ThingTemplate::parseIntList,					(void*)LEVEL_COUNT,		offsetof( ThingTemplate, m_experienceValues ) },
@@ -1051,6 +1059,8 @@ ThingTemplate::ThingTemplate() :
 	m_placementViewAngle = 0.0f;
 	m_factoryExitWidth = 0.0f;
 	m_factoryExtraBibWidth = 0.0f;
+	for (Real& soft : m_uaSoftEdge)
+		soft = 0.0f;
 
 	m_selectedPortraitImage = nullptr;
 	m_buttonImage = nullptr;

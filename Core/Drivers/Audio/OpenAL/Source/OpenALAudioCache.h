@@ -52,6 +52,11 @@ struct PlayingAudio
 	Bool m_requestStop;
 	Int m_framesFaded;
 
+	// UA: sounds of flying machines (events UA_Fly...): where it was when, its smoothed speed, dive and approach, and its loudness
+	Coord3D m_flyAt = { 0.0f, 0.0f, 0.0f };
+	UnsignedInt m_flyTime = 0;
+	Real m_flySpeed = 0.0f, m_flyDive = 0.0f, m_flyNear = 0.0f, m_flyGain = 0.0f;
+
 	PlayingAudio() :
 		m_type(PAT_INVALID),
 		m_audioEventRTS(NULL),

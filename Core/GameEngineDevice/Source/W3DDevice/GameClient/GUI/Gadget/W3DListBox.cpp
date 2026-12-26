@@ -560,7 +560,7 @@ void W3DGadgetListBoxDraw( GameWindow *window, WinInstanceData *instData )
 	}
 
 	// draw the back border
-	if( border != WIN_COLOR_UNDEFINED )
+	if( border != WIN_COLOR_UNDEFINED && !UAStyle_on() )
 		TheWindowManager->winOpenRect( border, WIN_DRAW_LINE_WIDTH,
 																	 x, y, x + width, y + height );
 
@@ -569,6 +569,10 @@ void W3DGadgetListBoxDraw( GameWindow *window, WinInstanceData *instData )
 		TheWindowManager->winFillRect( background, WIN_DRAW_LINE_WIDTH,
 																	 x + 1, y + 1,
 																	 x + width - 1, y + height - 1 );
+
+	// UA build: worn metal round it, not a line
+	if( border != WIN_COLOR_UNDEFINED && UAStyle_on() )
+		UAStyle_frame( x, y, x + width, y + height );
 
 	// If ScrollBar was requested ... adjust width.
 	if( list->slider  && !list->slider->winIsHidden())

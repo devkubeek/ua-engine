@@ -49,6 +49,8 @@
 #include "GameClient/GameText.h"
 #include "GameClient/MessageBox.h"
 #include "GameClient/Shell.h"
+#include "GameClient/UALang.h"
+#include "GameClient/UAScreens.h"
 #include "GameClient/InGameUI.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/VictoryConditions.h"
@@ -439,6 +441,8 @@ void ToggleQuitMenu()
 		}
 
 
+		UAScreens_pause(quitMenuLayout, quitMenuLayout == fullQuitMenuLayout);	// UA build
+
 		if (quitConfirmationWindow)
 			TheWindowManager->winDestroy(quitConfirmationWindow);
 		quitConfirmationWindow = nullptr;
@@ -514,6 +518,7 @@ WindowMsgHandledType QuitMenuSystem( GameWindow *window, UnsignedInt msg,
 			else if( controlID == buttonExit )
 			{
         quitConfirmationWindow = QuitMessageBoxYesNo(TheGameText->fetch("GUI:QuitPopupTitle"), TheGameText->fetch("GUI:QuitPopupMessage"),/*quitCallback*/exitQuitMenu,noExitQuitMenu);
+				UAScreens_leaveQuestion(TRUE);	// UA build
 			}
 			else if( controlID == buttonReturn )
 			{
@@ -540,15 +545,15 @@ WindowMsgHandledType QuitMenuSystem( GameWindow *window, UnsignedInt msg,
 				if ( TheGameLogic->isInMultiplayerGame() )
 				{
 					// we really want to surrender
-					quitConfirmationWindow = MessageBoxYesNo(TheGameText->fetch("GUI:SurrenderConfirmationTitle"),
-																			TheGameText->fetch("GUI:SurrenderConfirmation"),
+					quitConfirmationWindow = MessageBoxYesNo(UnicodeString(UA_T(L"\u0417\u0434\u0430\u0442\u0438\u0441\u044f?", L"Surrender?")),
+																			UnicodeString(UA_T(L"\u0414\u043b\u044f \u0442\u0435\u0431\u0435 \u0446\u0435\u0439 \u0431\u0456\u0439 \u0437\u0430\u043a\u0456\u043d\u0447\u0438\u0442\u044c\u0441\u044f \u043f\u043e\u0440\u0430\u0437\u043a\u043e\u044e.", L"This battle ends as a defeat for you.")),
 																			/*quitCallback*/surrenderQuitMenu,noExitQuitMenu);
 				}
 				else
 				{
 					//we really want to restart
-					quitConfirmationWindow = MessageBoxYesNo(TheGameText->fetch("GUI:RestartConfirmationTitle"),
-																			TheGameText->fetch("GUI:RestartConfirmation"),
+					quitConfirmationWindow = MessageBoxYesNo(UnicodeString(UA_T(L"\u041f\u043e\u0447\u0430\u0442\u0438 \u0437\u043d\u043e\u0432\u0443?", L"Start again?")),
+																			UnicodeString(UA_T(L"\u0426\u0435\u0439 \u0431\u0456\u0439 \u043f\u043e\u0447\u043d\u0435\u0442\u044c\u0441\u044f \u0441\u043f\u043e\u0447\u0430\u0442\u043a\u0443.", L"This battle starts from the beginning.")),
 																			/*quitCallback*/restartMissionMenu,noExitQuitMenu);
 				}
 			}

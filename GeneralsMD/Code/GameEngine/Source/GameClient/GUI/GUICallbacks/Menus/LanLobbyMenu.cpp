@@ -41,6 +41,7 @@
 #include "Common/QuotedPrintable.h"
 #include "Common/OptionPreferences.h"
 #include "GameClient/AnimateWindowManager.h"
+#include "GameClient/UALang.h"
 #include "GameClient/ClientInstance.h"
 #include "GameClient/GameText.h"
 #include "GameClient/MapUtil.h"
@@ -59,7 +60,7 @@
 #include "GameLogic/GameLogic.h"
 #include "GameNetwork/IPEnumeration.h"
 #include "GameNetwork/UARelay.h"
-#include "GameClient/UAStyle.h"
+#include "GameClient/UAScreens.h"
 #include "GameNetwork/LANAPICallbacks.h"
 #include "GameNetwork/LANGameInfo.h"
 
@@ -577,24 +578,6 @@ void LanLobbyMenuInit( WindowLayout *layout, void *userData )
 	// coming out of a game, re-load the shell map
 	TheShell->showShellMap(TRUE);
 
-	// UA build: with our server a direct connection by address makes no sense, so three wide buttons instead of four
-	if (UAStyle_on() && UARelay_enabled() && buttonHost && buttonJoin && buttonBack && buttonDirectConnect)
-	{
-		buttonDirectConnect->winHide(TRUE);
-		ICoord2D first, last, size;
-		buttonHost->winGetPosition(&first.x, &first.y);
-		buttonBack->winGetPosition(&last.x, &last.y);
-		buttonBack->winGetSize(&size.x, &size.y);
-		const Int gap = max(3, size.y / 6);
-		const Int width = (last.x + size.x - first.x - 2 * gap) / 3;
-		GameWindow *row[3] = { buttonHost, buttonJoin, buttonBack };
-		for (Int i = 0; i < 3; ++i)
-		{
-			row[i]->winSetPosition(first.x + i * (width + gap), first.y);
-			row[i]->winSetSize(width, size.y);
-		}
-	}
-
 	// check for MOTD
 	TheLAN->checkMOTD();
 	layout->hide(FALSE);
@@ -605,6 +588,7 @@ void LanLobbyMenuInit( WindowLayout *layout, void *userData )
 	GameWindow *win = TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey("LanLobbyMenu.wnd:GadgetParent"));
 	if(win)
 		win->winHide(TRUE);
+	UAScreens_online(layout);
 
 
 	// animate controls
@@ -711,23 +695,6 @@ void LanLobbyMenuUpdate( WindowLayout * layout, void *userData)
 
 	if (TheShell->isAnimFinished() && !LANbuttonPushed && TheLAN)
 		TheLAN->update();
-
-	// UA build: tell in the chat box whether the game server is reached
-	if (listboxChatWindow && UARelay_enabled())
-	{
-		static GameWindow *s_shownIn = nullptr;
-		static Int s_shownState = -1;
-		const Int state = UARelay_state();
-		if (s_shownIn != listboxChatWindow || s_shownState != state)
-		{
-			s_shownIn = listboxChatWindow;
-			s_shownState = state;
-			if (state == UARELAY_ONLINE)
-				GadgetListBoxAddEntryText(listboxChatWindow, UnicodeString(L"\u041e\u043d\u043b\u0430\u0439\u043d: \u0437\u2019\u0454\u0434\u043d\u0430\u043d\u043e. \u0406\u0433\u0440\u0438 \u0434\u0440\u0443\u0437\u0456\u0432 \u0437\u2019\u044f\u0432\u043b\u044f\u0442\u044c\u0441\u044f \u0432 \u0441\u043f\u0438\u0441\u043a\u0443."), GameMakeColor(120, 220, 120, 255), -1, 0);
-			else
-				GadgetListBoxAddEntryText(listboxChatWindow, UnicodeString(L"\u041e\u043d\u043b\u0430\u0439\u043d: \u0437\u2019\u0454\u0434\u043d\u0443\u0454\u043c\u043e\u0441\u044f \u0437 \u0441\u0435\u0440\u0432\u0435\u0440\u043e\u043c..."), GameMakeColor(242, 181, 58, 255), -1, 0);
-		}
-	}
 
 	if (LANSocketErrorDetected == TRUE) {
 		LANSocketErrorDetected = FALSE;

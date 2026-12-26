@@ -58,6 +58,7 @@
 #include "GameClient/GameText.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/MessageBox.h"
+#include "GameClient/UAWeather.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/TerrainVisual.h"
@@ -777,6 +778,8 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 			tickRate, maxFPS, TheFramePacer->isLogicTimeScaleEnabled() ? "on" : "off");
 		fflush(stderr);
 	}
+
+	UAWeather_loaded();		// UA build: night, light and lamps
 
 	// check for error
 	if( error == TRUE )

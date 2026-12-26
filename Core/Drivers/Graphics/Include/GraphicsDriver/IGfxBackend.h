@@ -374,6 +374,7 @@ struct GfxDrawBindings
 	std::array<uint32_t, 4> texTransformFlags = {};
 	std::array<std::array<float, 4>, 4> bumpEnvMat = {};
 	std::array<std::array<float, 2>, 4> bumpEnvLum = {};
+	uint32_t version = 0u;	// UA build: equal and not 0: nothing but the textures differs
 };
 
 struct GfxRenderTargetBinding
@@ -503,6 +504,7 @@ struct GfxGpuDrawDesc
 	int32_t baseVertex            = 0;
 	VertexShaderHandle vertexShader = kInvalidVertexShader;
 	const std::array<std::array<float, 4>, 96> *vertexShaderConstants = nullptr;
+	uint32_t vertexShaderConstantsVersion = 0u;	// UA build: equal and not 0: the same constants
 };
 
 /**

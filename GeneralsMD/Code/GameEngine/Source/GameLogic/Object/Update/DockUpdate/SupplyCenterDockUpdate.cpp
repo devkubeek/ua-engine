@@ -30,7 +30,9 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/Player.h"
+#include "Common/PlayerList.h"
 #include "Common/Xfer.h"
+#include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/SupplyCenterDockUpdate.h"
 #include "GameLogic/Module/SupplyTruckAIUpdate.h"
 #include "GameClient/Color.h"
@@ -173,6 +175,22 @@ UpdateSleepTime SupplyCenterDockUpdate::update()
 {
 	//extend
 	UpdateSleepTime result = DockUpdate::update();
+
+	// UA: the goods round the building show how much money its owner has. Only a picture on this computer: nothing of the game logic
+	// reads it, and other players always see a full store, so it gives nothing away. Models without the bones of W3DSupplyDraw ignore it.
+	if( ( TheGameLogic->getFrame() + getObject()->getID() ) % LOGICFRAMES_PER_SECOND == 0 )
+	{
+		const Int UA_FULL_STORE = 6000;
+		Drawable *draw = getObject()->getDrawable();
+		const Player *owner = getObject()->getControllingPlayer();
+		if( draw && owner && !getObject()->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION ) )
+		{
+			Int stock = UA_FULL_STORE;
+			if( owner == ThePlayerList->getLocalPlayer() )
+				stock = (Int)min( owner->getMoney()->countMoney(), (UnsignedInt)UA_FULL_STORE );
+			draw->updateDrawableSupplyStatus( UA_FULL_STORE, stock );
+		}
+	}
 
 #ifdef _DEBUG_ECONOMY
 	static const NameKeyType key_SupplyCenterCreate = NAMEKEY("SupplyCenterCreate");

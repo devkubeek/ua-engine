@@ -124,6 +124,7 @@ float															WW3D::FractionalSyncMs = 0.0f;
 unsigned int											WW3D::SyncTime = 0;
 unsigned int											WW3D::PreviousSyncTime = 0;
 bool														WW3D::IsSortingEnabled = true;
+bool														WW3D::IsSortingPaused = false;
 
 float														WW3D::PixelCenterX = 0.0f;
 float														WW3D::PixelCenterY = 0.0f;
@@ -811,6 +812,10 @@ void WW3D::Sync(bool step)
 		SyncTime += integralSyncMs;
 	}
 }
+
+bool WW3D::Can_Switch_VSync() { return DX8Wrapper::Can_Switch_VSync(); }
+void WW3D::Set_VSync(bool on) { DX8Wrapper::Set_VSync(on); }
+bool WW3D::Get_VSync() { return DX8Wrapper::Get_VSync(); }
 
 // WARNING: Not supported by all rendering devices.
 void WW3D::Set_Ext_Swap_Interval(long swap)

@@ -60,6 +60,7 @@
 #include "GameLogic/Module/StealthUpdate.h"
 #include "GameLogic/Module/RebuildHoleBehavior.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UAShop.h"
 
 #include "GameClient/AnimateWindowManager.h"
 #include "GameClient/ControlBar.h"
@@ -867,10 +868,14 @@ const CommandButton* CommandSet::getCommandButton(Int i) const
 {
 	const CommandButton* button;
   // Check for TheGameLogic == null, cause it is in Worldbuilder, and wb gets command bar info. jba.
-	if (TheGameLogic && TheGameLogic->findControlBarOverride(m_name, i, button))
-		return button;
+	if (!TheGameLogic || !TheGameLogic->findControlBarOverride(m_name, i, button))
+		// a set keeps the button it was read with; a map.ini may have overridden that button since
+		button = m_command[i] ? static_cast<const CommandButton *>( m_command[i]->getFinalOverride() ) : nullptr;
 
-	return m_command[i];
+	// UA build: on Rubizh the shop sells this upgrade, so no building does: neither to people nor to bots
+	if (button && (button->getCommandType() == GUI_COMMAND_PLAYER_UPGRADE || button->getCommandType() == GUI_COMMAND_OBJECT_UPGRADE) && UAShop_hides(button->getUpgradeTemplate()))
+		return nullptr;
+	return button;
 }
 
 //-------------------------------------------------------------------------------------------------

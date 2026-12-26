@@ -41,6 +41,7 @@
 #include "Common/Recorder.h"
 
 #include "GameClient/UAHud.h"
+#include "GameClient/UALang.h"
 #include "GameClient/Diplomacy.h"
 #include "GameClient/GameText.h"
 #include "GameClient/MessageBox.h"
@@ -760,7 +761,7 @@ void ConnectionManager::processChat(NetChatCommandMsg *msg)
 		for (Int i = 0; i < MAX_SLOTS; ++i)
 			if (ThePlayerList->getPlayerFromSlotIndex(i) && !(msg->getPlayerMask() & (1 << i)))
 				allies = TRUE;
-		unitext.format(allies ? L"[\u0421\u043e\u044e\u0437\u043d\u0438\u043a\u0430\u043c] %ls: %ls" : L"[\u0423\u0441\u0456\u043c] %ls: %ls", name.str(), msg->getText().str());
+		unitext.format(allies ? UA_T(L"[\u0421\u043e\u044e\u0437\u043d\u0438\u043a\u0430\u043c] %ls: %ls", L"[Allies] %ls: %ls") : UA_T(L"[\u0423\u0441\u0456\u043c] %ls: %ls", L"[All] %ls: %ls"), name.str(), msg->getText().str());
 	}
 //	DEBUG_LOG(("ConnectionManager::processChat - got message from player %d (mask %8.8X), message is %ls", playerID, msg->getPlayerMask(), unitext.str()));
 

@@ -260,7 +260,9 @@ protected:
 protected:
 	Bool isPossibleToBuildTeam( TeamPrototype *proto, Bool requireIdleFactory, Bool &needMoney );		///< return true if team can be considered for building
 	Object *buildStructureNow(const ThingTemplate *bldgPlan, BuildListInfo *info );		///< Build a base buiding.
-	Object *buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildListInfo *info );		///< Build a base buiding.
+	/// UA build: with inPortions the search for a free place goes on in the next frame of the game after so many places (the same
+	/// number on every computer, never by the clock); then it returns null and m_buildDelay brings us back at once
+	Object *buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildListInfo *info, Bool inPortions = FALSE );		///< Build a base buiding.
 	void clearTeamsInQueue();			///< Delete all teams in the build queue.
 	void computeCenterAndRadiusOfBase(Coord3D *center, Real *radius);
 	Object *findFactory(const ThingTemplate *thing, Bool busyOK); ///< Find a factory to build a unit.  If force is true, may return a busy factory.
@@ -282,6 +284,16 @@ protected:
 	Int			m_structureTimer;					///< Counts out the time between structures, as specified by ini.
 	Int			m_teamSeconds;						///< How many seconds to delay between teams.
 
+	struct UAPlaceSearch			///< not saved: after loading the search begins anew
+	{
+		const ThingTemplate *plan = nullptr;
+		Coord3D at = { 0, 0, 0 };
+		Real angle = 0.0f;
+		Int looked = 0;					///< places that were looked at
+		Int turn = 0;
+		UnsignedInt frame = 0;		///< when it last went on
+	};
+	UAPlaceSearch m_uaSearch;
 	Int			m_buildDelay;							///< Delay for building in case we are resource or prereq. limited.
 	Int			m_teamDelay;							///< Delay for teams in case we are resource or factory prereq. limited.
 

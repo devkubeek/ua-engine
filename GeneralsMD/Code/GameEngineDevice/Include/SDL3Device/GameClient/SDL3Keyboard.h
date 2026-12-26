@@ -44,6 +44,9 @@ typedef KeyDefType KeyVal;
 // SDL3Keyboard ---------------------------------------------------------------
 /** Keyboard interface using SDL3 APIs for Linux */
 //-----------------------------------------------------------------------------
+/// UA build: numbers that SDL gives to no key, for the side buttons of a mouse
+enum { UA_SCANCODE_MOUSE4 = 250, UA_SCANCODE_MOUSE5 = 251 };
+
 class SDL3Keyboard : public Keyboard
 {
 public:

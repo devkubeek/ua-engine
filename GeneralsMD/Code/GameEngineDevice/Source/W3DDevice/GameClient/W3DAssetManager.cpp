@@ -42,6 +42,8 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include <WWLib/always.h>
+#include "GameClient/UASkin.h"
+#include "W3DDevice/GameClient/UAPaint.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "WW3D2/proto.h"
 #include "WW3D2/rendobj.h"
@@ -66,6 +68,8 @@
 #include "Common/PerfTimer.h"
 #include "Common/GlobalData.h"
 #include "Common/GameCommon.h"
+#include "Common/UASpike.h"
+#include "GameLogic/GameLogic.h"
 
 
 //---------------------------------------------------------------------
@@ -373,6 +377,25 @@ TextureClass * W3DAssetManager::Find_Texture(const char * name, const int color)
 	if (newtex) {
 		newtex->Add_Ref();
 	}
+	return newtex;
+}
+
+//---------------------------------------------------------------------
+/** UA build: the texture in the paint of a look, made once and kept in the table */
+TextureClass * W3DAssetManager::uaPainted(TextureClass *texture, const int look)
+{
+	const char *name=texture->Get_Texture_Name();
+	TextureClass *newtex = Find_Texture(name, -look);	// no colour is a small negative number
+	if (newtex)
+		return newtex;
+	newtex = uaPaintTexture(texture, look);
+	if (!newtex)
+		return nullptr;
+	char newname[512];
+	Munge_Texture_Name(newname, ARRAY_SIZE(newname), name, -look);
+	newtex->Set_Texture_Name(newname);
+	TextureHash.Insert(newtex->Get_Texture_Name(), newtex);
+	newtex->Add_Ref();
 	return newtex;
 }
 
@@ -869,6 +892,18 @@ int W3DAssetManager::Recolor_Asset(RenderObjClass *robj, const int color)
 }
 
 //---------------------------------------------------------------------
+/** UA build: rubber keeps its colour under a paint. Tyres are called TIRE01 or, on armoured cars, Wheel01;
+	the wheels of tracks are also Wheel01, but in a model of their own whose name ends with W: those are painted */
+static Bool uaTyre(const char *name)
+{
+	const char *mesh = strrchr(name, '.');
+	if (!mesh)
+		return _strnicmp(name, "TIRE", 4) == 0;
+	const char *end = mesh - name > 2 && _strnicmp(mesh - 2, "HD", 2) == 0 ? mesh - 2 : mesh;	// "UA_T64WHD" is the large "UA_T64W"
+	return _strnicmp(mesh + 1, "TIRE", 4) == 0 || (_strnicmp(mesh + 1, "WHEEL", 5) == 0 && end > name && toupper(end[-1]) != 'W');
+}
+
+//---------------------------------------------------------------------
 /** Generals specific code to generate customized render objects for each team color
 */
 int W3DAssetManager::Recolor_Mesh(RenderObjClass *robj, const int color)
@@ -901,6 +936,17 @@ int W3DAssetManager::Recolor_Mesh(RenderObjClass *robj, const int color)
 		{
 			//This texture needs to be adjusted for housecolor
 			newtex=Recolor_Texture(oldtex,color);
+			if (newtex)
+			{
+				model->Replace_Texture(oldtex,newtex);
+				material->Replace_Texture(i,newtex);
+				REF_PTR_RELEASE(newtex);
+				didRecolor=1;
+			}
+		}
+		else if (UASkin_inColor(color) && !uaTyre(mesh->Get_Name()) && uaPaintable(oldtex->Get_Texture_Name()))	// UA build: the look of the army, wheels stay as they are
+		{
+			newtex=uaPainted(oldtex,UASkin_inColor(color));
 			if (newtex)
 			{
 				model->Replace_Texture(oldtex,newtex);
@@ -998,7 +1044,11 @@ bool W3DAssetManager::Load_3D_Assets( const char * filename )
 		return TRUE;	//this file has already been loaded.
 	}
 
+	char spikeName[96];		// UA build, self-test: models that were not made behind the load screen
+	snprintf(spikeName, sizeof(spikeName), "late: model %s", filename);
+	UASpike spike(spikeName, TheGameLogic && TheGameLogic->getFrame() > 0 ? 3.0 : 1000000.0);
 	bool result = WW3DAssetManager::Load_3D_Assets(filename);
+	spike.stop();
 
 #if defined(RTS_DEBUG)
 	if (result && TheGlobalData->m_preloadReport)
@@ -1096,7 +1146,8 @@ static Bool getMeshColorMethods(MeshClass *mesh, Bool &vertexColor, Bool &textur
 	MaterialInfoClass *material = mesh->Get_Material_Info();
 	if (material)
 	{	for (int j=0; j<material->Texture_Count(); j++)
-			if (_strnicmp(material->Peek_Texture(j)->Get_Texture_Name(),"ZHC",3) == 0)
+			if (_strnicmp(material->Peek_Texture(j)->Get_Texture_Name(),"ZHC",3) == 0 ||
+				uaPaintable(material->Peek_Texture(j)->Get_Texture_Name()))	// UA build: a paint must not go into the model of all
 			{	textureColor = true;
 				break;
 			}

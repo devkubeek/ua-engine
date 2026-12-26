@@ -732,6 +732,47 @@ GameMessage::Type MetaMap::findGameMessageMetaType(const char* name)
 }
 
 //-------------------------------------------------------------------------------------------------
+Bool MetaMap::setPauseKey(const char* name)
+{
+	AsciiString full("KEY_");
+	full.concat(name);
+	for (const LookupListRec* rec = KeyNames; rec->name; rec++)
+	{
+		if (stricmp(rec->name, full.str()) == 0 && rec->value != MK_NONE)
+		{
+			getMetaMapRec(GameMessage::MSG_META_TOGGLE_PAUSE_ALT)->m_key = (MappableKeyType)rec->value;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+//-------------------------------------------------------------------------------------------------
+AsciiString MetaMap::uaKeyName(GameMessage::Type meta) const
+{
+	AsciiString name;
+	for (const MetaMapRec *map = m_metaMaps; map; map = map->m_next)
+	{
+		if (map->m_meta != meta || map->m_key == MK_NONE)
+			continue;
+		for (const LookupListRec* rec = KeyNames; rec->name; rec++)
+		{
+			if (rec->value != map->m_key)
+				continue;
+			if (map->m_modState & CTRL)
+				name.concat("Ctrl + ");
+			if (map->m_modState & ALT)
+				name.concat("Alt + ");
+			if (map->m_modState & SHIFT)
+				name.concat("Shift + ");
+			name.concat(rec->name + strlen("KEY_"));
+			return name;
+		}
+	}
+	return name;
+}
+
+//-------------------------------------------------------------------------------------------------
 MetaMapRec *MetaMap::getMetaMapRec(GameMessage::Type t)
 {
 	for (MetaMapRec *map = m_metaMaps; map; map = map->m_next)

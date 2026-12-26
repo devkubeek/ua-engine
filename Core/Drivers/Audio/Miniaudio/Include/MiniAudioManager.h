@@ -62,6 +62,14 @@ struct PlayingAudio
 	// GeneralsX @bugfix elmeriniemela 17/10/2026 Paused by pauseAudio(), not finished.
 	Bool m_paused;
 	Int m_framesFaded;
+	// UA build: music that starts and ends at an exact moment of the mixer, 0 = none
+	ma_uint64 m_uaStart = 0, m_uaEnd = 0;
+	Real m_uaSkip = 0.0f;		///< seconds of its beginning that were left out
+	Bool m_uaLoops = FALSE;		///< the mixer repeats it without a join
+	// UA build: sounds of flying machines: where it was when, its smoothed speed, dive and approach, and its loudness
+	Coord3D m_flyAt = { 0.0f, 0.0f, 0.0f };
+	UnsignedInt m_flyTime = 0;
+	Real m_flySpeed = 0.0f, m_flyDive = 0.0f, m_flyNear = 0.0f, m_flyGain = 0.0f;
 
 	PlayingAudio() :
 		m_sound(NULL),
@@ -98,6 +106,10 @@ public:
 	virtual AsciiString getMusicTrackName(void) const;
 
 	virtual void openDevice(void);
+	virtual void applyMasterGain() override;
+	virtual Real uaMusicTime(const AsciiString &track) const override;
+	virtual Bool uaMusicTo(const UAMusicStep &step) override;
+	virtual void uaMusicDuck(Real share, Real seconds) override;
 	virtual void closeDevice(void);
 	virtual void *getDevice(void) { return &m_engine; }
 
@@ -215,6 +227,11 @@ protected:
 	AsciiString m_prefSpeaker;
 
 	ma_engine m_engine;
+	Bool m_engineReady = FALSE;	///< UA build: m_engine may be asked
+	const UAMusicStep *m_uaStep = nullptr;	///< UA build: the music that is being started right now
+	ma_uint64 m_uaStepStart = 0;
+	PlayingAudio *uaMusicNow() const;
+	void uaLetGo(PlayingAudio *playing, Real seconds, ma_uint64 from = 0);
 	ma_context m_context;
 	ma_resource_manager m_resourceManager;
 	ma_log m_log;

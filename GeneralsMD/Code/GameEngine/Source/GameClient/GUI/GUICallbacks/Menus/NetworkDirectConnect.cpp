@@ -35,6 +35,7 @@
 
 #include "Common/QuotedPrintable.h"
 #include "Common/OptionPreferences.h"
+#include "GameClient/UAScreens.h"
 #include "GameClient/AnimateWindowManager.h"
 #include "GameClient/WindowLayout.h"
 #include "GameClient/Gadget.h"
@@ -342,6 +343,7 @@ void NetworkDirectConnectInit( WindowLayout *layout, void *userData )
 	GadgetStaticTextSetText(staticLocalIP, ipstr);
 
 	TheLAN->RequestLobbyLeave(true);
+	UAScreens_direct(layout);		// UA build
 	layout->hide(FALSE);
 	layout->bringForward();
 	TheTransitionHandler->setGroup("NetworkDirectConnectFade");

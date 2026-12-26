@@ -3,6 +3,9 @@
 
 #include "Common/NameKeyGenerator.h"
 #include "Common/PlayerTemplate.h"
+#include "GameClient/UASettings.h"
+#include "GameClient/UALang.h"
+#include "GameClient/UASelfTest.h"
 #include "GameClient/Display.h"
 #include "GameClient/Gadget.h"
 #include "GameClient/DisplayString.h"
@@ -20,7 +23,10 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/UALobby.h"
+#include "GameClient/UAScenes.h"
+#include "GameClient/UAFront.h"
 #include "GameClient/UAStyle.h"
+#include "GameLogic/UAArmies.h"
 #include "GameNetwork/GameInfo.h"
 
 #include <map>
@@ -31,13 +37,15 @@ namespace
 {
 	// All sizes are those of the drawing the screen was made from: 1280 x 720, scaled to the display.
 	enum { SEATS = 6, SIDE = 3 };
-	const Real WEST_X = 40.0f, EAST_X = 800.0f, PANEL_W = 440.0f, MAP_X = 500.0f, MAP_W = 280.0f, PANEL_Y = 96.0f;
+	const Real WEST_X = 40.0f, EAST_X = 800.0f, PANEL_W = 440.0f, MAP_X = 490.0f, MAP_W = 300.0f, PANEL_Y = 96.0f;
 	enum FontKind { BODY, STRONG, TITLE, FONTS };
 
 	struct Shades { Color panel, edge, line, field, fieldEdge, armyField, armyEdge, head, dim; };
 
 	GameWindow *s_frame = nullptr;
 	GameWindow *s_sit[SEATS];
+	GameWindow *s_sight = nullptr;	// the switch of UASight.h
+	Bool s_sightShown = FALSE;		// as it was drawn last: when the box differs, somebody has pressed it
 	Int s_shown[MAX_SLOTS];			// seat in which every slot was drawn last
 	Int s_slotIn[SEATS];			// and the other way round
 	Int s_mine = -1;				// my seat
@@ -51,7 +59,7 @@ namespace
 	UALobbyParts s_parts;
 
 	Color rgb( Int hex, Int alpha = 255 ) { return GameMakeColor((hex >> 16) & 255, (hex >> 8) & 255, hex & 255, alpha); }
-	const Int TEXT = 0xe8e6dc, MUTED = 0xb9c0ab, AMBER = 0xf2b53a, INK = 0x17140a;
+	const Int TEXT = 0xe8e6dc, MUTED = 0xc6ccb8, AMBER = 0xf2b53a, INK = 0x17140a;
 
 	Shades shades( Int side )
 	{
@@ -165,10 +173,18 @@ namespace
 		}
 	}
 
-	// filled box with a border and slightly cut corners
-	void box( Int x, Int y, Int w, Int h, Color fill, Color edge )
+	// filled box with its rim; on: how warm the pointer makes it
+	void box( Int x, Int y, Int w, Int h, Color fill, Color edge, Real on = 0.0f, Bool chosen = FALSE )
 	{
 		const Int t = max(1, REAL_TO_INT(scale())), r = max(1, px(1.5f));
+		if (w > px(12.0f) && h > px(12.0f))
+		{
+			// worn metal round it; the line of a side stays as a thin breath of its colour inside
+			TheDisplay->drawFillRect(x + t, y + t, w - 2 * t, h - 2 * t, fill);
+			TheDisplay->drawFillRect(x + 3 * t, y + 3 * t, w - 6 * t, h - 6 * t, (edge & 0x00ffffff) | 0x14000000);
+			UAStyle_edge(x, y, x + w, y + h, on, chosen);
+			return;
+		}
 		TheDisplay->drawFillRect(x + r, y, w - 2 * r, h, edge);
 		TheDisplay->drawFillRect(x, y + r, w, h - 2 * r, edge);
 		TheDisplay->drawFillRect(x + t, y + t, w - 2 * t, h - 2 * t, fill);
@@ -203,7 +219,7 @@ namespace
 	{
 		Int x = 0, y = 0;
 		win->winGetScreenPosition(&x, &y);
-		box(x, y, w, h, rgb(AMBER), rgb(AMBER));
+		UAStyle_button(x, y, x + w, y + h, UASTYLE_NORMAL, TRUE);
 		UnicodeString text = name;
 		text.concat(L" ");
 		text.concat(TheGameText->fetch("RUBIZH:LobYou"));
@@ -230,8 +246,8 @@ namespace
 		const Bool taken = slot < 0 || s_seen[slot].taken, usable = BitIsSet(combo->winGetStatus(), WIN_STATUS_ENABLED);
 		const Shades s = shades(slot < 0 ? 3 : !taken ? 2 : seat < SIDE ? 0 : 1);
 		const Bool lit = usable && (BitIsSet(edit->winGetInstanceData()->getState(), WIN_STATE_HILITED) || BitIsSet(combo->winGetInstanceData()->getState(), WIN_STATE_HILITED));
-		box(x, y, w, h, army >= 0 ? s.armyField : s.field, lit ? s.head : army >= 0 ? s.armyEdge : s.fieldEdge);
-		line(keyOf(combo).c_str(), GadgetComboBoxGetText(combo), BODY, army >= 0 ? 15.0f : 16.0f, x + px(army >= 0 ? 11.0f : 13.0f), y, w, h, -1, taken ? rgb(TEXT) : s.dim);
+		box(x, y, w, h, army >= 0 ? s.armyField : s.field, army >= 0 ? s.armyEdge : s.fieldEdge, uakit::glow(keyOf(combo).c_str(), lit));
+		line(keyOf(combo).c_str(), GadgetComboBoxGetText(combo), BODY, army >= 0 ? 17.0f : 16.0f, x + px(army >= 0 ? 11.0f : 13.0f), y, w, h, -1, taken ? rgb(TEXT) : s.dim);
 		if (usable)
 			chevron(x + w, y, h, taken ? rgb(TEXT) : s.dim);
 	}
@@ -253,8 +269,8 @@ namespace
 		win->winGetSize(&w, &h);
 		const Bool taken = s_slotIn[seat] >= 0 && s_seen[s_slotIn[seat]].taken, lit = BitIsSet(inst->getState(), WIN_STATE_HILITED);
 		const Shades s = shades(taken ? (seat < SIDE ? 0 : 1) : 2);
-		box(x, y, w, h, lit ? s.fieldEdge : s.panel, lit ? s.head : s.fieldEdge);
-		line(keyOf(win).c_str(), TheGameText->fetch("RUBIZH:LobSit"), BODY, 14.0f, x, y, w, h, 0, lit ? rgb(0xffffff) : s.head);
+		box(x, y, w, h, s.panel, s.fieldEdge, uakit::glow(keyOf(win).c_str(), lit));
+		line(keyOf(win).c_str(), TheGameText->fetch("RUBIZH:LobSit"), BODY, 16.0f, x, y, w, h, 0, lit ? rgb(0xffffff) : s.head);
 	}
 
 	void drawButton( GameWindow *win, WinInstanceData *inst )
@@ -263,12 +279,11 @@ namespace
 		win->winGetScreenPosition(&x, &y);
 		win->winGetSize(&w, &h);
 		const Bool main = win == s_parts.start, on = BitIsSet(win->winGetStatus(), WIN_STATUS_ENABLED), lit = on && BitIsSet(inst->getState(), WIN_STATE_HILITED);
-		if (main)
-			box(x, y, w, h, !on ? rgb(0x4b4636) : lit ? rgb(0xffcb5e) : rgb(AMBER), !on ? rgb(0x4b4636) : lit ? rgb(0xffcb5e) : rgb(AMBER));
-		else
-			box(x, y, w, h, lit ? rgb(0x2a3324) : rgb(0x1a2016), lit ? rgb(0xa3b389) : rgb(0x56624a));
+		const Bool pressed = on && BitIsSet(inst->getState(), WIN_STATE_SELECTED);
+		y += pressed ? px(1.5f) : 0;
+		UAStyle_button(x, y, x + w, y + h, !on ? UASTYLE_DISABLED : pressed ? UASTYLE_PUSHED : lit ? UASTYLE_HILITE : UASTYLE_NORMAL, main);
 		UnicodeString text = win->winGetText();
-		line(keyOf(win).c_str(), text, TITLE, main ? (h > px(54.0f) ? 26.0f : 22.0f) : 18.0f, x, y, w, h, 0, main ? rgb(INK) : rgb(TEXT));
+		line(keyOf(win).c_str(), text, TITLE, main ? (h > px(54.0f) ? 26.0f : 22.0f) : 18.0f, x, y, w, h, 0, main && on ? rgb(INK) : on ? rgb(TEXT) : rgb(0x6a7259));
 	}
 
 	void drawSlider( GameWindow *win, WinInstanceData * )
@@ -289,21 +304,23 @@ namespace
 		}
 	}
 
-	void drawCheck( GameWindow *win, WinInstanceData * )
+	void drawCheck( GameWindow *win, WinInstanceData *inst )
 	{
 		Int x = 0, y = 0, w = 0, h = 0;
 		win->winGetScreenPosition(&x, &y);
 		win->winGetSize(&w, &h);
 		const Int a = px(22.0f), by = y + (h - a) / 2;
 		const Bool on = GadgetCheckBoxIsChecked(win);
-		box(x, by, a, a, on ? rgb(AMBER) : rgb(0x171c13), on ? rgb(AMBER) : rgb(0x7d8a6b));
+		box(x, by, a, a, on ? rgb(AMBER) : rgb(0x171c13), on ? rgb(AMBER) : rgb(0x171c13), 0.7f * uakit::glow(keyOf(win).c_str(), BitIsSet(inst->getState(), WIN_STATE_HILITED)));
 		if (on)
 		{
 			const Real t = max(2.0f, 2.6f * scale());
 			TheDisplay->drawLine(x + a / 4, by + a / 2, x + a * 9 / 20, by + a * 7 / 10, t, rgb(INK));
 			TheDisplay->drawLine(x + a * 9 / 20, by + a * 7 / 10, x + a * 4 / 5, by + a * 3 / 10, t, rgb(INK));
 		}
-		line("limit", TheGameText->fetch("RUBIZH:LobLimit"), BODY, 15.0f, x + a + px(10.0f), y, w, h, -1, rgb(MUTED));
+		// "The wood closes the view"
+		static const UnicodeString s_sightText(UA_T(L"\u041b\u0456\u0441 \u0437\u0430\u043a\u0440\u0438\u0432\u0430\u0454 \u043e\u0433\u043b\u044f\u0434", L"Forest blocks sight"));
+		line(win == s_sight ? "sight" : "limit", win == s_sight ? s_sightText : TheGameText->fetch("RUBIZH:LobLimit"), BODY, 16.0f, x + a + px(10.0f), y, w, h, -1, rgb(MUTED));
 	}
 
 	Real rowY( Int seat ) { return PANEL_Y + s_headH + (seat % SIDE) * s_rowH; }
@@ -326,44 +343,55 @@ namespace
 			TheDisplay->drawFillRect(left() + px(x + 19.0f), y0, px(PANEL_W - 38.0f), t, taken ? s.line : grey.line);
 			if (!taken)
 				continue;
+			Int mark = 0;
+			UAArmies_seatColor(seat, &mark, nullptr);
+			TheDisplay->drawFillRect(left() + px(x + 8.0f), top() + px(rowY(seat) + (s_parts.network ? 7.0f : 30.0f)), px(6.0f), px(s_parts.network ? 34.0f : 44.0f), (Color)mark);
 			char key[16];
 			snprintf(key, sizeof(key), "army%d", seat);
-			lineAt(key, TheGameText->fetch("RUBIZH:LobArmy"), BODY, 14.0f, x + 19.0f, rowY(seat) + (s_parts.network ? 46.0f : 82.0f), 60.0f, s_parts.network ? 30.0f : 36.0f, -1, s.dim);
+			lineAt(key, TheGameText->fetch("RUBIZH:LobArmy"), BODY, 16.0f, x + 19.0f, rowY(seat) + (s_parts.network ? 46.0f : 82.0f), 60.0f, s_parts.network ? 30.0f : 36.0f, -1, s.head);
 			if (s_parts.network && slot->person && s_slotIn[seat] != 0)
 			{
 				snprintf(key, sizeof(key), "ready%d", seat);
-				lineAt(key, TheGameText->fetch(slot->ready ? "RUBIZH:LobReady" : "RUBIZH:LobWait"), BODY, 14.0f, x + 314.0f, rowY(seat) + 7.0f, 107.0f, 34.0f, 0, slot->ready ? rgb(0x9fd27a) : rgb(MUTED));
+				lineAt(key, TheGameText->fetch(slot->ready ? "RUBIZH:LobReady" : "RUBIZH:LobWait"), BODY, 16.0f, x + 314.0f, rowY(seat) + 7.0f, 107.0f, 34.0f, 0, slot->ready ? rgb(0x9fd27a) : rgb(MUTED));
 			}
 		}
 		lineAt(side ? "east" : "west", TheGameText->fetch(side ? "RUBIZH:LobEast" : "RUBIZH:LobWest"), TITLE, 24.0f, x + 19.0f, PANEL_Y + 3.0f, 200.0f, s_headH - 4.0f, -1, s.head);
 		UnicodeString count;
 		count.format(TheGameText->fetch("RUBIZH:LobCount"), people);
-		lineAt(side ? "eastN" : "westN", count, BODY, 14.0f, x + 200.0f, PANEL_Y + 5.0f, PANEL_W - 219.0f, s_headH - 4.0f, 1, s.dim);
+		lineAt(side ? "eastN" : "westN", count, BODY, 16.0f, x + 200.0f, PANEL_Y + 5.0f, PANEL_W - 219.0f, s_headH - 4.0f, 1, s.dim);
 	}
 
 	void drawFrame( GameWindow *window, WinInstanceData * )
 	{
 		if (window != s_frame || s_rowH <= 0.0f)
 			return;
-		TheDisplay->drawFillRect(0, 0, TheDisplay->getWidth(), TheDisplay->getHeight(), rgb(0x0d110b));
-		lineAt("title", TheGameText->fetch(s_parts.network ? "RUBIZH:LobTitleNet" : "RUBIZH:LobTitle"), TITLE, 32.0f, 40.0f, 32.0f, 700.0f, 44.0f, -1, rgb(TEXT));
+		if (!UAStyle_backdrop())
+			TheDisplay->drawFillRect(0, 0, TheDisplay->getWidth(), TheDisplay->getHeight(), rgb(0x0d110b));
+		const Real logo = UAFront_pageLogo();
+		TheDisplay->drawFillRect(left() + px(40.0f + logo), top() + px(34.0f), px(5.0f), px(40.0f), rgb(AMBER));
+		lineAt("title", UnicodeString(s_parts.network ? UA_T(L"\u041a\u0406\u041c\u041d\u0410\u0422\u0410", L"ROOM") : UA_T(L"\u041f\u0420\u041e\u0422\u0418 \u0411\u041e\u0422\u0406\u0412", L"AGAINST BOTS")), TITLE, 32.0f, 58.0f + logo, 32.0f, 700.0f, 44.0f, -1, rgb(TEXT));
 		drawPanel(0);
 		drawPanel(1);
 		if (!s_parts.network)
-			paragraph(TheGameText->fetch("RUBIZH:LobInfo"), 15.0f, MAP_X, PANEL_Y + MAP_W + 14.0f, MAP_W, rgb(MUTED));
+			paragraph(TheGameText->fetch("RUBIZH:LobInfo"), 16.0f, MAP_X, PANEL_Y + MAP_W + 14.0f, MAP_W, rgb(MUTED));
 		const Real h = s_parts.network ? 36.0f : 44.0f;
-		lineAt("cash", TheGameText->fetch("RUBIZH:LobCash"), BODY, 15.0f, s_parts.network ? 40.0f : 275.0f, s_foot, 60.0f, h, -1, rgb(MUTED));
+		if (s_parts.network)
+		{
+			TheDisplay->drawFillRect(left() + px(40.0f), top() + px(s_foot - 4.0f), px(1200.0f), px(44.0f), rgb(0x0a0e08, 225));
+			UAStyle_edge(left() + px(40.0f), top() + px(s_foot - 4.0f), left() + px(1240.0f), top() + px(s_foot + 40.0f));
+		}
+		lineAt("cash", TheGameText->fetch("RUBIZH:LobCash"), BODY, 16.0f, s_parts.network ? 56.0f : 275.0f, s_foot, 60.0f, h, -1, rgb(MUTED));
 		if (!s_parts.network)
 		{
-			lineAt("speed", TheGameText->fetch("RUBIZH:LobSpeed"), BODY, 15.0f, 465.0f, s_foot, 90.0f, h, -1, rgb(MUTED));
+			lineAt("speed", TheGameText->fetch("RUBIZH:LobSpeed"), BODY, 16.0f, 465.0f, s_foot, 90.0f, h, -1, rgb(MUTED));
 			GameWindow *slider = find(s_parts.layout, "SliderGameSpeed");
 			UnicodeString value;
 			const Int fps = slider ? GadgetSliderGetPosition(slider) : 0;
-			if (fps > 120)
+			if (fps > UALIMIT_MAX)
 				value.set(L"\u221e");
 			else
 				value.format(L"%d", fps);
-			lineAt("fps", value, BODY, 15.0f, 676.0f, s_foot, 40.0f, h, -1, rgb(TEXT));
+			lineAt("fps", value, BODY, 16.0f, 676.0f, s_foot, 40.0f, h, -1, rgb(TEXT));
 		}
 	}
 
@@ -373,16 +401,21 @@ namespace
 		win->winGetScreenPosition(&x, &y);
 		win->winGetSize(&w, &h);
 		const Int t = max(1, REAL_TO_INT(scale()));
-		TheDisplay->drawFillRect(x - t, y - t, w + 2 * t, h + 2 * t, rgb(0x56624a));
-		if (const Image *image = win->winGetEnabledImage(0))
+		TheDisplay->drawFillRect(x - 3 * t, y - 3 * t, w + 6 * t, h + 6 * t, rgb(0x0d110b));
+		// the large picture of the mod, with the headquarters, outposts and lanes; an older mod keeps the preview of the map
+		const Image *image = TheMappedImageCollection->findImageByName("UA_MapShot");
+		if (!image)
+			image = win->winGetEnabledImage(0);
+		if (image)
 			TheDisplay->drawImage(image, x, y, x + w, y + h);
+		UAStyle_edge(x - 4 * t, y - 4 * t, x + w + 4 * t, y + h + 4 * t);
 	}
 
 	void dress( GameWindow *combo )
 	{
 		if (!combo)
 			return;
-		GadgetComboBoxSetFont(combo, font(BODY, 15.0f));
+		GadgetComboBoxSetFont(combo, font(BODY, 16.0f));
 		combo->winSetDrawFunc(drawNothing);
 		if (GameWindow *edit = GadgetComboBoxGetEditBox(combo))
 			edit->winSetDrawFunc(drawCombo);
@@ -403,10 +436,18 @@ namespace
 			inst.m_decoratedNameString.format("%s:UASit%d", parts.layout, i);
 			inst.m_id = TheNameKeyGenerator->nameToKey(inst.m_decoratedNameString);
 			inst.m_style = GWS_PUSH_BUTTON | GWS_MOUSE_TRACK;
-			s_sit[i] = TheWindowManager->gogoGadgetPushButton(s_frame, WIN_STATUS_ENABLED, 0, 0, 10, 10, &inst, font(BODY, 14.0f), FALSE);
+			s_sit[i] = TheWindowManager->gogoGadgetPushButton(s_frame, WIN_STATUS_ENABLED, 0, 0, 10, 10, &inst, font(BODY, 16.0f), FALSE);
 			if (s_sit[i])
 				s_sit[i]->winSetDrawFunc(drawSit);
 		}
+		WinInstanceData sight;
+		sight.init();
+		sight.m_decoratedNameString.format("%s:UASight", parts.layout);
+		sight.m_id = TheNameKeyGenerator->nameToKey(sight.m_decoratedNameString);
+		sight.m_style = GWS_CHECK_BOX | GWS_MOUSE_TRACK;
+		s_sight = TheWindowManager->gogoGadgetCheckbox(s_frame, WIN_STATUS_ENABLED, 0, 0, 10, 10, &sight, font(BODY, 16.0f), FALSE);
+		if (s_sight)
+			s_sight->winSetDrawFunc(drawCheck);
 		for (Int i = 0; i < MAX_SLOTS; ++i)
 		{
 			dress(parts.player[i]);
@@ -419,7 +460,10 @@ namespace
 			parts.limit->winSetDrawFunc(drawCheck);
 		parts.start->winSetDrawFunc(drawButton);
 		if (GameWindow *back = find(parts.layout, "ButtonBack"))
+		{
 			back->winSetDrawFunc(drawButton);
+			GadgetButtonSetText(back, UnicodeString(UA_T(L"\u041d\u0430\u0437\u0430\u0434", L"Back")));
+		}
 		if (GameWindow *map = find(parts.layout, "MapWindow"))
 			map->winSetDrawFunc(drawMap);
 		if (GameWindow *slider = find(parts.layout, "SliderGameSpeed"))
@@ -429,12 +473,71 @@ namespace
 				slider->winGetChild()->winSetDrawFunc(drawNothing);
 		}
 		if (GameWindow *chat = find(parts.layout, "ListboxChatWindowLanGame"))
-			chat->winSetFont(font(BODY, 14.0f));
+			chat->winSetFont(font(BODY, 16.0f));
 		if (GameWindow *entry = find(parts.layout, "TextEntryChat"))
-			entry->winSetFont(font(BODY, 14.0f));
+			entry->winSetFont(font(BODY, 16.0f));
 	}
 
 	// everybody has a seat of his own; free slots stand in the free seats
+	// the list "army" of a slot holds only the armies of the side of its seat. The stock screen refills it
+	// with everything now and then, so it is looked at every frame
+	void fillArmies( GameWindow *combo, const GameSlot *slot, Int side, Bool observer )
+	{
+		if (!combo || !slot)
+			return;
+		GameWindow *list = GadgetComboBoxGetListBox(combo);
+		if (list && !list->winIsHidden())
+			return;			// the player is looking at it
+		std::vector<Int> want(1, PLAYERTEMPLATE_RANDOM);
+		std::vector<UnicodeString> names(1, TheGameText->fetch("GUI:Random"));
+		std::set<std::string> sides;
+		for (Int i = 0; i < ThePlayerTemplateStore->getPlayerTemplateCount(); ++i)
+		{
+			const PlayerTemplate *army = ThePlayerTemplateStore->getNthPlayerTemplate(i);
+			if (!army || army->getStartingBuilding().isEmpty() || !UAArmies_allowed(army, side)
+					|| !sides.insert(army->getSide().str()).second)
+				continue;
+			const UAArmy *ours = UAArmies_find(army);
+			AsciiString label;
+			label.format("SIDE:%s", army->getSide().str());
+			want.push_back(i);
+			names.push_back(ours->label ? UnicodeString(ours->label) : TheGameText->fetch(label));
+		}
+		if (want.size() == 1)
+			return;			// none of them is installed: the stock list stays
+		const Int forced = slot->getPlayerTemplate();	// the self-test may force any army on any side
+		if (UASelfTest_on() && forced >= 0 && !UAArmies_allowed(ThePlayerTemplateStore->getNthPlayerTemplate(forced), side))
+		{
+			AsciiString label;
+			label.format("SIDE:%s", ThePlayerTemplateStore->getNthPlayerTemplate(forced)->getSide().str());
+			want.push_back(forced);
+			names.push_back(TheGameText->fetch(label));
+		}
+		if (observer)
+		{
+			want.push_back(PLAYERTEMPLATE_OBSERVER);
+			names.push_back(TheGameText->fetch("GUI:Observer"));
+		}
+		Bool same = GadgetComboBoxGetLength(combo) == (Int)want.size();
+		for (size_t i = 0; same && i < want.size(); ++i)
+			same = (Int)(intptr_t)GadgetComboBoxGetItemData(combo, (Int)i) == want[i];
+		Int selected = 0;
+		for (size_t i = 0; i < want.size(); ++i)
+			if (want[i] == slot->getPlayerTemplate())
+				selected = (Int)i;
+		if (!same)
+		{
+			const Color white = GameMakeColor(255, 255, 255, 255);
+			GadgetComboBoxReset(combo);
+			for (size_t i = 0; i < want.size(); ++i)
+				GadgetComboBoxSetItemData(combo, GadgetComboBoxAddEntry(combo, names[i], white), (void *)(intptr_t)want[i]);
+		}
+		Int shown = -1;
+		GadgetComboBoxGetSelectedPos(combo, &shown);
+		if (!same || shown != selected)
+			GadgetComboBoxSetSelectedPos(combo, selected, TRUE);
+	}
+
 	Bool giveSeats( GameInfo *game, Bool mayChange )
 	{
 		Bool used[SEATS] = { FALSE }, changed = FALSE;
@@ -481,6 +584,13 @@ namespace
 				}
 				continue;
 			}
+			// an army of the other side (an old choice, or he has just changed sides) becomes "random"
+			const Int army = slot->getPlayerTemplate();
+			if (army >= 0 && !UASelfTest_on() && !UAArmies_allowed(ThePlayerTemplateStore->getNthPlayerTemplate(army), seat[i] < SIDE ? UA_SIDE_WEST : UA_SIDE_EAST))
+			{
+				slot->setPlayerTemplate(PLAYERTEMPLATE_RANDOM);
+				changed = TRUE;
+			}
 			const Int team = seat[i] < SIDE ? 0 : 1;
 			if (slot->getStartPos() != seat[i] || slot->getTeamNumber() != team)
 			{
@@ -517,6 +627,7 @@ void UALobby_close()
 {
 	// the windows themselves go with their screen
 	s_frame = nullptr;
+	s_sight = nullptr;
 	s_me = -1;
 	s_mine = -1;
 	s_rowH = 0.0f;
@@ -582,11 +693,26 @@ Bool UALobby_update( GameInfo *game, const UALobbyParts& parts )
 		s_seen[i].seated = isSeated(slot);
 		s_seen[i].name = slot ? const_cast<GameSlot *>(slot)->getName() : UnicodeString::TheEmptyString;
 	}
-	if (!s_frame)
+	const Bool fresh = !s_frame;
+	if (fresh)
 		create(parts);
 
 	const Bool host = !parts.network || game->amIHost();
-	const Bool changed = giveSeats(game, host);
+	Bool changed = giveSeats(game, host);
+	if (s_sight)
+	{
+		if (host && !fresh && GadgetCheckBoxIsChecked(s_sight) != s_sightShown)
+		{
+			game->setSight(!s_sightShown);
+			if (parts.network)
+				game->resetAccepted();
+			changed = TRUE;
+		}
+		s_sightShown = game->getSight();		// may also change by itself: another host, the self-test
+		if (GadgetCheckBoxIsChecked(s_sight) != s_sightShown)
+			GadgetCheckBoxSetChecked(s_sight, s_sightShown);
+		s_sight->winEnable(host);
+	}
 
 	s_keep.clear();
 	const Bool net = parts.network;
@@ -610,6 +736,7 @@ Bool UALobby_update( GameInfo *game, const UALobbyParts& parts )
 		GameWindow *who = parts.player[i] ? parts.player[i] : (i == 0 ? parts.name : nullptr);
 		place(who, x, y, mine && i == 0 ? 402.0f : 285.0f, h);
 		place(s_sit[seat], x + 295.0f, y, 107.0f, h, !person && mayMove);
+		fillArmies(parts.army[i], slot, seat < SIDE ? UA_SIDE_WEST : UA_SIDE_EAST, net && person);
 		place(parts.army[i], x + 52.0f, rowY(seat) + (net ? 46.0f : 82.0f), 350.0f, net ? 30.0f : 36.0f, taken);
 	}
 
@@ -622,8 +749,9 @@ Bool UALobby_update( GameInfo *game, const UALobbyParts& parts )
 	TheSupplyAndTechImageLocations.m_supplyPosList.clear();		// no marks on the picture
 	TheSupplyAndTechImageLocations.m_techPosList.clear();
 
-	place(parts.cash, net ? 96.0f : 327.0f, s_foot, 116.0f, net ? 36.0f : 44.0f);
-	place(parts.limit, net ? 250.0f : 736.0f, s_foot, 240.0f, net ? 36.0f : 44.0f);
+	place(parts.cash, net ? 112.0f : 327.0f, s_foot, 116.0f, net ? 36.0f : 44.0f);
+	place(parts.limit, net ? 266.0f : 736.0f, net ? s_foot : s_foot - 6.0f, 240.0f, net ? 36.0f : 26.0f);
+	place(s_sight, net ? 516.0f : 736.0f, net ? s_foot : s_foot + 24.0f, 250.0f, net ? 36.0f : 26.0f);
 	if (net)
 	{
 		place(find(parts.layout, "ListboxChatWindowLanGame"), 40.0f, 456.0f, 1200.0f, 146.0f);

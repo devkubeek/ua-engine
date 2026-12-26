@@ -114,6 +114,8 @@ protected:
 	int m_shroudSurfacePitch;											///< shroud surface pitch
 	WW3DFormat m_shroudSurfaceFormat;							///< shroud surface format
 	UnsignedInt m_shroudSurfacePixelSize;					///< shroud surface pixel size
+	UnsignedInt m_shroudVersion;									///< UA build: the picture of the fog that is in the texture, 0 = none
+	void drawSmoothShroud();
 
 	Int m_textureWidth;														///< width for all radar textures
 	Int m_textureHeight;													///< height for all radar textures

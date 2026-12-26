@@ -50,6 +50,7 @@
 #include "Common/ArchiveFileSystem.h"
 #include "Common/AsciiString.h"
 #include "Common/PerfTimer.h"
+#include "WWLib/UAUsed.h"
 
 
 //----------------------------------------------------------------------------
@@ -306,6 +307,8 @@ File * ArchiveFileSystem::openFile(const Char *filename, Int access, FileInstanc
 	if (archive == nullptr)
 		return nullptr;
 
+	if (UAUsed::On)
+		UAUsed::file(archive->getName().str(), filename);
 	return archive->openFile(filename, access);
 }
 

@@ -57,6 +57,8 @@
 #include "Common/CRCDebug.h"
 #include "Common/GlobalData.h"
 
+#include "GameClient/UASelfTest.h"
+#include "GameClient/UASettings.h"
 #include "GameClient/DebugDisplay.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GameClient.h"
@@ -385,9 +387,108 @@ void MiniAudioManager::stopAllAmbientsBy(Drawable *draw)
 }
 
 #ifdef RTS_HAS_FFMPEG
+// UA build: our sounds are plain wave files, 16 bit or IMA ADPCM. Read straight, without the detour over FFmpeg: that one reads
+// each file twice in small pieces and took 15 to 25 ms for a long one, a visible jerk in the middle of a match.
+static ma_audio_buffer *readWave(File *file)
+{
+	const Int size = file->size();
+	if (size < 44 || size > 32 * 1024 * 1024)
+		return nullptr;
+	std::vector<uint8_t> all(size);
+	if (file->read(all.data(), size) != size || memcmp(all.data(), "RIFF", 4) != 0 || memcmp(all.data() + 8, "WAVE", 4) != 0)
+		return nullptr;
+	const auto word = [&](size_t at) { return (unsigned)all[at] | ((unsigned)all[at + 1] << 8); };
+	const auto dword = [&](size_t at) { return word(at) | (word(at + 2) << 16); };
+	unsigned kind = 0, channels = 0, rate = 0, block = 0, bits = 0;
+	size_t data = 0, bytes = 0;
+	for (size_t at = 12; at + 8 <= all.size() && data == 0; )
+	{
+		const size_t length = dword(at + 4), rest = all.size() - at - 8;
+		if (memcmp(&all[at], "fmt ", 4) == 0 && length >= 16 && rest >= 16)
+		{
+			kind = word(at + 8);
+			channels = word(at + 10);
+			rate = dword(at + 12);
+			block = word(at + 20);
+			bits = word(at + 22);
+		}
+		else if (memcmp(&all[at], "data", 4) == 0)
+		{
+			data = at + 8;
+			bytes = length < rest ? length : rest;
+		}
+		if (length > rest)
+			break;
+		at += 8 + length + (length & 1);
+	}
+	if (data == 0 || (channels != 1 && channels != 2) || rate < 4000 || rate > 192000)
+		return nullptr;
+
+	std::vector<ma_int16> out;
+	if (kind == 1 && bits == 16)
+	{
+		out.resize(bytes / (2 * channels) * channels);
+		for (size_t k = 0; k < out.size(); ++k)
+			out[k] = (ma_int16)word(data + 2 * k);
+	}
+	else if (kind == 17 && bits == 4 && block > 4 * channels)
+	{
+		static const int STEP[89] = { 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+			130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552,
+			1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+			15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767 };
+		static const int TURN[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
+		out.reserve(bytes * 2 + channels);
+		for (size_t from = 0; from < bytes; from += block)
+		{
+			const size_t here = bytes - from < block ? bytes - from : block;
+			if (here <= 4 * channels)
+				break;
+			const size_t groups = (here - 4 * channels) / (4 * channels), start = out.size();
+			out.resize(start + (1 + groups * 8) * channels);
+			for (unsigned c = 0; c < channels; ++c)
+			{
+				const size_t head = data + from + 4 * c;
+				int value = (ma_int16)word(head), index = all[head + 2] > 88 ? 88 : all[head + 2];
+				ma_int16 *to = &out[start + c];
+				*to = (ma_int16)value;
+				for (size_t g = 0; g < groups; ++g)
+					for (int n = 0; n < 8; ++n)
+					{
+						const int nibble = (all[data + from + 4 * channels + (g * channels + c) * 4 + n / 2] >> (n & 1 ? 4 : 0)) & 15;
+						const int change = ((2 * (nibble & 7) + 1) * STEP[index]) >> 3;
+						value += nibble & 8 ? -change : change;
+						value = value < -32768 ? -32768 : value > 32767 ? 32767 : value;
+						index += TURN[nibble & 7];
+						index = index < 0 ? 0 : index > 88 ? 88 : index;
+						to += channels;
+						*to = (ma_int16)value;
+					}
+			}
+		}
+	}
+	if (out.empty())
+		return nullptr;
+	ma_audio_buffer *buffer = (ma_audio_buffer *)malloc(sizeof(ma_audio_buffer));
+	ma_audio_buffer_config config = ma_audio_buffer_config_init(ma_format_s16, channels, out.size() / channels, out.data(), NULL);
+	if (ma_audio_buffer_init_copy(&config, buffer) != MA_SUCCESS)
+	{
+		free(buffer);
+		return nullptr;
+	}
+	buffer->ref.sampleRate = rate;
+	return buffer;
+}
+
 // The decoder takes ownership of the file and closes it on all paths.
 static ma_audio_buffer *decodeSampleBuffer(File *file, const char *filename)
 {
+	if (ma_audio_buffer *wave = readWave(file))
+	{
+		file->close();
+		return wave;
+	}
+	file->seek(0, File::START);
 	FFmpegFile ffmpegFile;
 	if (!ffmpegFile.open(file)) {
 		DEBUG_LOG(("MiniAudio: Failed to open FFmpeg file: %s\n", filename));
@@ -466,6 +567,69 @@ static ma_audio_buffer *decodeSampleBuffer(File *file, const char *filename)
 }
 #endif
 
+// UA build: a drone is heard before it is seen. Events whose files are named ua_fly... are one endless loop (engines, and fires that burn on
+// one spot; files of the original are strung together piece by piece, which clicks). The pitch follows the machine:
+// the motors rise with the speed and scream in a dive, and it sounds higher when it comes and lower when it has passed.
+// Only what this player hears, the game knows nothing of it.
+static inline bool uaIsFlying(const AudioEventRTS* event)
+{
+	const AudioEventInfo* info = event ? event->getAudioEventInfo() : nullptr;
+	return info && !info->m_sounds.empty() && strncmp(info->m_sounds[0].str(), "ua_fly", 6) == 0;
+}
+
+/// FALSE = let the sound go: the machine is dead, parked or out of earshot
+static bool uaFly(PlayingAudio* playing, const Coord3D& pos, const Coord3D& ear, Real volume)
+{
+	AudioEventRTS* event = playing->m_audioEventRTS.Peek();
+	const char* name = event->getEventName().str();
+	// a small drone is cut off at once, that is how one hears that it has hit; everything else dies away quickly
+	const bool ends = playing->m_requestStop || event->isDead(), burns = strstr(name, "Fire") != nullptr;
+	if (ends && (strncmp(name, "UA_Fly", 6) == 0 || playing->m_flyTime == 0 || playing->m_flyGain < 0.02f))
+		return false;
+	Coord3D away = pos;
+	away.sub(ear);
+	const Real distance = away.length(), reach = max(event->getAudioEventInfo()->m_maxDistance, 1.0f);
+	if (distance > reach * 1.05f)
+		return false;
+
+	const UnsignedInt now = timeGetTime();
+	if (playing->m_flyTime != 0 && now != playing->m_flyTime)
+	{
+		const Real dt = min((now - playing->m_flyTime) / 1000.0f, 0.25f), keep = expf(-dt / 0.18f), take = (1.0f - keep) / dt;
+		Coord3D step = pos;
+		step.sub(playing->m_flyAt);
+		if (step.length() < 120.0f)		// else it was put somewhere else
+		{
+			const Real closer = distance > 1.0f ? -(step.x * away.x + step.y * away.y + step.z * away.z) / distance : 0.0f;
+			playing->m_flySpeed = playing->m_flySpeed * keep + step.length() * take;
+			playing->m_flyDive = playing->m_flyDive * keep - step.z * take;
+			playing->m_flyNear = playing->m_flyNear * keep + closer * take;
+		}
+		const Real edge = ends ? 0.0f : min(max((reach - distance) / (reach * 0.35f), 0.0f), 1.0f);	// no sudden end at the edge of earshot
+		playing->m_flyGain += (edge - playing->m_flyGain) * (1.0f - expf(-dt / (burns ? 0.45f : 0.12f)));
+	}
+	playing->m_flyAt = pos;
+	playing->m_flyTime = now;
+
+	const bool copter = strstr(name, "Fpv") || strstr(name, "Quad");		// small motors change their speed at once, an engine with a big propeller hardly
+	const Real speed = min(playing->m_flySpeed / 130.0f, 1.3f), dive = min(max(playing->m_flyDive / 60.0f, -0.4f), 1.0f);
+	const Real motor = copter ? 0.88f + 0.20f * speed + 0.32f * dive : 0.96f + 0.05f * speed + 0.12f * dive;
+	const Real doppler = 1.0f / (1.0f - min(max(playing->m_flyNear / 1100.0f, -0.18f), 0.18f));
+	const Real own = event->getPitchShift() != 0.0f ? event->getPitchShift() : 1.0f;
+	ma_sound_set_pitch(playing->m_sound, min(max(own * motor * doppler, 0.5f), 2.0f));
+	ma_sound_set_volume(playing->m_sound, volume * playing->m_flyGain);
+	return true;
+}
+
+// UA build: a loop that goes on until somebody stops it. This backend played every loop once: the engine of a car fell silent after two
+// seconds, and the sounds of things that stand somewhere were started again and again with a gap between.
+static bool uaLoopsForever(const AudioEventRTS *event)
+{
+	const AudioEventInfo *info = event->getAudioEventInfo();
+	return info->m_soundType == AT_SoundEffect && (uaIsFlying(event)
+		|| (info->isPermanentSound() && info->m_attackSounds.empty() && info->m_decaySounds.empty() && info->m_delayMax <= 0));
+}
+
 //-------------------------------------------------------------------------------------------------
 void MiniAudioManager::playAudioEvent(AudioRequest *req)
 {
@@ -538,6 +702,8 @@ void MiniAudioManager::playAudioEvent(AudioRequest *req)
 	File *file = gxOpenAudioFile(fileToPlay.str(), access);
 	if (!file) {
 		DEBUG_LOG(("MiniAudio: Failed to open file: %s\n", fileToPlay.str()));
+		if (UASelfTest_on())
+			fprintf(stderr, "[SELFTEST] AUDIO_MISSING %s: %s\n", event->getEventName().str(), fileToPlay.str());
 		releasePlayingAudio(audio);
 		return;
 	}
@@ -547,7 +713,7 @@ void MiniAudioManager::playAudioEvent(AudioRequest *req)
 	// GeneralsX @bugfix Codex 24/11/2026 Keep soundtrack decoding off the game thread.
 	if (info->m_soundType == AT_Music) {
 		audio->m_musicStream = NEW MiniAudioMusicStream();
-		source = audio->m_musicStream->open(file) ? audio->m_musicStream->source() : nullptr;
+		source = audio->m_musicStream->open(file, m_uaStep ? m_uaStep->skip : 0.0) ? audio->m_musicStream->source() : nullptr;
 	} else
 #endif
 	{
@@ -556,6 +722,8 @@ void MiniAudioManager::playAudioEvent(AudioRequest *req)
 	}
 	if (!source) {
 		DEBUG_LOG(("MiniAudio: Failed to decode '%s'\n", fileToPlay.str()));
+		if (UASelfTest_on())
+			fprintf(stderr, "[SELFTEST] AUDIO_BROKEN %s: %s\n", event->getEventName().str(), fileToPlay.str());
 		releasePlayingAudio(audio);
 		return;
 	}
@@ -600,6 +768,17 @@ void MiniAudioManager::playAudioEvent(AudioRequest *req)
 		// tracks repeat until they are stopped.
 		if (info->m_soundType == AT_Music) {
 			ma_sound_set_looping(sound, MA_TRUE);
+			if (m_uaStep) {
+				// UA build: this track begins at an exact moment
+				audio->m_uaStart = m_uaStepStart;
+				audio->m_uaSkip = m_uaStep->skip;
+				ma_sound_set_start_time_in_pcm_frames(sound, m_uaStepStart);
+				const ma_uint32 rate = ma_engine_get_sample_rate(&m_engine);
+				if (m_uaStep->fadeIn > 0.0f)
+					ma_sound_set_fade_start_in_pcm_frames(sound, m_uaStep->from, 1.0f, (ma_uint64)(m_uaStep->fadeIn * rate), m_uaStepStart);
+				if (m_uaStep->once > 0.0f)
+					ma_sound_set_stop_time_in_pcm_frames(sound, m_uaStepStart + (ma_uint64)(m_uaStep->once * rate));
+			}
 		}
 		break;
 	}
@@ -632,6 +811,14 @@ void MiniAudioManager::playAudioEvent(AudioRequest *req)
 
 	// GeneralsX @bugfix Mr. Meeseeks 19/06/2026 - Initialize volume using adjustPlayingVolume
 	adjustPlayingVolume(audio);
+	if (uaLoopsForever(event)) {
+		audio->m_uaLoops = TRUE;
+		ma_sound_set_looping(sound, MA_TRUE);
+		if (audio->m_type == PAT_3DSample && uaIsFlying(event)) {
+			ma_sound_set_rolloff(sound, 0.5f);
+			ma_sound_set_volume(sound, 0.0f);		// uaFly() brings it in
+		}
+	}
 
 	result = ma_sound_start(sound);
 	if (result != MA_SUCCESS) {
@@ -640,6 +827,8 @@ void MiniAudioManager::playAudioEvent(AudioRequest *req)
 		return;
 	}
 
+	if (UASelfTest_on() && info->m_soundType == AT_Music)
+		fprintf(stderr, "[SELFTEST] MUSIC %s: %s\n", event->getEventName().str(), fileToPlay.str());
 	m_playingSounds.push_back(audio);
 }
 
@@ -933,6 +1122,97 @@ AsciiString MiniAudioManager::getMusicTrackName(void) const
 	return AsciiString::TheEmptyString;
 }
 
+// UA build: the mixer turns a sound down from the moment 'from' on (0 = now); it is released when it is silent
+void MiniAudioManager::uaLetGo(PlayingAudio *playing, Real seconds, ma_uint64 from)
+{
+	const ma_uint64 now = ma_engine_get_time_in_pcm_frames(&m_engine), start = from > now ? from : now;
+	const ma_uint64 length = (ma_uint64)(seconds * ma_engine_get_sample_rate(&m_engine));
+	ma_sound_set_fade_start_in_pcm_frames(playing->m_sound, -1.0f, 0.0f, length, start);
+	playing->m_uaStart = 0;
+	playing->m_uaEnd = start + length + ma_engine_get_sample_rate(&m_engine) / 20;
+	m_fadingAudio.push_back(playing);
+}
+
+PlayingAudio *MiniAudioManager::uaMusicNow() const
+{
+	for (PlayingAudio *playing : m_playingSounds)
+	{
+		const AudioEventInfo *info = playing && playing->m_audioEventRTS ? playing->m_audioEventRTS->getAudioEventInfo() : nullptr;
+		if (info && info->m_soundType == AT_Music && playing->m_sound && !playing->m_requestStop)
+			return playing;
+	}
+	return nullptr;
+}
+
+Real MiniAudioManager::uaMusicTime(const AsciiString &track) const
+{
+	const PlayingAudio *playing = uaMusicNow();
+	if (!playing || playing->m_audioEventRTS->getEventName() != track)
+		return -1.0f;
+	return playing->m_uaSkip + (Real)((double)ma_sound_get_time_in_pcm_frames(playing->m_sound) / ma_engine_get_sample_rate(&m_engine));
+}
+
+// UA build: the next track begins on a beat of the present one, exact to the sample, while the present one goes
+Bool MiniAudioManager::uaMusicTo(const UAMusicStep &step)
+{
+	ScopedFPUGuard fpuGuard;
+	if (!m_engineReady || !isOn(AudioAffect_Music))
+		return FALSE;
+	const double rate = ma_engine_get_sample_rate(&m_engine);
+	const ma_uint64 now = ma_engine_get_time_in_pcm_frames(&m_engine);
+	PlayingAudio *old = uaMusicNow();
+
+	ma_uint64 beat = now + (ma_uint64)(0.3 * rate);		// time to open the file and to decode its beginning
+	if (old && old->m_uaStart > now) {
+		// the present one has not even begun: the new one takes its place
+		beat = max(beat, old->m_uaStart);
+		m_playingSounds.remove(old);
+		releasePlayingAudio(old);
+		old = nullptr;
+	}
+	else if (old && step.grid > 0.0f) {
+		const double at = old->m_uaSkip + ma_sound_get_time_in_pcm_frames(old->m_sound) / rate, soon = at + 0.3;
+		beat = now + (ma_uint64)((ceil(soon / step.grid) * step.grid - at) * rate);
+	}
+
+	AudioRequest *req = allocateAudioRequest();
+	req->m_request = AR_Play;
+	req->m_pendingEvent.Assign_No_Add_Ref(newInstance(DynamicAudioEventRTS)(step.track));
+	AudioEventRTS *event = req->m_pendingEvent.Peek();
+	getInfoForAudioEvent(event);
+	const size_t before = m_playingSounds.size();
+	if (event->getAudioEventInfo()) {
+		event->setPlayingHandle(allocateNewHandle());
+		event->generateFilename();
+		event->generatePlayInfo();
+		m_uaStep = &step;
+		m_uaStepStart = beat + (ma_uint64)(step.late * rate);
+		playAudioEvent(req);
+		m_uaStep = nullptr;
+	}
+	releaseAudioRequest(req);
+	if (m_playingSounds.size() == before)
+		return FALSE;
+	if (old) {
+		m_playingSounds.remove(old);
+		uaLetGo(old, step.fadeOut, beat);
+	}
+	return TRUE;
+}
+
+void MiniAudioManager::uaMusicDuck(Real share, Real seconds)
+{
+	if (m_engineReady && isOn(AudioAffect_Music))
+		ma_sound_group_set_fade_in_milliseconds(&m_musicGroup, -1.0f, share, (ma_uint64)(seconds * 1000.0f));
+}
+
+// UA build: one factor over all sounds, films included
+void MiniAudioManager::applyMasterGain()
+{
+	if (m_engineReady)
+		ma_engine_set_volume(&m_engine, UASettings_masterGain());
+}
+
 //-------------------------------------------------------------------------------------------------
 void MiniAudioManager::openDevice(void)
 {
@@ -980,7 +1260,10 @@ void MiniAudioManager::openDevice(void)
 	contextConfig = ma_context_config_init();
 	contextConfig.pLog = &m_log;
 
-	result = ma_context_init(NULL, 0, &contextConfig, &m_context);
+	// UA build: the self-test must not be heard, it plays to a device that does not exist
+	const ma_backend nowhere = ma_backend_null;
+	const bool silent = UASelfTest_on();
+	result = ma_context_init(silent ? &nowhere : NULL, silent ? 1 : 0, &contextConfig, &m_context);
 	if (result != MA_SUCCESS) {
 		DEBUG_LOG(("MiniAudio: Failed to initialize context: %d\n", result));
 		setOn(false, AudioAffect_All);
@@ -997,6 +1280,8 @@ void MiniAudioManager::openDevice(void)
 
 	engineConfig = ma_engine_config_init();
 	engineConfig.pResourceManager = &m_resourceManager;
+	if (silent)
+		engineConfig.pContext = &m_context;
 
 	result = ma_engine_init(&engineConfig, &m_engine);
 	if (result != MA_SUCCESS) {
@@ -1005,6 +1290,8 @@ void MiniAudioManager::openDevice(void)
 		return;
 	}
 
+	m_engineReady = TRUE;
+	applyMasterGain();
 	ma_sound_group_init(&m_engine, 0, NULL, &m_musicGroup);
 	ma_sound_group_init(&m_engine, 0, NULL, &m_soundGroup);
 	ma_sound_group_init(&m_engine, 0, NULL, &m_sound3DGroup);
@@ -1034,6 +1321,7 @@ void MiniAudioManager::closeDevice(void)
 	ma_sound_group_uninit(&m_sound3DGroup);
 	ma_sound_group_uninit(&m_soundGroup);
 	ma_sound_group_uninit(&m_musicGroup);
+	m_engineReady = FALSE;
 	ma_engine_uninit(&m_engine);
 	ma_resource_manager_uninit(&m_resourceManager);
 	ma_context_uninit(&m_context);
@@ -1383,10 +1671,27 @@ void MiniAudioManager::processPlayingList(void)
 #if defined(RTS_HAS_FFMPEG) && !defined(__EMSCRIPTEN__)
 		if (playing->m_musicStream && playing->m_musicStream->failed()) playing->m_requestStop = true;
 #endif
-		if (playing->m_requestStop) {
+		const bool loops = playing->m_uaLoops && playing->m_sound && !playing->m_paused;
+		if (playing->m_requestStop && loops) {
+			// UA build: a loop is cut in the middle of its wave, a few hundredths of a second take the click away. Machines that fly
+			// and fires die away on their own time, uaFly() sees m_requestStop
+			if (playing->m_type != PAT_3DSample || !uaIsFlying(playing->m_audioEventRTS.Peek())) {
+				it = m_playingSounds.erase(it);
+				uaLetGo(playing, 0.04f);
+				continue;
+			}
+		}
+		else if (playing->m_requestStop) {
 			if (playing->m_sound) ma_sound_stop(playing->m_sound);
 			it = m_playingSounds.erase(it);
 			releasePlayingAudio(playing);
+			continue;
+		}
+
+		// UA build: it waits for its beat, that is not the end of it
+		if (playing->m_uaStart > ma_engine_get_time_in_pcm_frames(&m_engine)) {
+			if (m_volumeHasChanged) adjustPlayingVolume(playing);
+			++it;
 			continue;
 		}
 
@@ -1406,6 +1711,26 @@ void MiniAudioManager::processPlayingList(void)
 			const Coord3D *pos = getCurrentPositionFromEvent(playing->m_audioEventRTS.Peek());
 			if (pos && playing->m_sound) {
 				ma_sound_set_position(playing->m_sound, pos->x, pos->y, pos->z);
+			}
+			if (playing->m_uaLoops && !playing->m_paused) {
+				// UA build: what never ends by itself ends with its owner and out of earshot; what belongs to a place is started again by it
+				AudioEventRTS *event = playing->m_audioEventRTS.Peek();
+				const AudioEventInfo *info = event->getAudioEventInfo();
+				Bool goesOn = pos != nullptr;
+				if (goesOn && uaIsFlying(event))
+					goesOn = uaFly(playing, *pos, *getListenerPosition(), getEffectiveVolume(event));
+				else if (goesOn && !BitIsSet(info->m_type, ST_GLOBAL) && info->m_priority != AP_CRITICAL) {
+					Coord3D away = *pos;
+					away.sub(*getListenerPosition());
+					goesOn = !event->isDead() && away.length() <= info->m_maxDistance;
+				}
+				else if (goesOn)
+					goesOn = !event->isDead();
+				if (!goesOn) {
+					it = m_playingSounds.erase(it);
+					uaLetGo(playing, 0.04f);
+					continue;
+				}
 			}
 		}
 
@@ -1429,6 +1754,19 @@ void MiniAudioManager::processFadingList(void)
 		PlayingAudio *playing = *it;
 		if (!playing) {
 			it = m_fadingAudio.erase(it);
+			continue;
+		}
+
+		if (playing->m_uaEnd != 0) {
+			// UA build: the mixer itself turns it down
+			if (ma_engine_get_time_in_pcm_frames(&m_engine) >= playing->m_uaEnd) {
+				it = m_fadingAudio.erase(it);
+				releasePlayingAudio(playing);
+				continue;
+			}
+			if (playing->m_type == PAT_Stream)
+				adjustPlayingVolume(playing);
+			++it;
 			continue;
 		}
 

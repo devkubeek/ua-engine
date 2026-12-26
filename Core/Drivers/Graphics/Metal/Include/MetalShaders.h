@@ -135,6 +135,14 @@ MetalVertexUniformBlock packMetalVertexUniformBlock(
 	float fbWidth,
 	float fbHeight);
 
+/// UA build: the same, straight into the memory that the card reads. Lights that are off are only marked as off
+void writeMetalVertexUniformBlock(
+	MetalVertexUniformBlock &dst,
+	const RHI::GfxVertexUniforms &src,
+	uint32_t fvfFlags,
+	float fbWidth,
+	float fbHeight);
+
 MetalCombinerUniformBlock packMetalCombinerUniformBlock(const RHI::GfxDrawBindings &bindings, bool gammaEnable);
 
 const char *getMetalShaderSource();

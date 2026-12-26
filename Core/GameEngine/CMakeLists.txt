@@ -567,15 +567,53 @@ set(GAMEENGINE_SRC
     Include/GameNetwork/networkutil.h
     Include/GameNetwork/RankPointValue.h
     Include/GameNetwork/Transport.h
+    Include/GameClient/UACamera.h
     Include/GameClient/UAHud.h
     Include/GameClient/UAHudLayout.h
+    Include/GameClient/UAScreen.h
+    Include/GameClient/UALang.h
+    Include/GameClient/UASettings.h
+    Include/GameClient/UAScenes.h
+    Include/GameClient/UAScreens.h
     Include/GameClient/UAStyle.h
     Include/GameClient/UAFeed.h
+    Include/GameClient/UAMusic.h
+    Include/GameClient/UAVoice.h
+    Include/GameClient/UAAnnounce.h
+    Include/GameClient/UAHistory.h
+    Include/GameClient/UASkin.h
+    Include/GameClient/UAMen.h
+    Include/GameClient/UAMoment.h
+    Include/GameClient/UAFront.h
+    Include/GameClient/UAArmory.h
+    Include/GameClient/UADiorama.h
+    Include/GameClient/UAGuide.h
+    Include/GameClient/UAGuideText.h
+    Include/GameClient/UAMenu.h
+    Include/GameClient/UASignal.h
     Include/GameLogic/UASuperReset.h
     Include/GameLogic/UACage.h
+    Include/GameLogic/UAJammer.h
+    Include/GameLogic/UASalvo.h
+    Include/GameLogic/UAShop.h
+    Include/GameLogic/UAField.h
+    Include/GameLogic/UAGun.h
+    Include/GameLogic/UAStrong.h
+    Include/GameLogic/UAGate.h
+    Include/GameLogic/UATrench.h
+    Include/GameLogic/UANames.h
+    Include/GameLogic/UAHelp.h
+    Include/GameLogic/UAScout.h
     Include/GameLogic/UACivil.h
     Include/GameLogic/UABlackout.h
+    Include/GameLogic/UASight.h
+    Include/GameLogic/UAMud.h
+    Include/GameLogic/UASightGrid.h
     Include/GameClient/UALights.h
+    Include/GameClient/UABars.h
+    Include/GameClient/UAUnits.h
+    Include/GameClient/UABorders.h
+    Include/GameClient/UARange.h
     Include/GameClient/UAWeather.h
     Include/GameNetwork/UARelay.h
     Include/GameNetwork/udp.h
@@ -1184,17 +1222,59 @@ set(GAMEENGINE_SRC
     Source/GameNetwork/Transport.cpp
     Source/GameNetwork/LobbyTooltips.cpp
     Source/GameClient/GUI/UAHud.cpp
+    Source/GameClient/GUI/UAScenes.cpp
+    Source/GameClient/GUI/UAFront.cpp
+    Source/GameClient/GUI/UAArmory.cpp
+    Source/GameClient/GUI/UAScreens.cpp
     Source/GameClient/GUI/UAStyle.cpp
     Source/GameClient/UAFeed.cpp
+    Source/GameClient/UAMusic.cpp
+    Source/GameClient/UAVoice.cpp
+    Source/GameClient/UAAnnounce.cpp
+    Source/GameClient/UAHistory.cpp
+    Source/GameClient/UASkin.cpp
+    Source/GameClient/UAMen.cpp
+    Source/GameClient/UAMoment.cpp
+    Source/GameClient/GUI/UAGuide.cpp
+    Source/GameClient/GUI/UAMenu.cpp
+    Source/GameClient/UASignal.cpp
+    Source/GameClient/UAUpdate.cpp
     Source/GameLogic/System/UASuperReset.cpp
     Source/GameLogic/System/UACage.cpp
+    Source/GameLogic/System/UAJammer.cpp
+    Source/GameLogic/System/UASalvo.cpp
+    Source/GameLogic/System/UAShop.cpp
+    Source/GameLogic/System/UAField.cpp
+    Source/GameLogic/System/UAGun.cpp
+    Source/GameLogic/System/UAStrong.cpp
+    Source/GameLogic/System/UAGate.cpp
+    Source/GameLogic/System/UATrench.cpp
+    Source/GameLogic/System/UAHelp.cpp
+    Source/GameLogic/System/UAScout.cpp
     Source/GameLogic/System/UATraffic.cpp
+    Source/GameLogic/System/UABaseHold.cpp
     Source/GameLogic/System/UACivil.cpp
     Source/GameLogic/System/UAAirfield.cpp
+    Source/GameLogic/System/UAAlliance.cpp
+    Source/GameLogic/System/UADrive.cpp
     Source/GameLogic/System/UADroneExport.cpp
+    Source/GameLogic/System/UACargoDrone.cpp
+    Source/GameLogic/System/UACyber.cpp
+    Source/GameLogic/System/UATrade.cpp
+    Source/GameLogic/System/UACoalition.cpp
     Source/GameLogic/System/UAOtaman.cpp
     Source/GameLogic/System/UABlackout.cpp
+    Source/GameLogic/System/UASight.cpp
+    Source/GameLogic/System/UAMud.cpp
     Source/GameClient/UALights.cpp
+    Source/GameClient/UAOrders.cpp
+    Source/GameClient/UABars.cpp
+    Source/GameClient/UAUnits.cpp
+    Source/GameClient/UABorders.cpp
+    Source/GameClient/UAStrikes.cpp
+    Source/GameClient/UARange.cpp
+    Source/GameClient/UAScreen.cpp
+    Source/GameClient/UASettings.cpp
     Source/GameClient/UAWeather.cpp
     Source/GameNetwork/UARelay.cpp
     Source/GameNetwork/udp.cpp

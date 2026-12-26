@@ -606,6 +606,8 @@ public:
 		MSG_LOGIC_CRC,															///< CRC from the logic passed around in a network game
 		MSG_SET_MINE_CLEARING_DETAIL,								///< Order selected unit(s) to clear mines
 		MSG_ENABLE_RETALIATION_MODE,								///< Turn retaliation mode on or off. Added in Zero Hour
+		MSG_UA_COALITION,														///< UA build: help between friends on Rubizh (UACoalition.h): order, two numbers, place
+		MSG_UA_SHOP,																///< UA build: buys in the shop of Rubizh (UAShop.h): good, object, place
 
 		MSG_BEGIN_DEBUG_NETWORK_MESSAGES = 1900,		///< network messages that exist only in debug/internal builds. all grouped separately.
 

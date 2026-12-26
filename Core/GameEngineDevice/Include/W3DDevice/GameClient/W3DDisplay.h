@@ -125,6 +125,7 @@ public:
 	virtual void createLightPulse( const Coord3D *pos, const RGBColor *color, Real innerRadius,Real outerRadius,
 																 UnsignedInt increaseFrameTime, UnsignedInt decayFrameTime//, Bool donut = FALSE
 																 ) override;
+	virtual Bool uaPrepareLight( const GlobalData::TerrainLighting *ground ) override;
 	virtual void setTimeOfDay ( TimeOfDay tod ) override;
 
 	/// draw a line on the display in screen coordinates
@@ -147,11 +148,14 @@ public:
 	virtual void drawRectClock(Int startX, Int startY, Int width, Int height, Int percent, UnsignedInt color) override;
 
 	/// Draw's the remaining percentage of a rectangle (x% to 100)
+	virtual void uaDrawTriangle( const ICoord2D& a, const ICoord2D& b, const ICoord2D& c, UnsignedInt color ) override;
 	virtual void drawRemainingRectClock(Int startX, Int startY, Int width, Int height, Int percent, UnsignedInt color) override;
 
 	/// draw an image fit within the screen coordinates
 	virtual void drawImage( const Image *image, Int startX, Int startY,
 													Int endX, Int endY, Color color = 0xFFFFFFFF, DrawImageMode mode=DRAW_IMAGE_ALPHA) override;
+
+	virtual void drawImageMesh( const Image *image, Int cols, Int rows, const Coord2D *points, Color color = 0xFFFFFFFF, DrawImageMode mode=DRAW_IMAGE_ALPHA ) override;
 
 	/// draw a video buffer fit within the screen coordinates
 	virtual void drawScaledVideoBuffer( VideoBuffer *buffer, VideoStreamInterface *stream ) override;
@@ -175,6 +179,7 @@ public:
 #if defined(RTS_DEBUG)
 	virtual void dumpModelAssets(const char *path) override;	///< dump all used models/textures to a file.
 #endif
+	virtual void warmUp( Bool scene, WarmUpProgress progress ) override;	///< UA build, see UAWarm.h
 	virtual void preloadModelAssets( AsciiString model ) override;			///< preload model asset
 	virtual void preloadTextureAssets( AsciiString texture ) override;	///< preload texture asset
 
@@ -268,3 +273,6 @@ protected:
 	W3DDebugDisplay *m_nativeDebugDisplay;		///< W3D specific debug display interface
 
 };
+
+/// UA build: this old fire is not to be shown, flames that lie on what burns stand in its place
+Bool UAFlames_replace( const class ParticleSystemTemplate *kind );

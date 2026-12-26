@@ -55,6 +55,15 @@
 #include "GameClient/WindowXlat.h"
 #include "GameClient/Shell.h"
 #include "GameClient/Display.h"
+#include "GameClient/InGameUI.h"
+#include "GameClient/UAArmory.h"
+#include "GameClient/UAGuide.h"
+#include "GameClient/UAMenu.h"
+#include "GameClient/UAHud.h"
+#include "GameClient/UAMoment.h"
+#include "GameClient/UASignal.h"
+#include "GameClient/UAOptionsPage.h"
+#include "GameClient/UAUnits.h"
 
 
 // DEFINES ////////////////////////////////////////////////////////////////////
@@ -172,6 +181,19 @@ GameMessageDisposition WindowTranslator::translateGameMessage(const GameMessage 
 	Bool forceKeepMessage = FALSE;
 	WinInputReturnCode returnCode = WIN_INPUT_NOT_USED;
 
+	// UA build: any key or button goes on from the start of the game and from the picture at the end of a match
+	switch (msg->getType())
+	{
+		case GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN:
+		case GameMessage::MSG_RAW_MOUSE_RIGHT_BUTTON_DOWN:
+		case GameMessage::MSG_RAW_KEY_DOWN:
+			if (UAMoment_press())
+				return DESTROY_MESSAGE;
+			break;
+		default:
+			break;
+	}
+
 	if (TheTacticalView && TheTacticalView->isMouseLocked())
 	{
 		//Kris: Aug 15, 2003
@@ -239,8 +261,14 @@ GameMessageDisposition WindowTranslator::translateGameMessage(const GameMessage 
 
 			// process the mouse event position
 			GameWindowMessage gwm = rawMouseToWindowMessage( msg );
-			if( TheWindowManager )
+			if( UASignal_mouse( gwm, mousePos ) )
+				return DESTROY_MESSAGE;
+			if( UAUnits_mouse( gwm, mousePos ) )	// UA build: the tiles of the units
+				returnCode = WIN_INPUT_USED;
+			else if( TheWindowManager )
 				returnCode = TheWindowManager->winProcessMouseEvent( gwm, &mousePos, nullptr );
+			if( returnCode != WIN_INPUT_USED && UAHud_staffMouse( gwm, mousePos ) )
+				returnCode = WIN_INPUT_USED;
 
 			if( TheShell && TheShell->isShellActive() )
 				returnCode = WIN_INPUT_USED;
@@ -265,8 +293,14 @@ GameMessageDisposition WindowTranslator::translateGameMessage(const GameMessage 
 
 			// process drag event
 			GameWindowMessage gwm = rawMouseToWindowMessage( msg );
-			if( TheWindowManager )
+			if( UASignal_mouse( gwm, mousePos ) )
+				return DESTROY_MESSAGE;
+			if( UAUnits_mouse( gwm, mousePos ) )	// UA build: the tiles of the units
+				returnCode = WIN_INPUT_USED;
+			else if( TheWindowManager )
 				returnCode = TheWindowManager->winProcessMouseEvent( gwm, &mousePos, &delta );
+			if( returnCode != WIN_INPUT_USED && UAHud_staffMouse( gwm, mousePos ) )
+				returnCode = WIN_INPUT_USED;
 
 			if( TheShell && TheShell->isShellActive() )
 				returnCode = WIN_INPUT_USED;
@@ -289,7 +323,9 @@ GameMessageDisposition WindowTranslator::translateGameMessage(const GameMessage 
 
 			// process wheel event
 			GameWindowMessage gwm = rawMouseToWindowMessage( msg );
-			if( TheWindowManager )
+			if( UAUnits_mouse( gwm, mousePos ) )	// UA build: the tiles of the units
+				returnCode = WIN_INPUT_USED;
+			else if( TheWindowManager )
 				returnCode = TheWindowManager->winProcessMouseEvent( gwm, &mousePos,
 																														 &wheelPos );
 
@@ -311,9 +347,70 @@ GameMessageDisposition WindowTranslator::translateGameMessage(const GameMessage 
 			UnsignedByte key		= msg->getArgument( 0 )->integer;
 			UnsignedByte state	= msg->getArgument( 1 )->integer;
 
+			// UA build: the settings wait for a key to choose
+			if( UAOptionsPage_key( key, BitIsSet( state, KEY_STATE_DOWN ) ) )
+			{
+				returnCode = WIN_INPUT_USED;
+				break;
+			}
+
+			// UA build: Escape first closes an open list or a message box; its release then goes nowhere
+			static Bool s_uaEscapeTaken = FALSE;
+			if( key == KEY_ESC && s_uaEscapeTaken && !BitIsSet( state, KEY_STATE_AUTOREPEAT ) && BitIsSet( state, KEY_STATE_UP ) )
+			{
+				s_uaEscapeTaken = FALSE;
+				returnCode = WIN_INPUT_USED;
+				break;
+			}
+			if( key == KEY_ESC && TheWindowManager && BitIsSet( state, KEY_STATE_DOWN ) && (s_uaEscapeTaken || UAGuide_key( key ) || UAArmory_key( key ) || UAMenu_key( key ) || UAHud_staffEscape() || TheWindowManager->uaEscape()) )
+			{
+				s_uaEscapeTaken = TRUE;
+				returnCode = WIN_INPUT_USED;
+				break;
+			}
+
+			// UA build: F1 opens and closes the page "How to play" in a match
+			if( key == KEY_F1 && BitIsSet( state, KEY_STATE_DOWN ) && !BitIsSet( state, KEY_STATE_AUTOREPEAT ) && UAGuide_key( key, BitIsSet( state, KEY_STATE_CONTROL ) ) )
+			{
+				returnCode = WIN_INPUT_USED;
+				break;
+			}
+			// UA build: the wheel of quick signals
+			if( UASignal_key( key, state ) )
+			{
+				s_uaEscapeTaken = key == KEY_ESC;
+				returnCode = WIN_INPUT_USED;
+				break;
+			}
+
+			// UA build: consent to the joint strike of a friend; only while one waits for it
+			if( key == KEY_Y && BitIsSet( state, KEY_STATE_DOWN ) && !BitIsSet( state, KEY_STATE_AUTOREPEAT ) && UAHud_staffKey() )
+			{
+				returnCode = WIN_INPUT_USED;
+				break;
+			}
+
 			// process event through window system
 			if( TheWindowManager )
 				returnCode = TheWindowManager->winProcessKey( key, state );
+
+			// UA build: a screen loses the keyboard while it fades in, because its windows are hidden for a moment.
+			// Escape goes to the screen on top all the same, or it would do nothing until the first click
+			if( key == KEY_ESC && TheWindowManager && !TheWindowManager->winGetFocus() && TheShell && TheShell->isShellActive() )
+			{
+				WindowLayout *screen = TheShell->getOptionsLayout( FALSE );
+				if( !screen || screen->isHidden() )
+					screen = TheShell->top();
+				for( GameWindow *window = screen ? screen->getFirstWindow() : nullptr; window && returnCode != WIN_INPUT_USED; window = window->winGetNextInLayout() )
+					if( !window->winIsHidden() && TheWindowManager->winSendInputMsg( window, GWM_CHAR, key, state ) == MSG_HANDLED )
+						returnCode = WIN_INPUT_USED;
+			}
+			// UA build: the pages of saves and replays have no key handler of their own
+			if( key == KEY_ESC && returnCode != WIN_INPUT_USED && BitIsSet( state, KEY_STATE_UP ) && TheWindowManager && TheShell && TheShell->isShellActive() )
+			{
+				if( TheShell->uaPressBack() )
+					returnCode = WIN_INPUT_USED;
+			}
 
 
 			// If we're in a movie, we want to be able to escape out of it

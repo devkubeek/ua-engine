@@ -41,6 +41,7 @@
 #include "GameClient/Display.h"
 #include "GameClient/LookAtXlat.h"
 #include "GameClient/Mouse.h"
+#include "GameClient/UAScreen.h"
 
 #include "GameLogic/ScriptEngine.h"
 
@@ -856,18 +857,34 @@ Real OptionPreferences::getGammaValue()
 	return gamma;
 }
 
+Bool OptionPreferences::getChosenResolution(Int *xres, Int *yres)
+{
+	OptionPreferences::const_iterator it = find("Resolution");
+	Int x, y;
+	if (it == end() || sscanf(it->second.str(),"%d%d", &x, &y) != 2)
+		return FALSE;
+
+	// 800 x 600 is what the game used to write by itself. Our options add "own" to a size that a player picked.
+	if (x == DEFAULT_DISPLAY_WIDTH && y == DEFAULT_DISPLAY_HEIGHT && strstr(it->second.str(), "own") == nullptr)
+		return FALSE;
+
+	*xres = x;
+	*yres = y;
+	return TRUE;
+}
+
 void OptionPreferences::getResolution(Int *xres, Int *yres)
 {
 	*xres = TheGlobalData->m_xResolution;
 	*yres = TheGlobalData->m_yResolution;
 
-	OptionPreferences::const_iterator it = find("Resolution");
-	if (it == end())
-		return;
-
+	// UA build: without two numbers ("auto", or nothing chosen yet) the picture takes the size of the screen
 	Int selectedXRes,selectedYRes;
-	if (sscanf(it->second.str(),"%d%d", &selectedXRes, &selectedYRes) != 2)
+	if (!getChosenResolution(&selectedXRes, &selectedYRes))
+	{
+		UAScreen_autoSize(xres, yres);
 		return;
+	}
 
 	*xres=selectedXRes;
 	*yres=selectedYRes;
@@ -1025,6 +1042,13 @@ Real OptionPreferences::getMaxCameraHeight() const
 	else if (val > 1000.0f)
 		val = 1000.0f;
 	return val;
+}
+
+// UA build: soft start and stop of the camera, see UACamera.h. On unless the player writes "SmoothCamera = no".
+Bool OptionPreferences::getSmoothCamera() const
+{
+	OptionPreferences::const_iterator it = find("SmoothCamera");
+	return it == end() || stricmp(it->second.str(), "no") != 0;
 }
 
 // GeneralsX @feature grege117 20/11/2026 Wheel zoom step count (Options.ini preference, clamped 1-20).

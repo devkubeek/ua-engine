@@ -50,6 +50,7 @@
 #include "textureloader.h"
 #include "missingtexture.h"
 #include "WWLib/ffactory.h"
+#include "WWLib/UAUsed.h"
 #include "dx8caps.h"
 #include "dx8texman.h"
 #include "meshmatdesc.h"
@@ -977,6 +978,8 @@ void TextureClass::Apply(unsigned int stage)
 	LastAccessed=WW3D::Get_Sync_Time();
 
 	DX8_RECORD_TEXTURE(this);
+	if (UAUsed::On)
+		UAUsed::drawn("tex", Get_Texture_Name().str(), WW3D::Get_Frame_Count());
 
 	// Set texture itself
 	if (WW3D::Is_Texturing_Enabled())

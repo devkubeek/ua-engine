@@ -29,6 +29,9 @@
 
 #include "GraphicsDriver/GpuSelection.h"
 #include "GraphicsDriver/GraphicsDriver.h"
+#include "GraphicsDriver/Common/PipelineRecipe.h"
+
+#include "../../../../GameEngine/Include/Common/UASpike.h"
 
 #ifdef SAGE_USE_SDL3
 #include <SDL3/SDL.h>
@@ -50,11 +53,14 @@
 #include <array>
 #include <atomic>
 #include <cfloat>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <unordered_map>
+#include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace GeneralsX
@@ -65,6 +71,13 @@ namespace Metal
 {
 namespace
 {
+/// UA build: the self-test measures what a picture costs, not how long it waits for the next beat of the screen. UA_SELFTEST_SYNC brings the beat back.
+bool selfTestUnpaced()
+{
+	static const bool s_unpaced = getenv("UA_SELFTEST") != nullptr && getenv("UA_SELFTEST_SYNC") == nullptr;
+	return s_unpaced;
+}
+
 
 inline constexpr uint32_t kFramesInFlight      = 3u;
 inline constexpr size_t kUniformRingBytes      = 6u * 1024u * 1024u;
@@ -469,6 +482,7 @@ struct MTLCustomPixelShader
 {
 	id<MTLLibrary> library = nil;
 	id<MTLFunction> function = nil;
+	uint64_t codeHash = 0u;
 };
 
 struct MTLCustomVertexShader
@@ -476,6 +490,7 @@ struct MTLCustomVertexShader
 	id<MTLLibrary> library = nil;
 	id<MTLFunction> function = nil;
 	std::vector<MetalVsInputElement> inputs;
+	uint64_t codeHash = 0u;
 };
 
 struct FrameRingResources
@@ -532,7 +547,11 @@ struct MetalBackend::Impl
 
 	id<MTLCommandBuffer> currentCommandBuffer = nil;
 	id<MTLCommandBuffer> lastSubmittedCommandBuffer = nil;
-	id<CAMetalDrawable> currentDrawable = nil;
+	// The picture is made in a texture of our own and copied to the window at the end. The window gives out three pictures
+	// and takes them back at the beat of the screen, so asking for one before the drawing kept it for the whole picture
+	// and the next one had to wait, 1.8 ms on average.
+	id<MTLTexture> backTexture = nil;
+	bool backStarted = false;		///< something of this picture is in backTexture
 	id<MTLRenderCommandEncoder> currentEncoder = nil;
 	bool frameStarted = false;
 	bool onscreenClearedThisFrame = false;
@@ -578,12 +597,21 @@ struct MetalBackend::Impl
 	bool defaultAttrBound = false;
 	bool hasLastCombinerBlock = false;
 	MetalCombinerUniformBlock lastCombinerBlock = {};
+	// UA build: the frontend counts up when something really differs, so equal numbers need no look at the blocks themselves
+	uint32_t lastBindingsVersion = 0u;
+	bool lastBindingsGamma = false;
+	uint32_t lastVsConstantsVersion = 0u;
+	std::array<float, 7> lastVsRest = {};
+	std::array<RHI::TextureHandle, 4> lastTextureHandles = {};
+	std::array<bool, 4> hasLastTextureHandle = {};
+	id<MTLBuffer> boundVertexUniforms = nil;
+	id<MTLBuffer> boundCombinerUniforms = nil;
+	id<MTLBuffer> boundPsConstants = nil;
 	bool hasLastVertexBlock = false;
 	uint64_t lastVertexUniformVersion = 0u;
 	uint32_t lastVertexFvfFlags = 0u;
 	float lastVertexPixW = 0.0f;
 	float lastVertexPixH = 0.0f;
-	MetalVertexUniformBlock lastVertexBlock = {};
 
 	RHI::GfxSwapchainDesc swapchain = {};
 	RHI::GfxAdapterInfo cachedAdapterInfo = {};
@@ -597,6 +625,13 @@ struct MetalBackend::Impl
 	std::unordered_map<uint64_t, id<MTLSamplerState>> samplerCache;
 	std::unordered_map<PipelineKey, id<MTLRenderPipelineState>, PipelineKeyHash> pipelineCache;
 	std::unordered_map<DepthStencilKey, id<MTLDepthStencilState>, DepthStencilKeyHash> depthStencilCache;
+
+	// UA build: the pipelines that this and earlier runs needed, see PipelineRecipe.h
+	static constexpr size_t kMaxRecipes = 3000u;
+	std::vector<Common::PipelineRecipe> recipes;
+	std::unordered_set<std::string> recipeLines;
+	std::unordered_set<PipelineKey, PipelineKeyHash> refusedPipelines;
+	std::string recipeFile;
 	RHI::TextureHandle nextTextureHandle = 1u;
 	RHI::BufferHandle nextBufferHandle = 1u;
 	RHI::PixelShaderHandle nextPixelShaderHandle = 1u;
@@ -630,6 +665,35 @@ struct MetalBackend::Impl
 		hasLastCombinerBlock = false;
 		hasLastVertexBlock = false;
 		lastVertexUniformVersion = 0u;
+		lastBindingsVersion = 0u;
+		lastVsConstantsVersion = 0u;
+		hasLastTextureHandle.fill(false);
+		boundVertexUniforms = nil;
+		boundCombinerUniforms = nil;
+		boundPsConstants = nil;
+	}
+
+	/// the same buffer at another place: a much shorter way through the driver than binding it again
+	void bindVertexUniforms(id<MTLBuffer> buffer, size_t offset)
+	{
+		if (buffer == boundVertexUniforms)
+		{
+			[currentEncoder setVertexBufferOffset:offset atIndex:2];
+			return;
+		}
+		[currentEncoder setVertexBuffer:buffer offset:offset atIndex:2];
+		boundVertexUniforms = buffer;
+	}
+
+	void bindFragmentUniforms(__strong id<MTLBuffer> &bound, id<MTLBuffer> buffer, size_t offset, NSUInteger index)
+	{
+		if (buffer == bound)
+		{
+			[currentEncoder setFragmentBufferOffset:offset atIndex:index];
+			return;
+		}
+		[currentEncoder setFragmentBuffer:buffer offset:offset atIndex:index];
+		bound = buffer;
 	}
 
 	void endActiveEncoder()
@@ -720,6 +784,23 @@ struct MetalBackend::Impl
 		desc.storageMode = MTLStorageModePrivate;
 		desc.usage = MTLTextureUsageRenderTarget;
 		return [device newTextureWithDescriptor:desc];
+	}
+
+	id<MTLTexture> ensureBackTexture(uint32_t width, uint32_t height)
+	{
+		width = (std::max)(1u, width);
+		height = (std::max)(1u, height);
+		if (!backTexture || backTexture.width != width || backTexture.height != height || backTexture.pixelFormat != metalLayer.pixelFormat)
+		{
+			MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:metalLayer.pixelFormat
+				width:width
+				height:height
+				mipmapped:NO];
+			desc.storageMode = MTLStorageModePrivate;
+			desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+			backTexture = [device newTextureWithDescriptor:desc];
+		}
+		return backTexture;
 	}
 
 	id<MTLTexture> ensureMainDepthTexture(uint32_t width, uint32_t height)
@@ -944,6 +1025,24 @@ struct MetalBackend::Impl
 			return it->second;
 		}
 
+		std::string err;
+		UASpike spike("late: a pipeline", 2.0);
+		id<MTLRenderPipelineState> pso = buildPipeline(key, err);
+		spike.stop();
+		if (!pso)
+		{
+			setError(err);
+			fprintf(stderr, "ERROR: MetalBackend - %s\n", lastError.c_str());
+			return nil;
+		}
+		pipelineCache.emplace(key, pso);
+		rememberRecipe(key);
+		return pso;
+	}
+
+	/// Changes nothing here, so several threads may build at once
+	id<MTLRenderPipelineState> buildPipeline(const PipelineKey &key, std::string &err) const
+	{
 		@autoreleasepool
 		{
 			MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
@@ -1111,14 +1210,237 @@ struct MetalBackend::Impl
 			id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:desc error:&error];
 			if (!pso)
 			{
-				setError(error
+				err = error
 					? std::string("Failed to create Metal render pipeline: ") + [[error localizedDescription] UTF8String]
-					: "Failed to create Metal render pipeline");
-				fprintf(stderr, "ERROR: MetalBackend - %s\n", lastError.c_str());
-				return nil;
+					: "Failed to create Metal render pipeline";
 			}
-			pipelineCache.emplace(key, pso);
 			return pso;
+		}
+	}
+
+	void rememberRecipe(const PipelineKey &key)
+	{
+		Common::PipelineRecipe r;
+		r.isFfp = key.isFfp;
+		r.colorFormat = key.colorFormat;
+		r.depthFormat = key.depthFormat;
+		r.sampleCount = key.sampleCount;
+		r.alphaBlendEnable = key.alphaBlendEnable;
+		r.srcBlend = key.srcBlend;
+		r.dstBlend = key.dstBlend;
+		r.blendOp = key.blendOp;
+		r.colorWriteMask = key.colorWriteMask;
+		r.layout = key.layout;
+		if (key.vertexShader != RHI::kInvalidVertexShader)
+		{
+			const auto vs = vertexShaders.find(key.vertexShader);
+			if (vs == vertexShaders.end())
+			{
+				return;
+			}
+			r.vertexShader = vs->second.codeHash;
+		}
+		if (key.pixelShader != RHI::kInvalidPixelShader)
+		{
+			const auto ps = pixelShaders.find(key.pixelShader);
+			if (ps == pixelShaders.end())
+			{
+				return;
+			}
+			r.pixelShader = ps->second.codeHash;
+		}
+		const std::string line = Common::pipelineRecipeToLine(r);
+		if (recipes.size() < kMaxRecipes && recipeLines.insert(line).second)
+		{
+			recipes.push_back(r);
+			writeRecipes(line + "\n");
+		}
+	}
+
+	/// At once, not at the end: the game does not always end in good order
+	void writeRecipes(const std::string &lines) const
+	{
+		if (recipeFile.empty() || lines.empty())
+		{
+			return;
+		}
+		if (FILE *f = fopen(recipeFile.c_str(), "ab"))
+		{
+			fwrite(lines.data(), 1, lines.size(), f);
+			fclose(f);
+		}
+	}
+
+	/// Takes the recipes of a text that are not known yet
+	void readRecipes(const std::string &text)
+	{
+		for (size_t at = 0u; at < text.size() && recipes.size() < kMaxRecipes;)
+		{
+			const size_t end = std::min(text.find('\n', at), text.size());
+			std::string line = text.substr(at, end - at);
+			at = end + 1u;
+			if (!line.empty() && line.back() == '\r')
+			{
+				line.pop_back();
+			}
+			Common::PipelineRecipe r;
+			if (Common::pipelineRecipeFromLine(line, r) && recipeLines.insert(line).second)
+			{
+				recipes.push_back(r);
+			}
+		}
+	}
+
+	int warmPipelines(const char *file, const char *seed, uint32_t maxMs)
+	{
+		if (!deviceReady)
+		{
+			return 0;
+		}
+		if (recipeFile.empty() && file && *file)
+		{
+			std::string known;
+			for (const std::string &line : recipeLines)
+			{
+				known += line + "\n";	// made before the file was named
+			}
+			std::string text;
+			if (FILE *f = fopen(file, "rb"))
+			{
+				char part[4096];
+				for (size_t n; text.size() < 2000000u && (n = fread(part, 1, sizeof(part), f)) > 0u;)
+				{
+					text.append(part, n);
+				}
+				fclose(f);
+			}
+			readRecipes(text);
+			recipeFile = file;
+			std::string fresh;
+			for (size_t at = 0u; at < known.size();)
+			{
+				const size_t end = known.find('\n', at);
+				const std::string line = known.substr(at, end - at);
+				at = end + 1u;
+				if (text.find(line) == std::string::npos)
+				{
+					fresh += line + "\n";
+				}
+			}
+			if (!text.empty() && text.back() != '\n' && !fresh.empty())
+			{
+				fresh = "\n" + fresh;
+			}
+			writeRecipes(fresh);
+			if (seed)
+			{
+				readRecipes(seed);
+			}
+		}
+
+		std::vector<PipelineKey> todo;
+		for (const Common::PipelineRecipe &r : recipes)
+		{
+			addMissingKeys(r, todo);
+		}
+
+		constexpr size_t kAtOnce = 8u;
+		const auto began = std::chrono::steady_clock::now();
+		size_t done = 0u;
+		while (done < todo.size() &&
+			(done == 0u || std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count() < maxMs))
+		{
+			const size_t count = std::min(kAtOnce, todo.size() - done);
+			std::array<id<MTLRenderPipelineState>, kAtOnce> made = {};
+			std::array<std::string, kAtOnce> errors;
+			__strong id<MTLRenderPipelineState> *const madeAt = made.data();
+			std::string *const errorAt = errors.data();
+			const PipelineKey *const keyAt = todo.data() + done;
+			const Impl *const self = this;
+			dispatch_apply(count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+				madeAt[i] = self->buildPipeline(keyAt[i], errorAt[i]);
+			});
+			for (size_t i = 0u; i < count; ++i)
+			{
+				if (made[i])
+				{
+					pipelineCache.emplace(keyAt[i], made[i]);
+				}
+				else
+				{
+					refusedPipelines.insert(keyAt[i]);
+					fprintf(stderr, "WARNING: Metal pipeline from the list refused: %s\n", errors[i].c_str());
+				}
+			}
+			done += count;
+		}
+		return static_cast<int>(todo.size() - done);
+	}
+
+	void addMissingKeys(const Common::PipelineRecipe &r, std::vector<PipelineKey> &todo) const
+	{
+		// only what this backend itself makes: Metal ends the program over a wrong format
+		const bool colorOk = r.colorFormat == MTLPixelFormatBGRA8Unorm || r.colorFormat == MTLPixelFormatRGBA8Unorm;
+		const bool depthOk = r.depthFormat == MTLPixelFormatInvalid || r.depthFormat == MTLPixelFormatDepth32Float_Stencil8;
+		if (!colorOk || !depthOk || r.sampleCount == 0u || r.sampleCount > 8u || ![device supportsTextureSampleCount:r.sampleCount] ||
+			(r.isFfp && (r.layout.stride == 0u || r.layout.stride % 4u != 0u || r.layout.stride > 1024u)))
+		{
+			return;
+		}
+		PipelineKey key;
+		key.isFfp = r.isFfp;
+		key.colorFormat = r.colorFormat;
+		key.depthFormat = r.depthFormat;
+		key.sampleCount = static_cast<uint8_t>(r.sampleCount);
+		key.alphaBlendEnable = r.alphaBlendEnable;
+		key.srcBlend = static_cast<uint8_t>(r.srcBlend);
+		key.dstBlend = static_cast<uint8_t>(r.dstBlend);
+		key.blendOp = static_cast<uint8_t>(r.blendOp);
+		key.colorWriteMask = static_cast<uint8_t>(r.colorWriteMask);
+		key.layout = r.layout;
+
+		// the same code may have been given in more than once, every one has its own handle
+		std::vector<RHI::VertexShaderHandle> vs;
+		std::vector<RHI::PixelShaderHandle> ps;
+		if (r.vertexShader == 0u)
+		{
+			vs.push_back(RHI::kInvalidVertexShader);
+		}
+		else
+		{
+			for (const auto &entry : vertexShaders)
+			{
+				if (entry.second.codeHash == r.vertexShader)
+				{
+					vs.push_back(entry.first);
+				}
+			}
+		}
+		if (r.pixelShader == 0u)
+		{
+			ps.push_back(RHI::kInvalidPixelShader);
+		}
+		else
+		{
+			for (const auto &entry : pixelShaders)
+			{
+				if (entry.second.codeHash == r.pixelShader)
+				{
+					ps.push_back(entry.first);
+				}
+			}
+		}
+		for (const RHI::VertexShaderHandle v : vs)
+		{
+			for (const RHI::PixelShaderHandle p : ps)
+			{
+				key.vertexShader = v;
+				key.pixelShader = p;
+				if (pipelineCache.find(key) == pipelineCache.end() && refusedPipelines.find(key) == refusedPipelines.end())
+				{
+					todo.push_back(key);
+				}
+			}
 		}
 	}
 
@@ -1186,7 +1508,9 @@ struct MetalBackend::Impl
 		if (ring.uniformOffset + aligned > [ring.uniformBuffer length])
 		{
 			ring.overflowUniformBuffers.push_back(ring.uniformBuffer);
-			const size_t nextCap = (std::max)(kUniformRingBytes, aligned);
+			// UA build: twice as large and kept for the next pictures. A buffer of the same size overflowed again in every picture,
+			// and a new buffer costs milliseconds: each of its pages is mapped at the first touch, in the middle of the drawing
+			const size_t nextCap = (std::max)(static_cast<size_t>([ring.uniformBuffer length]) * 2u, aligned);
 			id<MTLBuffer> nextBuf = [device newBufferWithLength:nextCap options:MTLResourceStorageModeShared];
 			if (!nextBuf)
 			{
@@ -1195,6 +1519,10 @@ struct MetalBackend::Impl
 			}
 			ring.uniformBuffer = nextBuf;
 			ring.uniformOffset = 0u;
+			if (UASpike::on())
+			{
+				fprintf(stderr, "[METAL] numbers for the shaders outgrew their buffer: now %u KB\n", static_cast<unsigned>(nextCap / 1024u));
+			}
 		}
 		outBuffer = ring.uniformBuffer;
 		outOffset = ring.uniformOffset;
@@ -1348,8 +1676,14 @@ struct MetalBackend::Impl
 			}
 		}
 
+		const bool useGamma = gammaEnabled && !forceGammaDisable && activeTarget.colorTexture == RHI::kInvalidTexture;
+		const bool sameBindings = bindings.version != 0u && bindings.version == lastBindingsVersion && useGamma == lastBindingsGamma;
 		for (uint32_t stage = 0u; stage < 4u; ++stage)
 		{
+			if (sameBindings && hasLastTextureHandle[stage] && bindings.textures[stage] == lastTextureHandles[stage])
+			{
+				continue;
+			}
 			id<MTLTexture> tex = whiteTexture;
 			if (bindings.textures[stage] != RHI::kInvalidTexture)
 			{
@@ -1363,6 +1697,12 @@ struct MetalBackend::Impl
 			{
 				[currentEncoder setFragmentTexture:tex atIndex:stage];
 				boundTextures[stage] = tex;
+			}
+			lastTextureHandles[stage] = bindings.textures[stage];
+			hasLastTextureHandle[stage] = true;
+			if (sameBindings)
+			{
+				continue;
 			}
 
 			const RHI::GfxSamplerState &sState = bindings.samplers[stage];
@@ -1394,7 +1734,6 @@ struct MetalBackend::Impl
 		}
 
 		// UA build: the curve belongs to the screen, not to pictures that are drawn first and used again
-		const bool useGamma = gammaEnabled && !forceGammaDisable && activeTarget.colorTexture == RHI::kInvalidTexture;
 		id<MTLTexture> lutTex = useGamma ? gammaTexture : whiteTexture;
 		if (lutTex != boundTextures[4])
 		{
@@ -1402,9 +1741,13 @@ struct MetalBackend::Impl
 			boundTextures[4] = lutTex;
 		}
 
-		const MetalCombinerUniformBlock combinerBlock = packMetalCombinerUniformBlock(bindings, useGamma);
-		if (!hasLastCombinerBlock ||
-			std::memcmp(&combinerBlock, &lastCombinerBlock, sizeof(combinerBlock)) != 0)
+		if (sameBindings && bindings.pixelShader == RHI::kInvalidPixelShader)
+		{
+			return;
+		}
+		const MetalCombinerUniformBlock combinerBlock = sameBindings ? lastCombinerBlock : packMetalCombinerUniformBlock(bindings, useGamma);
+		if (!sameBindings && (!hasLastCombinerBlock ||
+			std::memcmp(&combinerBlock, &lastCombinerBlock, sizeof(combinerBlock)) != 0))
 		{
 			FrameRingResources &ring = frameRings[frameIndex];
 			id<MTLBuffer> targetBuf = nil;
@@ -1413,7 +1756,7 @@ struct MetalBackend::Impl
 			{
 				std::memcpy(static_cast<uint8_t *>([targetBuf contents]) + offset,
 					&combinerBlock, sizeof(MetalCombinerUniformBlock));
-				[currentEncoder setFragmentBuffer:targetBuf offset:offset atIndex:0];
+				bindFragmentUniforms(boundCombinerUniforms, targetBuf, offset, 0u);
 				lastCombinerBlock = combinerBlock;
 				hasLastCombinerBlock = true;
 			}
@@ -1436,6 +1779,10 @@ struct MetalBackend::Impl
 					[currentEncoder setFragmentSamplerState:samp atIndex:4u + i];
 				}
 			}
+			if (sameBindings && boundPsConstants)
+			{
+				return;		// they are in place since the last call
+			}
 			MetalPsConstantsBlock psConsts;
 			for (size_t i = 0u; i < 8u; ++i)
 			{
@@ -1451,9 +1798,12 @@ struct MetalBackend::Impl
 			{
 				std::memcpy(static_cast<uint8_t *>([targetBuf contents]) + offset,
 					&psConsts, sizeof(MetalPsConstantsBlock));
-				[currentEncoder setFragmentBuffer:targetBuf offset:offset atIndex:1];
+				bindFragmentUniforms(boundPsConstants, targetBuf, offset, 1u);
 			}
 		}
+		// only now: with this number everything above is in place
+		lastBindingsVersion = hasLastCombinerBlock ? bindings.version : 0u;
+		lastBindingsGamma = useGamma;
 	}
 };
 
@@ -1501,6 +1851,12 @@ bool MetalBackend::canSubmitFrameActive()
 {
 	MetalBackend *active = g_activeMetalBackend.load(std::memory_order_acquire);
 	return active ? active->canSubmitFrame() : true;
+}
+
+int MetalBackend::warmPipelinesActive(const char *recipeFile, const char *seed, uint32_t maxMs)
+{
+	MetalBackend *active = g_activeMetalBackend.load(std::memory_order_acquire);
+	return active ? active->m_impl->warmPipelines(recipeFile, seed, maxMs) : 0;
 }
 
 bool MetalBackend::canSubmitFrame() const
@@ -1778,7 +2134,7 @@ bool MetalBackend::createDevice(const RHI::GfxSwapchainDesc &desc)
 		m_impl->metalLayer.device = m_impl->device;
 		m_impl->metalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
 		m_impl->metalLayer.framebufferOnly = NO;
-		m_impl->metalLayer.displaySyncEnabled = (desc.presentInterval != 0u) ? YES : NO;
+		m_impl->metalLayer.displaySyncEnabled = (desc.presentInterval != 0u && !selfTestUnpaced()) ? YES : NO;
 		m_impl->drawablePixW = m_impl->swapchain.width;
 		m_impl->drawablePixH = m_impl->swapchain.height;
 		m_impl->drawableSizeInitialized = false;
@@ -1921,7 +2277,7 @@ void MetalBackend::destroyDevice()
 			[m_impl->lastSubmittedCommandBuffer waitUntilCompleted];
 		}
 		m_impl->lastSubmittedCommandBuffer = nil;
-		m_impl->currentDrawable = nil;
+		m_impl->backStarted = false;
 		m_impl->frameStarted = false;
 		m_impl->pendingReopenTarget = false;
 
@@ -1957,6 +2313,7 @@ void MetalBackend::destroyDevice()
 		m_impl->msaaH = 0u;
 		m_impl->msaaSamples = 0u;
 		m_impl->mainDepthTexture = nil;
+		m_impl->backTexture = nil;
 		m_impl->mainDepthW = 0u;
 		m_impl->mainDepthH = 0u;
 		m_impl->whiteTexture = nil;
@@ -2013,7 +2370,7 @@ bool MetalBackend::resetDevice(const RHI::GfxSwapchainDesc &desc)
 			[m_impl->lastSubmittedCommandBuffer waitUntilCompleted];
 		}
 		m_impl->lastSubmittedCommandBuffer = nil;
-		m_impl->currentDrawable = nil;
+		m_impl->backStarted = false;
 		m_impl->pendingReopenTarget = false;
 		m_impl->offscreenDepthCache.clear();
 		m_impl->msaaColorTexture = nil;
@@ -2027,7 +2384,7 @@ bool MetalBackend::resetDevice(const RHI::GfxSwapchainDesc &desc)
 		if (!m_impl->swapchain.height) m_impl->swapchain.height = 768u;
 		if (m_impl->metalLayer)
 		{
-			m_impl->metalLayer.displaySyncEnabled = (desc.presentInterval != 0u) ? YES : NO;
+			m_impl->metalLayer.displaySyncEnabled = (desc.presentInterval != 0u && !selfTestUnpaced()) ? YES : NO;
 		}
 		m_impl->targetWidth = m_impl->swapchain.width;
 		m_impl->targetHeight = m_impl->swapchain.height;
@@ -2069,7 +2426,7 @@ RHI::PixelShaderHandle MetalBackend::createPixelShader(const uint32_t *bytecode,
 			return RHI::kInvalidPixelShader;
 		}
 		const RHI::PixelShaderHandle handle = m_impl->nextPixelShaderHandle++;
-		m_impl->pixelShaders.emplace(handle, MTLCustomPixelShader{ lib, fn });
+		m_impl->pixelShaders.emplace(handle, MTLCustomPixelShader{ lib, fn, Common::hashShaderCode(bytecode, dwordCount) });
 		return handle;
 	}
 }
@@ -2133,7 +2490,8 @@ RHI::VertexShaderHandle MetalBackend::createVertexShader(
 			return RHI::kInvalidVertexShader;
 		}
 		const RHI::VertexShaderHandle handle = m_impl->nextVertexShaderHandle++;
-		m_impl->vertexShaders.emplace(handle, MTLCustomVertexShader{ lib, fn, std::move(inputs) });
+		m_impl->vertexShaders.emplace(handle, MTLCustomVertexShader{ lib, fn, std::move(inputs),
+			Common::hashShaderCode(function, funcDwordCount, Common::hashShaderCode(declaration, declDwordCount)) });
 		return handle;
 	}
 }
@@ -2252,6 +2610,7 @@ void MetalBackend::destroyTexture(RHI::TextureHandle handle)
 				m_impl->boundTextures[i] = nil;
 			}
 		}
+		m_impl->hasLastTextureHandle.fill(false);
 		m_impl->textures.erase(it);
 	}
 }
@@ -2309,11 +2668,11 @@ bool MetalBackend::copyTexture(
 		{
 			m_impl->endActiveEncoder();
 			m_impl->pendingReopenTarget = false;
-			if (!m_impl->currentDrawable || !m_impl->currentDrawable.texture)
+			if (!m_impl->backStarted || !m_impl->backTexture)
 			{
 				return false;
 			}
-			srcTex = m_impl->currentDrawable.texture;
+			srcTex = m_impl->backTexture;
 			srcMip = 0u;
 			srcW = static_cast<uint32_t>(srcTex.width);
 			srcH = static_cast<uint32_t>(srcTex.height);
@@ -2493,11 +2852,11 @@ bool MetalBackend::readbackTexture(
 		uint32_t texH = 0u;
 		if (src == RHI::kInvalidTexture)
 		{
-			if (!m_impl->currentDrawable || !m_impl->currentDrawable.texture)
+			if (!m_impl->backStarted || !m_impl->backTexture)
 			{
 				return false;
 			}
-			srcTex = m_impl->currentDrawable.texture;
+			srcTex = m_impl->backTexture;
 			srcMip = 0u;
 			texW = static_cast<uint32_t>(srcTex.width);
 			texH = static_cast<uint32_t>(srcTex.height);
@@ -2584,7 +2943,7 @@ bool MetalBackend::readbackTexture(
 			[m_impl->currentCommandBuffer waitUntilCompleted];
 			m_impl->lastSubmittedCommandBuffer = nil;
 			m_impl->currentCommandBuffer = nil;
-			m_impl->currentDrawable = nil;
+			m_impl->backStarted = false;
 			m_impl->frameStarted = false;
 			m_impl->frameIndex = (m_impl->frameIndex + 1u) % kFramesInFlight;
 			++m_impl->currentFrameId;
@@ -3014,9 +3373,28 @@ bool MetalBackend::beginPass(
 		bool acquiredSemThisCall = false;
 		if (!m_impl->frameStarted)
 		{
-			dispatch_semaphore_wait(m_impl->inFlightSemaphore, DISPATCH_TIME_FOREVER);
+			{
+				static UASpike::Tally s_wait;
+				UASpike spike("waiting for the graphics card", 8.0, &s_wait);
+				dispatch_semaphore_wait(m_impl->inFlightSemaphore, DISPATCH_TIME_FOREVER);
+			}
 			acquiredSemThisCall = true;
 			FrameRingResources &ring = m_impl->frameRings[m_impl->frameIndex];
+			if (UASpike::on())
+			{
+				// self-test: what a picture sends to the graphics card
+				static size_t s_most = 0u, s_mostVertices = 0u;
+				static uint64_t s_said = 0u;
+				s_most = (std::max)(s_most, ring.uniformOffset);
+				s_mostVertices = (std::max)(s_mostVertices, ring.canonicalOffset);
+				if (m_impl->currentFrameId >= s_said + 300u)
+				{
+					fprintf(stderr, "[METAL] a picture used up to %u KB of numbers and %u KB of passing vertices\n",
+						static_cast<unsigned>(s_most / 1024u), static_cast<unsigned>(s_mostVertices / 1024u));
+					s_said = m_impl->currentFrameId;
+					s_most = s_mostVertices = 0u;
+				}
+			}
 			ring.uniformOffset = 0u;
 			ring.canonicalOffset = 0u;
 			ring.overflowUniformBuffers.clear();
@@ -3089,11 +3467,10 @@ bool MetalBackend::beginPass(
 				}
 				else
 				{
-					if (!m_impl->currentDrawable)
+					if (!m_impl->backStarted)
 					{
 						m_impl->refreshDrawableSize();
-						m_impl->currentDrawable = [m_impl->metalLayer nextDrawable];
-						if (!m_impl->currentDrawable)
+						if (!m_impl->ensureBackTexture(m_impl->drawablePixW, m_impl->drawablePixH))
 						{
 							if (acquiredSemThisCall)
 							{
@@ -3103,8 +3480,9 @@ bool MetalBackend::beginPass(
 							}
 							return false;
 						}
+						m_impl->backStarted = true;
 					}
-					id<MTLTexture> drawableTex = m_impl->currentDrawable.texture;
+					id<MTLTexture> drawableTex = m_impl->backTexture;
 					const uint32_t pixW = static_cast<uint32_t>(drawableTex.width);
 					const uint32_t pixH = static_cast<uint32_t>(drawableTex.height);
 					m_impl->drawablePixW = pixW;
@@ -3499,16 +3877,15 @@ bool MetalBackend::drawGpuBuffers(const RHI::GfxGpuDrawDesc &draw)
 
 	if (usingCustomVs)
 	{
+		const float *const port = draw.vertexUniforms.viewport;
+		const std::array<float, 7> rest = { port[0], port[1], port[2], port[3], static_cast<float>(draw.vertexUniforms.fogEnable), pixW, pixH };
+		if (draw.vertexShaderConstantsVersion == 0u || draw.vertexShaderConstantsVersion != m_impl->lastVsConstantsVersion || rest != m_impl->lastVsRest)
+		{
 		MetalVsCustomConstantsBlock vsCustom;
 		if (draw.vertexShaderConstants)
 		{
-			for (size_t i = 0u; i < 96u; ++i)
-			{
-				for (size_t c = 0u; c < 4u; ++c)
-				{
-					vsCustom.constants[i][c] = (*draw.vertexShaderConstants)[i][c];
-				}
-			}
+			static_assert(sizeof(*draw.vertexShaderConstants) == sizeof(vsCustom.constants));
+			std::memcpy(vsCustom.constants, draw.vertexShaderConstants->data(), sizeof(vsCustom.constants));
 		}
 		std::memcpy(vsCustom.viewport, draw.vertexUniforms.viewport, sizeof(vsCustom.viewport));
 		vsCustom.flags[0] = draw.vertexUniforms.fogEnable;
@@ -3522,8 +3899,11 @@ bool MetalBackend::drawGpuBuffers(const RHI::GfxGpuDrawDesc &draw)
 		{
 			std::memcpy(static_cast<uint8_t *>([targetBuf contents]) + uboOffset,
 				&vsCustom, sizeof(MetalVsCustomConstantsBlock));
-			[m_impl->currentEncoder setVertexBuffer:targetBuf offset:uboOffset atIndex:2];
+			m_impl->bindVertexUniforms(targetBuf, uboOffset);
 			m_impl->hasLastVertexBlock = false;
+			m_impl->lastVsConstantsVersion = draw.vertexShaderConstantsVersion;
+			m_impl->lastVsRest = rest;
+		}
 		}
 	}
 	else
@@ -3537,22 +3917,19 @@ bool MetalBackend::drawGpuBuffers(const RHI::GfxGpuDrawDesc &draw)
 			pixH == m_impl->lastVertexPixH);
 		if (!versionSkip)
 		{
-			const MetalVertexUniformBlock vsBlock = packMetalVertexUniformBlock(draw.vertexUniforms, fvfFlags, pixW, pixH);
-			if (!m_impl->hasLastVertexBlock || std::memcmp(&vsBlock, &m_impl->lastVertexBlock, sizeof(vsBlock)) != 0)
+			FrameRingResources &ring = m_impl->frameRings[m_impl->frameIndex];
+			id<MTLBuffer> targetBuf = nil;
+			size_t uboOffset = 0u;
+			if (!m_impl->ensureUniformCapacity(ring, sizeof(MetalVertexUniformBlock), targetBuf, uboOffset))
 			{
-				FrameRingResources &ring = m_impl->frameRings[m_impl->frameIndex];
-				id<MTLBuffer> targetBuf = nil;
-				size_t uboOffset = 0u;
-				if (!m_impl->ensureUniformCapacity(ring, sizeof(MetalVertexUniformBlock), targetBuf, uboOffset))
-				{
-					return false;
-				}
-				std::memcpy(static_cast<uint8_t *>([targetBuf contents]) + uboOffset,
-					&vsBlock, sizeof(MetalVertexUniformBlock));
-				[m_impl->currentEncoder setVertexBuffer:targetBuf offset:uboOffset atIndex:2];
-				m_impl->lastVertexBlock = vsBlock;
-				m_impl->hasLastVertexBlock = true;
+				return false;
 			}
+			writeMetalVertexUniformBlock(
+				*reinterpret_cast<MetalVertexUniformBlock *>(static_cast<uint8_t *>([targetBuf contents]) + uboOffset),
+				draw.vertexUniforms, fvfFlags, pixW, pixH);
+			m_impl->bindVertexUniforms(targetBuf, uboOffset);
+			m_impl->hasLastVertexBlock = true;
+			m_impl->lastVsConstantsVersion = 0u;
 			m_impl->lastVertexUniformVersion = draw.vertexUniforms.version;
 			m_impl->lastVertexFvfFlags = fvfFlags;
 			m_impl->lastVertexPixW = pixW;
@@ -3616,9 +3993,73 @@ bool MetalBackend::present()
 		m_impl->pendingReopenTarget = false;
 		if (m_impl->currentCommandBuffer)
 		{
-			if (m_impl->currentDrawable)
+			if (UASpike::on())
 			{
-				[m_impl->currentCommandBuffer presentDrawable:m_impl->currentDrawable];
+				// self-test: how long the graphics card works on a picture
+				static std::atomic<uint32_t> s_times{ 0u }, s_sum{ 0u }, s_worst{ 0u };		// microseconds
+				static UASpike::Clock::time_point s_since = UASpike::Clock::now();
+				[m_impl->currentCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
+					const uint32_t us = static_cast<uint32_t>((std::max)(0.0, (done.GPUEndTime - done.GPUStartTime) * 1.0e6));
+					s_sum += us;
+					++s_times;
+					uint32_t worst = s_worst.load();
+					while (us > worst && !s_worst.compare_exchange_weak(worst, us))
+					{
+					}
+				}];
+				if (std::chrono::duration<double>(UASpike::Clock::now() - s_since).count() > 5.0)
+				{
+					s_since = UASpike::Clock::now();
+					const uint32_t times = s_times.exchange(0u), sum = s_sum.exchange(0u), worst = s_worst.exchange(0u);
+					if (times)
+					{
+						fprintf(stderr, "[COST] the graphics card works: %u times, %.2f ms on average, worst %.1f ms\n", times, sum / 1000.0 / times, worst / 1000.0);
+					}
+				}
+			}
+
+			// The card starts on the picture now. The copy to the window goes after it on its own,
+			// because the window may let us wait for a free picture.
+			id<MTLCommandBuffer> toWindow = m_impl->backStarted ? [m_impl->commandQueue commandBuffer] : nil;
+			if (toWindow)
+			{
+				[m_impl->currentCommandBuffer commit];
+				m_impl->currentCommandBuffer = toWindow;
+				id<CAMetalDrawable> drawable = nil;
+				{
+					static UASpike::Tally s_wait;
+					UASpike spike("waiting for the screen", 8.0, &s_wait);
+					// UA build: nobody sees a covered window, and macOS lets a game that asks for its picture wait a whole second
+					NSWindow *shown = m_impl->metalView ? ((__bridge NSView *)m_impl->metalView).window : nil;
+					const bool seen = !shown || (shown.occlusionState & NSWindowOcclusionStateVisible) != 0;
+					const auto asked = UASpike::Clock::now();
+					if (seen || selfTestUnpaced())
+					{
+						drawable = [m_impl->metalLayer nextDrawable];
+					}
+					const double waited = std::chrono::duration<double, std::milli>(UASpike::Clock::now() - asked).count();
+					if (waited > 200.0)
+					{
+						fprintf(stderr, "[SCREEN] waited %.0f ms for a picture of the window at %.0f s, seen %d, now %d, in front %d, got one %d\n", waited,
+							CACurrentMediaTime(), seen ? 1 : 0, shown && (shown.occlusionState & NSWindowOcclusionStateVisible) ? 1 : 0, NSApp.isActive ? 1 : 0, drawable ? 1 : 0);
+					}
+				}
+				id<MTLBlitCommandEncoder> blit = drawable ? [toWindow blitCommandEncoder] : nil;
+				if (blit)
+				{
+					id<MTLTexture> window = drawable.texture;
+					[blit copyFromTexture:m_impl->backTexture
+						sourceSlice:0
+						sourceLevel:0
+						sourceOrigin:MTLOriginMake(0, 0, 0)
+						sourceSize:MTLSizeMake((std::min)(m_impl->backTexture.width, window.width), (std::min)(m_impl->backTexture.height, window.height), 1)
+						toTexture:window
+						destinationSlice:0
+						destinationLevel:0
+						destinationOrigin:MTLOriginMake(0, 0, 0)];
+					[blit endEncoding];
+					[toWindow presentDrawable:drawable];
+				}
 			}
 			std::shared_ptr<std::atomic<uint64_t>> completedPtr = m_impl->completedFrameId;
 			const uint64_t submittedFrame = m_impl->currentFrameId;
@@ -3641,7 +4082,7 @@ bool MetalBackend::present()
 			[m_impl->currentCommandBuffer commit];
 			m_impl->lastSubmittedCommandBuffer = m_impl->currentCommandBuffer;
 			m_impl->currentCommandBuffer = nil;
-			m_impl->currentDrawable = nil;
+			m_impl->backStarted = false;
 			m_impl->frameStarted = false;
 			m_impl->frameIndex = (m_impl->frameIndex + 1u) % kFramesInFlight;
 			++m_impl->currentFrameId;

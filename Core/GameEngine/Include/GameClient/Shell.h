@@ -142,6 +142,10 @@ public:
 	WindowLayout *findScreenByFilename( AsciiString filename );		///< find screen
 	Bool isShellActive() { return m_isShellActive; }  ///<	Returns true if the shell is active
 
+	Bool uaIsChanging() const { return m_pendingPush || m_pendingPop || m_uaSettling > 0; }	///< UA build: one screen goes, the next one is not ready to be seen
+	Bool uaEscape();																	///< UA build: the screen on top goes back one step, as by the key Escape
+	Bool uaPressBack();																///< UA build: "Back" of the screens without a key handler
+
 	void registerWithAnimateManager( GameWindow *win, AnimTypes animType, Bool needsToFinish, UnsignedInt delayMS = 0);
 	Bool isAnimFinished();
 	void reverseAnimatewindow();
@@ -183,6 +187,7 @@ protected:
 	Bool m_pendingPush;																			///< TRUE when a push is pending
 	Bool m_pendingPop;																			///< TRUE when a pop is pending
 	AsciiString m_pendingPushName;													///< layout name to be pushed
+	Int m_uaSettling;																				///< UA build: updates until the screen that has just come stands in full
 	Bool m_isShellActive;																		///< TRUE when the shell is active
 	Bool m_shellMapOn;																			///< TRUE when the shell map is on
 	AnimateWindowManager *m_animateWindowManager;						///< The animate Window Manager

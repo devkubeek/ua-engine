@@ -112,6 +112,8 @@ void AISkirmishPlayer::processBaseBuilding()
 		BuildListInfo	*powerInfo = nullptr;
 		Bool isUnderPowered = !m_player->getEnergy()->hasSufficientPower();
 		Bool powerUnderConstruction = false;
+		// UA build, Rubizh map: the Ukrainian bots build the next power plant shortly before they need it, and not all of them at once
+		const Bool wantsPower = UAOtaman::wantsPower(*this);
 		for( BuildListInfo *info = m_player->getBuildList(); info; info = info->getNext() )
 		{
 			AsciiString name = info->getTemplateName();
@@ -208,6 +210,9 @@ void AISkirmishPlayer::processBaseBuilding()
 			if (TheScriptEngine->getCounter("RzA6Clock") != nullptr && (!m_player->canBuildMoreOfType(curPlan) || !UAOtaman::roomFor(*this, curPlan))) {
 				continue;
 			}
+			if (TheScriptEngine->getCounter("RzA6Clock") != nullptr && name == "UkrainePowerPlant" && !wantsPower) {
+				continue;
+			}
 			if (info->isPriorityBuild()) {
 				// Always take priority build, unless we already have priority build.
 				if (!isPriority) {
@@ -218,7 +223,7 @@ void AISkirmishPlayer::processBaseBuilding()
 			}
 			if (curPlan->isKindOf(KINDOF_FS_POWER)) {
 				if (powerPlan==nullptr && !curPlan->isKindOf(KINDOF_CASH_GENERATOR)) {
-					if (isUnderPowered || info->isAutomaticBuild()) {
+					if (isUnderPowered || wantsPower || info->isAutomaticBuild()) {
 						powerPlan = curPlan;
 						powerInfo = info;
 					}
@@ -262,7 +267,7 @@ void AISkirmishPlayer::processBaseBuilding()
 		if (bldgPlan && bldgInfo) {
 #ifdef USE_DOZER
 			// dozer-construct the building
-			bldg = buildStructureWithDozer(bldgPlan, bldgInfo);
+			bldg = buildStructureWithDozer(bldgPlan, bldgInfo, TRUE);
 			// store the object with the build order
 			if (bldg)
 			{

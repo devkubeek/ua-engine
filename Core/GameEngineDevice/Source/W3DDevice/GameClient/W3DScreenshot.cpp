@@ -20,6 +20,7 @@
 #include "Common/GlobalData.h"
 #include "GameClient/GameText.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/UAMoment.h"
 #include "GameClient/UASelfTest.h"
 #include "WW3D2/dx8wrapper.h"
 #include "WW3D2/surfaceclass.h"
@@ -33,6 +34,9 @@
 #endif
 
 Int UASelfTest_shot = 0;
+Int UASelfTest_series = 0;
+Int UASelfTest_every = 5;
+Bool UASelfTest_empty = FALSE;
 
 struct ScreenshotThreadData
 {
@@ -55,7 +59,37 @@ struct ScreenshotThreadData
 	char leafname[_MAX_FNAME];
 	int quality;
 	ScreenshotFormat format;
+	char photo[_MAX_PATH] = "";		// UA build: a small picture with its own path, nothing is told about it
+	unsigned int photoWidth = 0;
+	unsigned int photoHeight = 0;
 };
+
+// UA build: the middle of the picture in the shape of the photo, each of its points the mean of what it covers
+static bool writePhoto(const ScreenshotThreadData* data, const unsigned char* image)
+{
+	const unsigned int w = data->photoWidth, h = data->photoHeight;
+	const float step = min((float)data->width / w, (float)data->height / h);
+	const float left = (data->width - step * w) * 0.5f, top = (data->height - step * h) * 0.5f;
+	unsigned char* small_ = new unsigned char[3 * w * h];
+	for (unsigned int y = 0; y < h; ++y)
+	{
+		const unsigned int y0 = min(data->height - 1, (unsigned int)(top + y * step)), y1 = min(data->height, max(y0 + 1, (unsigned int)(top + (y + 1) * step)));
+		for (unsigned int x = 0; x < w; ++x)
+		{
+			const unsigned int x0 = min(data->width - 1, (unsigned int)(left + x * step)), x1 = min(data->width, max(x0 + 1, (unsigned int)(left + (x + 1) * step)));
+			unsigned int sum[3] = { 0, 0, 0 };
+			for (unsigned int v = y0; v < y1; ++v)
+				for (unsigned int u = x0; u < x1; ++u)
+					for (int c = 0; c < 3; ++c)
+						sum[c] += image[3 * (u + v * data->width) + c];
+			for (int c = 0; c < 3; ++c)
+				small_[3 * (x + y * w) + c] = (unsigned char)(sum[c] / ((y1 - y0) * (x1 - x0)));
+		}
+	}
+	const bool good = stbi_write_jpg(data->photo, w, h, 3, small_, data->quality) != 0;
+	delete[] small_;
+	return good;
+}
 
 // TheInGameUI is not thread safe, so the screenshot threads cannot show the success message
 // themselves. Each thread pushes the written filename onto this queue and the main thread
@@ -82,12 +116,15 @@ static void screenshotThreadFunc(ScreenshotThreadData* data)
 	char pathname[_MAX_PATH];
 	strlcpy(pathname, data->userDataDirectory, ARRAY_SIZE(pathname));
 	strlcat(pathname, "Screenshots\\", ARRAY_SIZE(pathname));
+	if (data->photo[0] == 0)
+	{
 #ifdef _WIN32
-	CreateDirectory(pathname, nullptr);
+		CreateDirectory(pathname, nullptr);
 #else
-	std::error_code ec;
-	std::filesystem::create_directory(pathname, ec);
+		std::error_code ec;
+		std::filesystem::create_directory(pathname, ec);
 #endif
+	}
 	strlcat(pathname, data->leafname, ARRAY_SIZE(pathname));
 
 	const unsigned int width = data->width;
@@ -131,6 +168,22 @@ static void screenshotThreadFunc(ScreenshotThreadData* data)
 		}
 	}
 
+	if (data->photo[0] != 0)
+	{
+		const bool good = writePhoto(data, image);
+		if (!good)
+		{
+			DEBUG_LOG(("Failed to write photo %s", data->photo));
+		}
+		delete[] image;
+		delete data;
+#ifdef _WIN32
+		return good;
+#else
+		return;
+#endif
+	}
+
 	int success = 0;
 	switch (data->format)
 	{
@@ -168,14 +221,27 @@ void W3D_UpdateScreenshotMessages()
 	{
 		UnicodeString ufileName;
 		ufileName.translate(message->leafname);
-		TheInGameUI->message(TheGameText->fetch("GUI:ScreenCapture"), ufileName.str());
+		if (!UASelfTest_on())		// its pictures come one after another, the note would lie on the next
+			TheInGameUI->message(TheGameText->fetch("GUI:ScreenCapture"), ufileName.str());
 		ScreenshotWrittenMessage* next = message->next;
 		delete message;
 		message = next;
 	}
 }
 
+static Bool takePicture(ScreenshotFormat format, Int jpegQuality, const char* photo, Int photoWidth, Int photoHeight);
+
 void W3D_TakeCompressedScreenshot(ScreenshotFormat format, Int jpegQuality)
+{
+	takePicture(format, jpegQuality, nullptr, 0, 0);
+}
+
+Bool W3D_SavePhoto(const char* path, Int width, Int height)
+{
+	return takePicture(SCREENSHOT_JPEG, 88, path, width, height);
+}
+
+static Bool takePicture(ScreenshotFormat format, Int jpegQuality, const char* photo, Int photoWidth, Int photoHeight)
 {
 	static constexpr const char* const ScreenshotFormatExtensions[] = { "jpg", "png" };
 	static_assert(ARRAY_SIZE(ScreenshotFormatExtensions) == SCREENSHOT_FORMAT_COUNT, "Incorrect array size");
@@ -207,7 +273,7 @@ void W3D_TakeCompressedScreenshot(ScreenshotFormat format, Int jpegQuality)
 	{
 		DEBUG_LOG(("Screenshot does not support back buffer format %d", (int)surfaceDesc.Format));
 		surface->Release_Ref();
-		return;
+		return FALSE;
 	}
 
 	SurfaceClass* surfaceCopy = NEW_REF(SurfaceClass, (surfaceDesc.Width, surfaceDesc.Height, surfaceDesc.Format));
@@ -226,7 +292,34 @@ void W3D_TakeCompressedScreenshot(ScreenshotFormat format, Int jpegQuality)
 	if (lrect.pBits == nullptr)
 	{
 		surfaceCopy->Release_Ref();
-		return;
+		return FALSE;
+	}
+
+	if (photo != nullptr)
+	{
+		UAPhotoLight light;
+		for (UnsignedInt y = 0; y < surfaceDesc.Height; y += 24)
+		{
+			const unsigned char* row = static_cast<const unsigned char*>(lrect.pBits) + y * lrect.Pitch;
+			for (UnsignedInt x = 0; x < surfaceDesc.Width; x += 24)
+			{
+				if (is32Bit)
+				{
+					light.add(row[x * 4 + 2], row[x * 4 + 1], row[x * 4]);
+				}
+				else
+				{
+					const Int c = row[x * 2] | (row[x * 2 + 1] << 8);
+					light.add((c >> 11) << 3, ((c >> 5) & 63) << 2, (c & 31) << 3);
+				}
+			}
+		}
+		if (!light.good())
+		{
+			surfaceCopy->Unlock();
+			surfaceCopy->Release_Ref();
+			return FALSE;
+		}
 	}
 
 	ScreenshotThreadData* threadData = new ScreenshotThreadData();
@@ -238,6 +331,13 @@ void W3D_TakeCompressedScreenshot(ScreenshotFormat format, Int jpegQuality)
 	threadData->format = format;
 	strlcpy(threadData->userDataDirectory, TheGlobalData->getPath_UserData().str(), ARRAY_SIZE(threadData->userDataDirectory));
 	strlcpy(threadData->leafname, leafname, ARRAY_SIZE(threadData->leafname));
+
+	if (photo != nullptr)
+	{
+		strlcpy(threadData->photo, photo, ARRAY_SIZE(threadData->photo));
+		threadData->photoWidth = photoWidth;
+		threadData->photoHeight = photoHeight;
+	}
 
 	// Copy the locked surface with a single memcpy, including any row padding. The pixel
 	// conversion and all file operations are done on the screenshot thread to keep the
@@ -263,4 +363,5 @@ void W3D_TakeCompressedScreenshot(ScreenshotFormat format, Int jpegQuality)
 	std::thread t(screenshotThreadFunc, threadData);
 	t.detach();
 #endif
+	return TRUE;
 }

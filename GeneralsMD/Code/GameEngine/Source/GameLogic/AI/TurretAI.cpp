@@ -42,6 +42,7 @@
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/TerrainLogic.h"
 #include "GameLogic/TurretAI.h"
+#include "GameLogic/UADrive.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/WeaponSet.h"
 
@@ -204,6 +205,9 @@ TurretAIData::TurretAIData()
 #endif
 	m_minIdleScanAngle = 0.0f;
 	m_maxIdleScanAngle = 0.0f;
+	m_patrolTurnRate = 0.0f;
+	m_minPatrolPitch = 0.0f;
+	m_maxPatrolPitch = 0.0f;
 	m_groundUnitPitch = 0.0f;
 
 	m_minIdleScanInterval.setFixedValue(9999999);
@@ -265,6 +269,9 @@ void TurretAIData::buildFieldParse(MultiIniFieldParse& p)
 		{ "MinIdleScanInterval",		INI::parseDurationUnsignedInt,				nullptr, offsetof( TurretAIData, m_minIdleScanInterval ) },
 		{ "MaxIdleScanInterval",		INI::parseDurationUnsignedInt,				nullptr, offsetof( TurretAIData, m_maxIdleScanInterval ) },
 		{ "RecenterTime",						INI::parseDurationUnsignedInt,				nullptr, offsetof( TurretAIData, m_recenterTime ) },
+		{ "PatrolTurnRate",					INI::parsePercentToReal,							nullptr, offsetof( TurretAIData, m_patrolTurnRate ) },	// UA build
+		{ "MinPatrolPitch",					INI::parseAngleReal,									nullptr, offsetof( TurretAIData, m_minPatrolPitch ) },
+		{ "MaxPatrolPitch",					INI::parseAngleReal,									nullptr, offsetof( TurretAIData, m_maxPatrolPitch ) },
 		{ "InitiallyDisabled",			INI::parseBool,												nullptr, offsetof( TurretAIData, m_initiallyDisabled ) },
 		{ "FiresWhileTurning",			INI::parseBool,												nullptr, offsetof( TurretAIData, m_firesWhileTurning ) },
 		{ nullptr, nullptr, nullptr, 0 }
@@ -612,6 +619,13 @@ void TurretAI::setTurretTargetObject( Object *victim, Bool forceAttacking )
 }
 
 //----------------------------------------------------------------------------------------------------------
+void TurretAI::uaKeepTarget( Object *victim, Bool forceAttacking )
+{
+	setTurretTargetObject( victim, forceAttacking );
+	m_targetWasSetByIdleMood = m_target == TARGET_OBJECT;	// so that aiming lets it go once it is out of range
+}
+
+//----------------------------------------------------------------------------------------------------------
 void TurretAI::setTurretTargetPosition( const Coord3D* pos )
 {
 	if (!pos ||	!isOwnersCurWeaponOnTurret())
@@ -844,6 +858,8 @@ Bool TurretAI::friend_isAnyWeaponInRangeOf(const Object* o) const
 		const Weapon* w = getOwner()->getWeaponInWeaponSlot((WeaponSlotType)i);
 		if (w == nullptr || !isWeaponSlotOnTurret((WeaponSlotType)i))
 			continue;
+		if (UADrive_useless(getOwner(), w, o))	// UA build
+			continue;
 
 		if (w->isWithinAttackRange(getOwner(), o)
 				// srj sez: not sure if we want to do this or not.
@@ -1012,7 +1028,7 @@ StateReturnType TurretAIAimTurretState::update()
 			}
 
 			nothingInRange = !turret->friend_isAnyWeaponInRangeOf(enemy);
-			if (enemy == nullptr || !ableToAttackTarget ||
+			if (enemy == nullptr || !ableToAttackTarget || UASight_hides(obj, enemy) ||	// UA build: gone into the woods
 					(!isPrimaryEnemy && nothingInRange) ||
 					enemy->getTeam() != turret->friend_getVictimInitialTeam()
 			)
@@ -1235,6 +1251,9 @@ StateReturnType TurretAIRecenterTurretState::update()
 
 
 	TurretAI* turret = getTurretAI();
+	if (turret->getPatrolTurnRate() > 0.0f)
+		return STATE_SUCCESS;	// UA build: the next leg of the patrol starts from where the turret points now
+
 	Bool angleAligned = turret->friend_turnTowardsAngle(turret->getNaturalTurretAngle(), 0.5f, 0.0f);
 	Bool pitchAligned = turret->friend_turnTowardsPitch(turret->getNaturalTurretPitch(), 0.5f);
 
@@ -1346,11 +1365,17 @@ void TurretAIIdleScanState::crc( Xfer *xfer )
 void TurretAIIdleScanState::xfer( Xfer *xfer )
 {
   // version
-  XferVersion currentVersion = 1;
+	// 2: UA build: pitch and soft start of a patrolling turret
+  XferVersion currentVersion = 2;
   XferVersion version = currentVersion;
   xfer->xferVersion( &version, currentVersion );
 
 	xfer->xferReal(&m_desiredAngle);
+	if (version >= 2)
+	{
+		xfer->xferReal(&m_desiredPitch);
+		xfer->xferUnsignedInt(&m_stepsDone);
+	}
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1367,6 +1392,19 @@ StateReturnType TurretAIIdleScanState::onEnter()
 	Real maxA = getTurretAI()->getMaxIdleScanAngle();
 	if (minA == 0.0f && maxA == 0.0f)
 		return STATE_SUCCESS;
+
+	// UA build: a patrolling turret sweeps to the other side of its sector, with another lift every time.
+	// The random numbers are those of the game logic, so all players see the same.
+	TurretAI* turret = getTurretAI();
+	if (turret->getPatrolTurnRate() > 0.0f)
+	{
+		m_desiredAngle = GameLogicRandomValueReal(minA, maxA);
+		if (normalizeAngle(turret->getTurretAngle() - turret->getNaturalTurretAngle()) > 0.0f)
+			m_desiredAngle = -m_desiredAngle;
+		m_desiredPitch = GameLogicRandomValueReal(turret->getMinPatrolPitch(), turret->getMaxPatrolPitch());
+		m_stepsDone = 0;
+		return STATE_CONTINUE;
+	}
 
 	m_desiredAngle = minA + GameLogicRandomValueReal(0, maxA - minA);
 	if (GameLogicRandomValue( 0, 1 ) == 0)
@@ -1386,6 +1424,33 @@ StateReturnType TurretAIIdleScanState::update()
 
   if( getMachineOwner()->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION))
     return STATE_CONTINUE;//ML so that under-construction base-defenses do not idle-scan while under construction
+
+	// UA build: slow patrol with a soft start and stop. It looks for targets on the way: aiming then takes over at the full turn rate.
+	TurretAI* turret = getTurretAI();
+	if (turret->getPatrolTurnRate() > 0.0f)
+	{
+		const Real SOFT = 0.2f;						// about 11 degrees
+		const Real SLOWEST = 0.12f;
+		const Real goal = turret->getNaturalTurretAngle() + m_desiredAngle;
+		Real ease = WWMath::Fabs(normalizeAngle(goal - turret->getTurretAngle())) / SOFT;
+		const Real start = SLOWEST + INT_TO_REAL(m_stepsDone) / LOGICFRAMES_PER_SECOND;
+		if (start < ease)
+			ease = start;
+		if (ease < SLOWEST)
+			ease = SLOWEST;
+		if (ease > 1.0f)
+			ease = 1.0f;
+		++m_stepsDone;
+
+		const Real rate = turret->getPatrolTurnRate() * ease;
+		const Bool turned = turret->friend_turnTowardsAngle(goal, rate, 0.0f);
+		const Bool lifted = turret->friend_turnTowardsPitch(m_desiredPitch, rate);
+		if (turned && lifted)
+			return STATE_SUCCESS;
+
+		turret->friend_checkForIdleMoodTarget();
+		return STATE_CONTINUE;
+	}
 
 	Bool angleAligned = getTurretAI()->friend_turnTowardsAngle(getTurretAI()->getNaturalTurretAngle() + m_desiredAngle, 0.5f, 0.0f);
 	Bool pitchAligned = getTurretAI()->friend_turnTowardsPitch(getTurretAI()->getNaturalTurretPitch(), 0.5f);

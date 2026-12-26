@@ -46,6 +46,7 @@
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/ScriptEngine.h"
+#include "GameLogic/UAMud.h"
 #include "W3DDevice/GameClient/W3DGameClient.h"
 #include "W3DDevice/GameClient/Module/W3DTruckDraw.h"
 
@@ -442,6 +443,8 @@ void W3DTruckDraw::doDrawModule(const Matrix3D* transformMtx)
 			}
 		}
 
+		if (UAMud_spins(obj))
+			speed *= 3.5f;	// UA build: the wheels spin in the mud
 		m_frontWheelRotation += rotationFactor*speed;
 		m_rearWheelRotation += rotationFactor*(speed + powerslideRotationAddition);
 		m_frontWheelRotation = WWMath::Normalize_Angle(m_frontWheelRotation);

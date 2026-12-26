@@ -43,6 +43,8 @@ public:
 	Bool isUnused(); // True if it doesn't contain a bridge.
 	Bool isDestroyed() {return m_destroyed;} // True if it has been destroyed.
 	PathfindCell *getCell(Int x, Int y);
+	/// UA build: is there a cell of this layer not farther than so many cells away?
+	Bool uaIsNear(Int x, Int y, Int by) const { return m_layerCells != nullptr && x >= m_xOrigin - by && x < m_xOrigin + m_width + by && y >= m_yOrigin - by && y < m_yOrigin + m_height + by; }
 	Int getZone() {return m_zone;}
 	void setZone(Int zone) {m_zone = zone;}
 	void applyZone(); // Propagates m_zone to all cells.

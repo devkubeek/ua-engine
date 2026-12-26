@@ -136,6 +136,18 @@ enum
 	-December 2002
 */
 
+// UA build: a change of the music, exact to the beat
+struct UAMusicStep
+{
+	AsciiString track;		///< name of the MusicTrack
+	Real grid;				///< the present track is left at a multiple of these seconds, 0 = at once
+	Real late;				///< the new one begins this much after that moment
+	Real fadeOut;			///< of the present one, from that moment on
+	Real fadeIn, from;		///< of the new one, from this share of its volume
+	Real once;				///< it ends after these seconds, 0 = it is repeated
+	Real skip;				///< seconds of its beginning that are left out
+};
+
 class AudioManager : public SubsystemInterface
 {
 	public:
@@ -246,6 +258,11 @@ class AudioManager : public SubsystemInterface
 
 		// Set and get the device Volume
 		virtual void setVolume( Real volume, AudioAffect whichToAffect );
+		virtual void applyMasterGain() {}	///< UA build: takes UASettings_masterGain() for everything that sounds
+		// UA build: music that changes on the beat (UAMusic.cpp). A backend that cannot do it says so: -1 and FALSE
+		virtual Real uaMusicTime( const AsciiString& track ) const { return -1.0f; }	///< seconds since it began; -1 = something else plays, or nothing
+		virtual Bool uaMusicTo( const UAMusicStep& step ) { return FALSE; }
+		virtual void uaMusicDuck( Real share, Real seconds ) {}	///< all music slowly to this share of its volume
 		virtual Real getVolume( AudioAffect whichToGet );
 
 		// To get a more 3-D feeling from the universe, we adjust the volume of the 3-D samples based

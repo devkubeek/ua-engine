@@ -32,6 +32,7 @@
 #include "Common/Language.h"
 #include "Common/GameEngine.h"
 #include "Common/MessageStream.h"
+#include "GameClient/UASettings.h"
 #include "GameClient/Keyboard.h"
 #include "GameClient/KeyDefs.h"
 
@@ -84,7 +85,7 @@ void Keyboard::createStreamMessages()
 		// fill out message arguments
 		if( msg )
 		{
-			msg->appendIntegerArgument( key->key );
+			msg->appendIntegerArgument( UASettings_mapKey( key->key, key->state ) );
 			msg->appendIntegerArgument( key->state );
 		}
 

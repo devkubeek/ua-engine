@@ -43,6 +43,7 @@
 #include "Common/Xfer.h"
 
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/UABaseHold.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/DeletionUpdate.h"
 #include "GameLogic/Module/UpdateModule.h"
@@ -768,6 +769,7 @@ void SpecialPowerModule::doSpecialPowerAtObject( Object *obj, UnsignedInt comman
 	//This tells the update module that we want to do our special power. The update modules
 	//will then start processing each frame.
 	initiateIntentToDoSpecialPower( obj, nullptr, nullptr, commandOptions );
+	UABaseHold_launched( getObject(), getSpecialPowerTemplate(), obj->getPosition() );
 
 	//Only trigger the special power immediately if the updatemodule doesn't start the attack.
 	//An example of a case that wouldn't trigger immediately is for a unit that needs to
@@ -796,6 +798,7 @@ void SpecialPowerModule::doSpecialPowerAtLocation( const Coord3D *loc, Real angl
 	//This tells the update module that we want to do our special power. The update modules
 	//will then start processing each frame.
 	initiateIntentToDoSpecialPower( nullptr, loc, nullptr, commandOptions );
+	UABaseHold_launched( getObject(), getSpecialPowerTemplate(), loc );
 
 #if RETAIL_COMPATIBLE_CRC
 	// TheSuperHackers @info Leave early when an update module refused the launch

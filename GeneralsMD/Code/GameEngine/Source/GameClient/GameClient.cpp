@@ -31,6 +31,10 @@
 #include <stdexcept>
 #include <cstdio>
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "GameClient/UABars.h"
+#include "GameClient/UAScenes.h"
+#include "GameClient/UAMoment.h"
+#include "GameClient/UAUnits.h"
 #include "GameClient/GameClient.h"
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
@@ -175,6 +179,20 @@ GameClient::~GameClient()
 	// delete window manager
 	delete TheWindowManager;
 	TheWindowManager = nullptr;
+
+	// the texts of the drawn screens hold textures, and a texture keeps the graphics device alive
+	uakit::release();
+	UAMoment_photoOver();
+	UABars_reset();
+	UAUnits_reset();
+	if (TheDisplayStringManager)	// the digits of the groups live longer than the display that holds their textures
+	{
+		for (Int i = 0; i < 10; ++i)
+			if (DisplayString *numeral = TheDisplayStringManager->getGroupNumeralString(i))
+				numeral->reset();
+		if (DisplayString *letter = TheDisplayStringManager->getFormationLetterString())
+			letter->reset();
+	}
 
 	// delete the font library
 	TheFontLibrary->reset();

@@ -62,6 +62,7 @@ class RenderInfoClass;
 class LightClass;
 class W3DPropDrawModuleData;
 class W3DShroudMaterialPassClass;
+class MaterialPassClass;
 class GeometryInfo;
 
 //-----------------------------------------------------------------------------
@@ -84,6 +85,8 @@ typedef struct {
 	RenderObjClass *m_robj;			///< Render object for this kind of prop.
 	AsciiString			m_robjName;	///< Name of the render obj.
 	SphereClass			m_bounds;		///< Bounding boxes for the base prop models.
+	char				m_detail;		///< UA build: 't', 'p', 'm': baked details of the map (solid, plants, flat marks), else 0
+	Bool				m_isRock;		///< UA build: rock and baked details, far bigger than one shroud cell
 } TPropType;
 
 //
@@ -120,6 +123,8 @@ public:
 	void clearAllProps();
 	/// Draws the props.  Uses camera for culling.
 	void drawProps(RenderInfoClass &rinfo);
+	/// UA build: queues the props that the sun sees, for the shadow map
+	Int drawPropsFromSun(RenderInfoClass &rinfo, Int first, Int budget);
 	/// Called when the view changes, and sort key needs to be recalculated.
 	void doFullUpdate() {m_doCull = true;};
 
@@ -131,18 +136,23 @@ protected:
 
 protected:
 	enum { MAX_PROPS=4000};
-	enum {MAX_TYPES = 512};	///< UA build: was 64, the rock of the Rubizh map alone is about a hundred models
+	enum {MAX_TYPES = 1024};	///< UA build: was 64, the rock and the baked details of the Rubizh map are about 600 models
 
 	TProp	m_props[MAX_PROPS];			///< The prop buffer.  All props are stored here.
 	Int			m_numProps;						///< Number of props in m_props.
 	Bool		m_anythingChanged;	///< Set to true if visibility or sorting changed.
 	Bool		m_initialized;		///< True if the subsystem initialized.
 	Bool		m_doCull;
+	Bool		m_shroudChanged;	///< UA build: the fog of war changed since the last picture, ask again for every prop
+	Int			m_toDraw[MAX_PROPS];	///< UA build: the props of this picture
 	TPropType m_propTypes[MAX_TYPES];	///< Info about a kind of prop.
 	Int			m_numPropTypes;						///< Number of entries in m_propTypes.
 	W3DShroudMaterialPassClass	*m_propShroudMaterialPass;	///< Custom render pass which applies shrouds to objects
+	MaterialPassClass	*m_marksShroudPass;	///< UA build: the same for flat marks of the baked details
+	MaterialPassClass	*m_marksDepthPass;	///< UA build: their depth, laid before that fog
 
 	LightClass *m_light;
 
+	void forgetShroud();		///< UA build: does what notifyShroudChanged asked for
 	void cull(CameraClass * camera);						 ///< Culls the props.
 };

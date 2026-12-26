@@ -511,6 +511,9 @@ public:
 	*/
 	static TextureClass *	Create_Render_Target (int width, int height, WW3DFormat format = WW3D_FORMAT_UNKNOWN);
 
+	// UA build: while something is drawn into a larger picture that is scaled down afterwards: its size, for cameras and flat drawing. 0 = the screen
+	static void	Set_Canvas(int width, int height) { CanvasWidth = width; CanvasHeight = height; }
+	static bool	Get_Canvas(int & width, int & height) { if (CanvasWidth > 0) { width = CanvasWidth; height = CanvasHeight; } return CanvasWidth > 0; }
 	static void					Set_Render_Target (IDirect3DSurface8 *render_target, bool use_default_depth_buffer = false);
 	static void					Set_Render_Target (IDirect3DSurface8* render_target, IDirect3DSurface8* dpeth_buffer);
 
@@ -648,6 +651,10 @@ protected:
 	static D3DMULTISAMPLE_TYPE Get_MSAA_Mode() { return MultiSampleAntiAliasing; }
 
 	static void	Set_Swap_Interval(int swap);
+	// UA build: waiting for the beat of the screen, can be set before the device is made
+	static bool	Can_Switch_VSync();
+	static void	Set_VSync(bool on);
+	static bool	Get_VSync();
 	static int	Get_Swap_Interval();
 	static void Set_Polygon_Mode(int mode);
 
@@ -681,6 +688,7 @@ protected:
 
 	static int								CurRenderDevice;
 	static int								ResolutionWidth;
+	static int									CanvasWidth, CanvasHeight;
 	static int								ResolutionHeight;
 	static int								BitDepth;
 	static int								TextureBitDepth;

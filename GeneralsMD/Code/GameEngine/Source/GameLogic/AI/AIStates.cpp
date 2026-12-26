@@ -68,6 +68,7 @@
 #include "GameLogic/Module/JetAIUpdate.h"
 #include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Module/StealthUpdate.h"
+#include "GameLogic/UADrive.h"
 
 
 static Bool cannotPossiblyAttackObject( State *thisState, void* userData );
@@ -1456,6 +1457,9 @@ StateReturnType AIIdleState::update()
 				Object* enemy = ai->getNextMoodTarget( true, true );
 				if (enemy)
 				{
+					// UA build: it has arrived and the gun is still busy with somebody: go on with him, not with the nearest
+					if (Object *busyWith = UADrive_target(ai))
+						enemy = busyWith;
 	 				ai->aiAttackObject(enemy, NO_MAX_SHOTS_LIMIT, CMD_FROM_AI);
 					// weird but true. return state_continue, because if we're here, we're actually an attack state
 					// since we just changed the state, it doesn't really matter what we return here.
@@ -5299,7 +5303,8 @@ StateReturnType AIAttackFireWeaponState::update()
 		//to transfer attackers (AIUpdateInterface::transferAttack), it is unable to modify our current victim in our attack state
 		//machine. When we move immediately to the aim state in the same frame as the transfer (after this call in fact), the victim
 		//was still pointing to the building and not the hole we transferred to. This code fixes that.
-		if( victim != obj->getAI()->getCurrentVictim() )
+		// UA build: but a driving machine has no victim of its own, only its gun has: that one stays, see UADrive.h
+		if( victim != obj->getAI()->getCurrentVictim() && !UADrive_keeps( obj->getAI(), victim ) )
 		{
 			getMachine()->setGoalObject( obj->getAI()->getCurrentVictim() );
 		}
@@ -5654,6 +5659,13 @@ StateReturnType AIAttackState::update()
 		{
 			source->getAI()->notifyVictimIsDead();
 			return STATE_SUCCESS;	// my, that was easy
+		}
+
+		// UA build: he has gone into the woods and nobody of our side sees him there
+		if (UASight_hides(source, victim))
+		{
+			source->getAI()->setCurrentVictim(nullptr);
+			return STATE_FAILURE;
 		}
 
 		if (victim)

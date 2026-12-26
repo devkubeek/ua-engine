@@ -55,6 +55,7 @@
 #include "GameLogic/ExperienceTracker.h"
 #include "GameLogic/GameLogic.h"		// for logic frame count
 #include "GameLogic/Object.h"
+#include "GameLogic/UAGate.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
@@ -67,6 +68,9 @@
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/Weapon.h"
 
+#include "GameClient/UABars.h"
+#include "GameClient/UAUnits.h"
+#include "GameClient/UAHud.h"
 #include "GameClient/Anim2D.h"
 #include "GameClient/ControlBar.h"
 #include "GameClient/Display.h"
@@ -81,6 +85,7 @@
 #include "GameClient/LanguageFilter.h"
 #include "GameClient/Shadow.h"
 #include "GameClient/GameText.h"
+#include "GameClient/UAWeather.h"
 
 #include "WW3D2/ww3d.h"
 
@@ -419,6 +424,8 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 
 	m_locoInfo = nullptr;
 	m_physicsXform = nullptr;
+	m_uaFrame = 0xfffffff0u;
+	m_uaShift.zero();
 
 	// sanity
 	if( TheGameClient == nullptr || thingTemplate == nullptr )
@@ -1384,6 +1391,31 @@ void Drawable::flashAsSelected( const RGBColor *color ) ///< drawable takes care
 
 		}
 	}
+}
+
+//-------------------------------------------------------------------------------------------------
+void Drawable::uaGlide( Matrix3D *mtx )
+{
+	m_uaShift.zero();
+	const Object *obj = getObject();
+	if (!UAWeather_active() || !obj || obj->isKindOf(KINDOF_PROJECTILE) || !(obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_INFANTRY)))
+		return;
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (frame != m_uaFrame)
+	{
+		m_uaFrom = frame == m_uaFrame + 1 ? m_uaTo : *mtx;		// it was not drawn a step ago: nothing to come from
+		m_uaFrame = frame;
+	}
+	m_uaTo = *mtx;
+	if (m_uaFrom == m_uaTo)
+		return;
+	const Vector3 a = m_uaFrom.Get_Translation(), b = m_uaTo.Get_Translation();
+	// put somewhere else, or so fast that its smoke would not find it
+	if ((b - a).Length2() > 8.0f * 8.0f)
+		return;
+	Matrix3D::Lerp(m_uaFrom, m_uaTo, TheFramePacer->getLogicFramePhase(), *mtx);
+	const Vector3 at = mtx->Get_Translation();
+	m_uaShift.set(at.X - b.X, at.Y - b.Y, at.Z - b.Z);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2654,6 +2686,7 @@ void Drawable::draw()
 
 	// call the database defined draw action method
 	Matrix3D transformMtx = *getTransformMatrix();
+	uaGlide(&transformMtx);
 	if (!isInstanceIdentity())
 	{
 #ifdef ALLOW_TEMPORARIES
@@ -2693,6 +2726,8 @@ static Bool computeHealthRegion( const Drawable *draw, IRegion2D& region )
 
 	Coord3D p;
 	obj->getHealthBoxPosition(p);
+	const Coord3D &shift = draw->uaShift();
+	p.x += shift.x; p.y += shift.y; p.z += shift.z;
 	ICoord2D screenCenter;
 	if( !TheTacticalView->worldToScreen( &p, &screenCenter ) )
 		return FALSE;
@@ -3129,7 +3164,7 @@ void Drawable::drawUIText()
 
 	Color color = TheDrawGroupInfo->m_usePlayerColor ? owner->getPlayerColor() : TheDrawGroupInfo->m_colorForText;
 
-	if (groupNum > NO_HOTKEY_SQUAD && groupNum < NUM_HOTKEY_SQUADS )
+	if (groupNum > NO_HOTKEY_SQUAD && groupNum < NUM_HOTKEY_SQUADS && !UAHud_fixedCamera())	// UA build: there the plate of the group has it
 	{
 		Int xPos = healthBarRegion->lo.x;
 		Int yPos = healthBarRegion->lo.y;
@@ -3895,8 +3930,8 @@ static void uaDrawLabels(const Drawable *draw, const IRegion2D *region)
 		}
 	}
 
-	// the one selected thing: what it is
-	if (draw->isSelected() && TheInGameUI->getSelectCount() == 1)
+	// the one selected thing: what it is. A machine of a unit has the plate of the unit there, and its name in the bar
+	if (draw->isSelected() && TheInGameUI->getSelectCount() == 1 && UAUnits_numberOf(obj->getID()) <= 0)
 	{
 		const UnicodeString &name = obj->getTemplate()->getDisplayName();
 		static DisplayString *s_name = nullptr;
@@ -3911,6 +3946,8 @@ static void uaDrawLabels(const Drawable *draw, const IRegion2D *region)
 void Drawable::drawHealthBar(const IRegion2D* healthBarRegion)
 {
 	if (!healthBarRegion)
+		return;
+	if (UABars_add(this, healthBarRegion))	// UA build: on the Rubizh map
 		return;
 
 	//
@@ -4026,6 +4063,11 @@ void Drawable::drawHealthBar(const IRegion2D* healthBarRegion)
 		TheDisplay->drawFillRect( healthBarRegion->lo.x + 1, healthBarRegion->lo.y + 1,
 															(healthBoxWidth - 2) * healthRatio, healthBoxHeight - 2,
 															color );
+
+		// UA build: a gate tower pays for each quarter of its health
+		if (UAGate_isTower(obj))
+			for (Int i = 1; i < 4; ++i)
+				TheDisplay->drawFillRect( healthBarRegion->lo.x + healthBoxWidth * i / 4 - 1, healthBarRegion->lo.y - 1, 2, healthBoxHeight + 2, GameMakeColor(10, 12, 8, 255) );
 	}
 
 }

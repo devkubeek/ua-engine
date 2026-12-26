@@ -36,6 +36,8 @@
 #include "Common/GameAudio.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
+#include "GameLogic/Locomotor.h"
+#include "GameLogic/UAMud.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/PhysicsUpdate.h"
@@ -367,7 +369,7 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 	{
 		PhysicsTurningType turn=physics->getTurning();
 		Real offset_u;
-		Real treadScrollSpeed=getW3DTankDrawModuleData()->m_treadAnimationRate;
+		Real treadScrollSpeed=getW3DTankDrawModuleData()->m_treadAnimationRate * (UAMud_spins(obj) ? 1.7f : 1.0f);
 		TreadObjectInfo *pTread=m_treads;
 		Real maxSpeed=obj->getAIUpdateInterface()->getCurLocomotorSpeed();
 
@@ -396,6 +398,8 @@ void W3DTankDraw::doDrawModule(const Matrix3D* transformMtx)
 			//we stop scrolling when tank slows down to reduce the appearance of sliding
 			//tread scrolling speed was not directly tied into tank velocity because it looked odd
 			//under certain situations when tank moved sideways.
+			if (obj->getAIUpdateInterface()->getCurLocomotor() && obj->getAIUpdateInterface()->getCurLocomotor()->uaBacksOff())
+				treadScrollSpeed = -treadScrollSpeed;	// UA build: it drives backwards
 			for (Int i=0; i<m_treadCount; i++)
 			{
 				offset_u = pTread->m_materialSettings.customUVOffset.X - treadScrollSpeed;

@@ -861,6 +861,12 @@ void Locomotor::startMove()
 //-------------------------------------------------------------------------------------------------
 Real Locomotor::getMaxSpeedForCondition(BodyDamageType condition) const
 {
+	return uaMaxSpeed(condition, m_uaGrip);
+}
+
+//-------------------------------------------------------------------------------------------------
+Real Locomotor::uaMaxSpeed(BodyDamageType condition, Real grip) const
+{
 	Real speed;
 
 	if( IS_CONDITION_BETTER( condition, TheGlobalData->m_movementPenaltyDamageState ) )
@@ -872,7 +878,7 @@ Real Locomotor::getMaxSpeedForCondition(BodyDamageType condition) const
 	if (speed > maxSpeed)
 		speed = maxSpeed;
 
-	return speed * UAWeather_speed(m_template->m_appearance) * m_uaLoad;
+	return speed * UAWeather_speed(m_template->m_appearance) * m_uaLoad * grip;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1040,6 +1046,16 @@ void Locomotor::setPhysicsOptions(Object* obj)
 }
 
 //-------------------------------------------------------------------------------------------------
+/// UA build: the same place on the other side of the machine. Who turns to it has his back to the goal
+static Coord3D uaBehind( const Object *obj, const Coord3D& goal )
+{
+	Coord3D p = goal;
+	p.x = 2.0f * obj->getPosition()->x - goal.x;
+	p.y = 2.0f * obj->getPosition()->y - goal.y;
+	return p;
+}
+
+//-------------------------------------------------------------------------------------------------
 void Locomotor::locoUpdate_moveTowardsPosition(Object* obj, const Coord3D& goalPos,
 																							 Real onPathDistToGoal, Real desiredSpeed, Bool *blocked)
 {
@@ -1147,7 +1163,7 @@ void Locomotor::locoUpdate_moveTowardsPosition(Object* obj, const Coord3D& goalP
 		Real turnRate = getMaxTurnRate(obj->getBodyModule()->getDamageState());
 		if (m_template->m_wanderWidthFactor == 0.0f)
 		{
-			*blocked = (TURN_NONE != rotateObjAroundLocoPivot(obj, goalPos, turnRate));
+			*blocked = (TURN_NONE != rotateObjAroundLocoPivot(obj, getFlag(UA_BACKS_OFF) ? uaBehind(obj, goalPos) : goalPos, turnRate));
 		}
 
 		// it is very important to be sure to call this in all situations, even if not moving in 2d space.
@@ -1276,7 +1292,10 @@ void Locomotor::moveTowardsPositionTreads(Object* obj, PhysicsBehavior *physics,
 //	Real relAngle = ThePartitionManager->getRelativeAngle2D( obj, &goalPos );
 //	Real desiredAngle = angle + relAngle;
 	Real relAngle ;
-	PhysicsTurningType rotating = rotateTowardsPosition(obj, goalPos, &relAngle);
+	// UA build: backing off is the same drive with the back in front
+	const Bool backwards = getFlag(UA_BACKS_OFF);
+	setFlag(MOVING_BACKWARDS, backwards);
+	PhysicsTurningType rotating = rotateTowardsPosition(obj, backwards ? uaBehind(obj, goalPos) : goalPos, &relAngle);
 	physics->setTurning(rotating);
 
 	//
@@ -1299,6 +1318,8 @@ void Locomotor::moveTowardsPositionTreads(Object* obj, PhysicsBehavior *physics,
 //		speed = m_minTurnSpeed;
 
 	Real actualSpeed = physics->getForwardSpeed2D();
+	if (backwards)
+		actualSpeed = -actualSpeed;
 	Real slowDownTime = actualSpeed / getBraking();
 	Real slowDownDist = (actualSpeed/1.50f) * slowDownTime;
 
@@ -1356,6 +1377,9 @@ void Locomotor::moveTowardsPositionTreads(Object* obj, PhysicsBehavior *physics,
 		Real maxForceNeeded = mass * speedDelta;
 		if (WWMath::Fabs(accelForce) > WWMath::Fabs(maxForceNeeded))
 			accelForce = maxForceNeeded;
+
+		if (backwards)
+			accelForce = -accelForce;
 
 		const Coord3D *dir = obj->getUnitDirectionVector2D();
 

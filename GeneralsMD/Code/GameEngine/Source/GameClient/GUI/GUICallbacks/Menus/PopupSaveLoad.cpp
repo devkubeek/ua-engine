@@ -58,6 +58,9 @@
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/SaveLoadFeedback.h"
 #include "GameClient/Shell.h"
+#include "GameClient/UAMenu.h"
+#include "GameClient/UAScreens.h"
+#include "GameClient/UAStyle.h"
 #include "GameLogic/GameLogic.h"
 #include "GameClient/GameWindowTransitions.h"
 
@@ -180,6 +183,7 @@ void SaveLoadMenuInit( WindowLayout *layout, void *userData )
 
 	// update the availability of the menu buttons
 	updateMenuActions();
+	UAScreens_saves(layout, TRUE);
 
 }
 
@@ -243,6 +247,7 @@ void SaveLoadMenuFullScreenInit( WindowLayout *layout, void *userData )
 
 	// update the availability of the menu buttons
 	updateMenuActions();
+	UAScreens_saves(layout, FALSE);
 
 	layout->hide(FALSE);
 	justEntered = TRUE;
@@ -398,6 +403,7 @@ static void doLoadGame()
 	if( selectedGameInfo == nullptr )
 		return;
 
+	UAMenu_forget();	// UA build: after the battle the main screen is shown, not the page "Play"
 	AsciiString filename = selectedGameInfo->filename;
 	SaveCode result = SC_INVALID;
 
@@ -479,6 +485,9 @@ static void setEditDescription( GameWindow *editControl )
 		}
 
 	}
+
+	if( UAStyle_on() )	// UA build: there is one map, the time tells the saves apart
+		defaultDesc = UAScreens_saveName();
 
 	// set into edit control
 	GadgetTextEntrySetText( editControl, defaultDesc );

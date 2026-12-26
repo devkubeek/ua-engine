@@ -49,6 +49,7 @@
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "GameClient/GadgetSlider.h"
 #include "GameClient/GameWindowGlobal.h"
+#include "GameClient/UAStyle.h"
 #include "GameClient/GameWindowManager.h"
 #include "W3DDevice/GameClient/W3DGadget.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -106,7 +107,7 @@ void W3DGadgetVerticalSliderDraw( GameWindow *window,
 	}
 
 	// draw background border and rect over whole control
-	if( backBorder != WIN_COLOR_UNDEFINED )
+	if( backBorder != WIN_COLOR_UNDEFINED && !UAStyle_on() )	// UA build: the thumb is enough
 	{
 
 		start.x = origin.x;

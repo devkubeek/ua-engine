@@ -38,6 +38,7 @@
 #include "Common/ThingTemplate.h"
 
 #include "GameClient/UAHud.h"
+#include "GameClient/UAUnits.h"
 #include "GameLogic/Damage.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
@@ -773,7 +774,11 @@ GameMessageDisposition SelectionTranslator::onMouseLeftClick(MAYBE_UNUSED const 
 	}
 
 	SelectionInfo si;
-	if (contextCommandForNewSelection(currentList, &drawablesThatWillSelect, &si, isPoint))
+	const Bool context = contextCommandForNewSelection(currentList, &drawablesThatWillSelect, &si, isPoint);
+	// UA build: Alt and a click on a machine of a unit means this machine alone, not a way point under it
+	const Object *single = isPoint && drawablesThatWillSelect.size() == 1 && drawablesThatWillSelect.front() ? drawablesThatWillSelect.front()->getObject() : nullptr;
+	const Bool alone = single && TheKeyboard->isAlt() && single->isLocallyControlled() && UAUnits_numberOf(single->getID()) > 0;
+	if (context && !alone)
 	{
 		return KEEP_MESSAGE;
 	}
@@ -869,6 +874,10 @@ GameMessageDisposition SelectionTranslator::onMouseLeftClick(MAYBE_UNUSED const 
 	}
 
 	// If we've made it here, its time to do some selecting.
+
+	// UA build: a click on a machine of a unit takes the whole unit, with Alt only this one
+	if (single && !alone && si.newCountMine == 1 && si.newCountMineBuildings == 0 && si.selectMine)
+		UAUnits_mates(single, &drawablesThatWillSelect);
 
 	// Whenever we manually select something, reset the last selected group.
 	m_lastGroupSelGroup = -1;
@@ -1190,6 +1199,8 @@ GameMessageDisposition SelectionTranslator::onMetaSelectTeam(MAYBE_UNUSED const 
 	if ( group >= 0 && group < 10 )
 	{
 		DEBUG_LOG(("META: select team %d",group));
+		if (UAUnits_key(group))		// UA build: a unit that formed by itself
+			return DESTROY_MESSAGE;
 
 		UnsignedInt now = timeGetTime();
 		if ( m_lastGroupSelTime == 0 )
@@ -1341,6 +1352,8 @@ GameMessageDisposition SelectionTranslator::onMetaViewTeam(MAYBE_UNUSED const Ga
 	if ( group >= 0 && group < 10 )
 	{
 		DEBUG_LOG(("META: view team %d",group));
+		if (UAUnits_look(group))
+			return DESTROY_MESSAGE;
 		Player *player = ThePlayerList->getLocalPlayer();
 		if (player)
 		{

@@ -28,6 +28,9 @@
 
 #include "Common/GlobalData.h"
 #include "GameClient/Color.h"
+#include "GameClient/UAWeather.h"
+#include <cstring>
+#include <unordered_map>
 #include "W3DDevice/GameClient/W3DParticleSys.h"
 #include "W3DDevice/GameClient/W3DAssetManager.h"
 #include "W3DDevice/GameClient/W3DDisplay.h"
@@ -77,6 +80,25 @@ static ShaderClass getParticleShader(ParticleSystemInfo::ParticleShaderType shad
 		default:
 			return ShaderClass();
 	}
+}
+
+/// UA build: smoke, steam and dust have no light of their own. The original draws them as bright at night as by day, and near-white ones passed for the heart of a flame,
+/// which no shader darkens. Lamps light them afterwards, like the walls beside them.
+static Bool uaTakesLight( const ParticleSystemTemplate *kind )
+{
+	static std::unordered_map<const ParticleSystemTemplate *, Bool> s_known;
+	if (!kind)
+		return FALSE;
+	const auto found = s_known.find(kind);
+	if (found != s_known.end())
+		return found->second;
+	AsciiString name = kind->getName();
+	name.toLower();
+	const char *n = name.str();
+	const Bool dull = (strstr(n, "smoke") || strstr(n, "steam") || strstr(n, "dust") || strstr(n, "vapor") || strstr(n, "vapour") || strstr(n, "exhaust") || strstr(n, "smol"))
+		&& !strstr(n, "fire") && !strstr(n, "flame") && !strstr(n, "flash") && !strstr(n, "explo") && !strstr(n, "blast") && !strstr(n, "muzzle") && !strstr(n, "spark") && !strstr(n, "glow") && !strstr(n, "jet");
+	s_known.emplace(kind, dull);
+	return dull;
 }
 
 static Vector4 getVertexColor(const RGBColor& color, Real alpha, ParticleSystemInfo::ParticleShaderType shaderType, Bool sharedBlendMode)
@@ -221,6 +243,12 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 	unsigned int personalities[MAX_POINTS_PER_GROUP];
 
+	Real uaNight = 0.0f, uaRain = 0.0f;
+	const Bool uaLight = UAWeather_active() && UALook_on(UALOOK_SUN) && TheGlobalData->m_enablePostProcessing;
+	if (uaLight)
+		UAWeather_look(&uaNight, &uaRain);
+	const RGBColor uaDim = { 0.88f - 0.53f * uaNight, 0.88f - 0.48f * uaNight, 0.88f - 0.39f * uaNight };
+
 
 	m_fieldParticleCount = 0;
 
@@ -244,6 +272,10 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 		// only look at particle/point style systems
 		if (sys->isUsingDrawables())
+			continue;
+
+		// UA build: the new flames are drawn instead
+		if (UAFlames_replace(sys->getTemplate()))
 			continue;
 
 		// TheSuperHackers @performance Mauller 16/08/2026 Skip processing particle system if no particles are in view.
@@ -330,6 +362,16 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 		}
 
 		UnsignedInt startCount = pointCount;
+		const Bool uaDull = uaLight && (shaderType == ParticleSystemInfo::ALPHA || shaderType == ParticleSystemInfo::ADDITIVE) && uaTakesLight(sys->getTemplate());
+
+		// Rubizh: a glow born at the ground faces the camera, so its lower half stood under the ground and was cut off in a
+		// straight line. It is drawn nearer to the camera and smaller by the same share: the same picture, free of the ground.
+		// Smoke and dust only a little, or they would show through the machines in front of them. Flat rings lay exactly in the
+		// ground and flickered in stripes with it: a few units are enough for them.
+		Real uaNearer = 0.0f;
+		if (UAWeather_active() && canBatch && sys->getParticleAlignment() != ParticleSystemInfo::PARTICLE_ALIGNMENT_CONFORMING)
+			uaNearer = sys->getParticleAlignment() != ParticleSystemInfo::PARTICLE_ALIGNMENT_BILLBOARD ? 5.0f : shaderType == ParticleSystemInfo::ADDITIVE ? 60.0f : 12.0f;
+		const Vector3 uaEye = rinfo.Camera.Get_Position();
 
 		// build W3D particle buffer
 		Vector3 *posArray = m_posBuffer->Get_Array();
@@ -361,7 +403,27 @@ void W3DParticleSystemManager::doParticles(RenderInfoClass &rinfo)
 
 			sizeArray[pointCount] = psize;
 
-			RGBAArray[pointCount] = getVertexColor(*p->getColor(), p->getAlpha(), shaderType, useSharedBlendMode);
+			if (uaNearer > 0.0f)
+			{
+				const Vector3 away = posArray[pointCount] - uaEye;
+				const Real distance = away.Length();
+				const Real pull = MIN(MIN(psize, uaNearer), distance * 0.3f);
+				if (distance > 1.0f)
+				{
+					const Real share = 1.0f - pull / distance;
+					posArray[pointCount] = uaEye + away * share;
+					sizeArray[pointCount] = psize * share;
+				}
+			}
+
+			if (uaDull)
+			{
+				RGBColor colour = *p->getColor();
+				colour.red *= uaDim.red; colour.green *= uaDim.green; colour.blue *= uaDim.blue;
+				RGBAArray[pointCount] = getVertexColor(colour, p->getAlpha(), shaderType, useSharedBlendMode);
+			}
+			else
+				RGBAArray[pointCount] = getVertexColor(*p->getColor(), p->getAlpha(), shaderType, useSharedBlendMode);
 
 			m_uvRects[pointCount] = uvRect;
 			angleArray[pointCount] = (uint8)(p->getAngle() * 255.0f / (2.0f * PI));

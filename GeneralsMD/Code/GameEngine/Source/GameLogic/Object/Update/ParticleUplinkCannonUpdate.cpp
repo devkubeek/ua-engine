@@ -48,6 +48,7 @@
 
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/UABaseHold.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/ObjectIter.h"
 #include "GameLogic/WeaponSet.h"
@@ -362,6 +363,7 @@ Bool ParticleUplinkCannonUpdate::initiateIntentToDoSpecialPower(const SpecialPow
 		m_specialPowerModule->setReadyFrame( now );
 	}
 
+	m_startAttackFrame += UABaseHold_beamWait( getObject() );		// UA build: time to answer
 	m_startDecayFrame = m_startAttackFrame + data->m_totalFiringFrames;
 
 	SpecialPowerModuleInterface *spmInterface = getObject()->getSpecialPowerModule( specialPowerTemplate );
@@ -767,7 +769,7 @@ UpdateSleepTime ParticleUplinkCannonUpdate::update()
 			setLogicalStatus( STATUS_FIRING );
 		}
 	}
-	else if( readyToFireFrame <= now )
+	else if( readyToFireFrame <= now || m_startAttackFrame > now )		// UA build: or the beam waits, UABaseHold_beamWait
 	{
 		setLogicalStatus( STATUS_READY_TO_FIRE );
 	}

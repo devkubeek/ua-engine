@@ -55,6 +55,7 @@
 #include "GameClient/GameWindowTransitions.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
+#include "GameClient/UAFront.h"
 #include "Common/FramePacer.h"
 #include "Common/GlobalData.h"
 //-----------------------------------------------------------------------------
@@ -457,6 +458,15 @@ void GameWindowTransitionsHandler::update()
 	m_drawGroup = m_currentGroup;
 	if(m_currentGroup && !m_currentGroup->isFinished())
 		m_currentGroup->update();
+	// UA build: the display fades from one page of the menu to the next (UAFront_page), so the windows of a page come and go at once
+	if(m_currentGroup && UAFront_page() != 0)
+	{
+		if(!m_currentGroup->isReversed())
+			m_currentGroup->skip();
+		else
+			for(Int step = 0; step < 4000 && !m_currentGroup->isFinished(); ++step)
+				m_currentGroup->update();
+	}
 
 	if(m_currentGroup && m_currentGroup->isFinished() && m_currentGroup->isFireOnce())
 	{

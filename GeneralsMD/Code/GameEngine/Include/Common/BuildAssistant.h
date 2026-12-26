@@ -193,7 +193,9 @@ public:
 protected:
 
 	/// some objects will be "cleared" automatically when constructing
+public:
 	Bool isRemovableForConstruction( Object *obj );
+protected:
 
 	/// clear the area of removable objects for construction
 	void clearRemovableForConstruction( const ThingTemplate *whatToBuild,

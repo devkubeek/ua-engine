@@ -138,6 +138,16 @@ void W3DBridge::renderBridge(Bool wireframe)
 	}
 }
 
+/// UA build: whether the camera sees it or not
+void W3DBridge::uaRenderFromSun()
+{
+	if (m_numPolygons && m_numVertex)
+	{
+		Renderer::Set_Texture(0, m_bridgeTexture);
+		Renderer::Draw_Triangles(m_firstIndex, m_numPolygons, m_firstVertex, m_numVertex);
+	}
+}
+
 //=============================================================================
 // W3DBridge::clearBridge
 //=============================================================================
@@ -1244,4 +1254,20 @@ void W3DBridgeBuffer::drawBridgeShadowCasters(void)
 			m_bridges[curBridge].renderBridge(FALSE);
 		}
 	}
+}
+
+/// UA build: the bridges in the shadow map: their shadow lies on the water and on the banks
+void W3DBridgeBuffer::uaBridgesFromSun()
+{
+	if (m_curNumBridgeIndices == 0)
+		return;
+	DX8Wrapper::Set_Transform(D3DTS_WORLD, Matrix3D(1));
+	DX8Wrapper::Set_Material(m_vertexMaterial);
+	DX8Wrapper::Set_Index_Buffer(m_indexBridge, 0);
+	DX8Wrapper::Set_Vertex_Buffer(m_vertexBridge);
+	DX8Wrapper::Set_Shader(detailAlphaShader);
+	DX8Wrapper::Set_Texture(1, nullptr);
+	for (Int i = 0; i < m_numBridges; i++)
+		if (m_bridges[i].isEnabled())
+			m_bridges[i].uaRenderFromSun();
 }

@@ -63,6 +63,9 @@
 #include "GameLogic/Module/AutoDepositUpdate.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/UAAlliance.h"
+#include "GameLogic/UACyber.h"
+#include "GameLogic/UATrade.h"
 #include "GameLogic/UADroneExport.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/InGameUI.h"
@@ -144,6 +147,8 @@ void AutoDepositUpdate::awardInitialCaptureBonus( Player *player )
 UpdateSleepTime AutoDepositUpdate::update()
 {
 	const AutoDepositUpdateModuleData *modData = getAutoDepositUpdateModuleData();
+	if (UADroneExport_waits(getObject()))
+		++m_depositOnFrame;		// UA build: the drone factory earns nothing while it builds a machine
 /// @todo srj use SLEEPY_UPDATE here
 	if( TheGameLogic->getFrame() >= m_depositOnFrame)
 	{
@@ -212,6 +217,19 @@ Int AutoDepositUpdate::getUpgradedSupplyBoost() const
 	const Int drones = UADroneExport_boost( getObject() );
 	if (drones >= 0)
 		return drones;
+
+	// UA build: contributions for the command center of NATO
+	Int pledge = 0;
+	if (UAAlliance_boost( getObject(), getAutoDepositUpdateModuleData()->m_depositAmount, &pledge ))
+		return pledge;
+
+	// UA build: shells sold by the arms factories of North Korea
+	if (UACyber_boost( getObject(), getAutoDepositUpdateModuleData()->m_depositAmount, &pledge ))
+		return pledge;
+
+	// UA build: oil of Russia and Iran, arms sold by Israel
+	if (UATrade_boost( getObject(), getAutoDepositUpdateModuleData()->m_depositAmount, &pledge ))
+		return pledge;
 
 	// Loop through the upgrade pairs and see if an upgrade is present that adds supply boost
 	std::list<upgradePair>::const_iterator it = getAutoDepositUpdateModuleData()->m_upgradeBoost.begin();

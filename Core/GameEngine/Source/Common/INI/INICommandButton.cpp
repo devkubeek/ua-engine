@@ -74,6 +74,11 @@ void ControlBar::parseCommandButtonDefinition( INI *ini )
 	// parse the ini definition
 	ini->initFromINI( button, button->getFieldParse() );
 
+	// postProcessCommands() runs once, before any map.ini is read. Without this a button that a map
+	// overrides keeps the old picture, and a button that a map adds has none.
+	if( ini->getLoadType() == INI_LOAD_CREATE_OVERRIDES )
+		button->cacheButtonImage();
+
 	const SpecialPowerTemplate *spTemplate = button->getSpecialPowerTemplate();
 
 	// TheSuperHackers @tweak Make sure Special Power buttons have a Special Power template.

@@ -39,6 +39,7 @@
 #include "Common/PlayerList.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
+#include "Common/UASpike.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
 #include "Common/MessageStream.h"
@@ -85,6 +86,7 @@
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/SidesList.h"
 
+#include "GameClient/UASettings.h"
 #include "GameClient/ClientInstance.h"
 #include "GameClient/FXList.h"
 #include "GameClient/GameClient.h"
@@ -232,6 +234,7 @@ static void updateWindowTitle()
 		title.concat(L" ");
 		title.concat(gameVersion.str());
 	}
+	title = L"RUBIZH";	// UA build: the name of the window is the name of the mode, not of the original game
 
 	if (!title.isEmpty())
 	{
@@ -499,7 +502,7 @@ void GameEngine::init()
 					"  TerrainDrawDistanceScale = 1.05\n"
 					// GeneralsX @tweak felipebraz 20/06/2026 Default render FPS limit to 60 FPS in SagePatch.ini
 					"  UseFPSLimit = Yes\n"
-					"  FramesPerSecondLimit = 60\n"
+					"  FramesPerSecondLimit = 120 ; UA120\n"
 					"End\n"
 				);
 				fclose(f);
@@ -529,9 +532,24 @@ void GameEngine::init()
 						FILE *fw = fopen(sagePatchPath.str(), "wb");
 						if (fw)
 						{
-							fprintf(fw, "%s  ; Migrated 60 FPS defaults\n  UseFPSLimit = Yes\n  FramesPerSecondLimit = 60\nEnd\n", buffer);
+							fprintf(fw, "%s  ; Migrated FPS defaults\n  UseFPSLimit = Yes\n  FramesPerSecondLimit = 120 ; UA120\nEnd\n", buffer);
 							fclose(fw);
 						}
+					}
+				}
+				// UA build: the 60 written by older versions becomes 120, once. A number the player puts there afterwards stays.
+				else if (!strstr(buffer, "UA120"))
+				{
+					static const char OLD_LIMIT[] = "FramesPerSecondLimit = 60";
+					const char *const old = strstr(buffer, OLD_LIMIT);
+					const char *const rest = old ? old + sizeof(OLD_LIMIT) - 1 : nullptr;
+					FILE *const fw = rest && (*rest == '\r' || *rest == '\n' || *rest == ' ' || *rest == '\0') ? fopen(sagePatchPath.str(), "wb") : nullptr;
+					if (fw)
+					{
+						fwrite(buffer, 1, old - buffer, fw);
+						fputs("FramesPerSecondLimit = 120 ; UA120", fw);
+						fputs(rest, fw);
+						fclose(fw);
 					}
 				}
 				delete[] buffer;
@@ -548,6 +566,8 @@ void GameEngine::init()
 				ini.load(USER_GAME_DATA_INI_PATH, INI_LOAD_OVERWRITE, nullptr);
 			}
 		}
+
+		UASettings_load();	// limit of pictures, beat of the screen, loudness: from Options.ini, after SagePatch.ini
 	}
 
 	#ifdef DUMP_PERF_STATS///////////////////////////////////////////////////////////////////////////
@@ -753,6 +773,8 @@ void GameEngine::init()
 				catch (...) { DEBUG_LOG(("UAKeys.ini could not be read")); }
 			}
 		}
+
+		UASettings_applyPauseKey();	// the choice on the page of options goes before UAKeys.ini
 
 #if defined(RTS_DEBUG)
 		ini.loadFileDirectory("Data\\INI\\CommandMapDebug", INI_LOAD_MULTIFILE, nullptr);
@@ -1042,13 +1064,18 @@ void GameEngine::update()
 			// VERIFY CRC needs to be in this code block.  Please to not pull TheGameLogic->update() inside this block.
 			VERIFY_CRC
 
+			UASpike part("engine: radar", 5.0);
 			TheRadar->UPDATE();
 
 			/// @todo Move audio init, update, etc, into GameClient update
 
+			part.next("engine: sound", 5.0, nullptr);
 			TheAudio->UPDATE();
+			part.stop();
 			TheGameClient->UPDATE();
+			part.next("engine: orders and clicks", 5.0, nullptr);
 			TheMessageStream->propagateMessages();
+			part.next("engine: network", 5.0, nullptr);
 
 			if (TheNetwork != nullptr)
 			{
@@ -1080,7 +1107,10 @@ void GameEngine::update()
 				if (TheFramePacer->isGameHalted())
 					break;
 			}
+			static UASpike::Tally s_logic;
+			UASpike spike("game logic", 15.0, &s_logic);
 			TheGameLogic->UPDATE();
+			spike.stop();
 
 			if (!TheFramePacer->isTimeFrozen())
 			{

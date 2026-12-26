@@ -45,6 +45,7 @@
 #include "Common/Xfer.h"
 
 #include "GameClient/UAFeed.h"
+#include "GameClient/UAMoment.h"
 #include "GameClient/MessageBox.h"
 #include "GameClient/Shell.h"
 #include "GameClient/View.h"
@@ -5539,7 +5540,7 @@ void ScriptEngine::update()
 			TheScriptActions->closeWindows(FALSE); // Close victory or defeat windows.
 		}
 	}
-	if (m_endGameTimer>0) {
+	if (m_endGameTimer>1 || (m_endGameTimer==1 && !UAMoment_holds())) {	// UA build: the picture of the end stays until the player goes on
 		m_endGameTimer--;
 		if (m_endGameTimer < 1) {
 			TheGameLogic->exitGame();
@@ -6169,6 +6170,17 @@ Int ScriptEngine::allocateCounter( const AsciiString& name)
 //-------------------------------------------------------------------------------------------------
 /** Gets a counter */
 //-------------------------------------------------------------------------------------------------
+void ScriptEngine::uaEnableScript(const AsciiString& name, Bool on)
+{
+	if (Script *script = findScript(name))
+		script->setActive(on);
+}
+
+void ScriptEngine::uaSetFlag(const AsciiString& flagName, Bool on)
+{
+	m_flags[allocateFlag(flagName)].value = on;
+}
+
 Bool ScriptEngine::uaGetFlag(const AsciiString& flagName) const
 {
 	for (Int i = 1; i < m_numFlags; i++)

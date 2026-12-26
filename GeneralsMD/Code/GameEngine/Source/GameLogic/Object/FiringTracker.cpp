@@ -99,6 +99,16 @@ void FiringTracker::shotFired(const Weapon* weaponFired, ObjectID victimID)
 		}
 	}
 
+	// Rubizh: the mark of a scout drone. One flag, so a second laser adds nothing, and the stronger Faerie Fire wins over it.
+	const Bool marked = victim && victim->testStatus(OBJECT_STATUS_MARKED) && !victim->testStatus(OBJECT_STATUS_FAERIE_FIRE);
+	if( marked != me->testWeaponBonusCondition(WEAPONBONUSCONDITION_TARGET_MARKED) )
+	{
+		if( marked )
+			me->setWeaponBonusCondition(WEAPONBONUSCONDITION_TARGET_MARKED);
+		else
+			me->clearWeaponBonusCondition(WEAPONBONUSCONDITION_TARGET_MARKED);
+	}
+
 	if( victimID == m_victimID )
 	{
 		// Shooting at the same guy

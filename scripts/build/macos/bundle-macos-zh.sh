@@ -222,9 +222,9 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>GeneralsXZH</string>
+    <string>RUBIZH</string>
     <key>CFBundleDisplayName</key>
-    <string>GeneralsXZH</string>
+    <string>RUBIZH</string>
     <key>CFBundleIdentifier</key>
     <string>com.generalsx.generalsxzh</string>
     <key>CFBundleVersion</key>

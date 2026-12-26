@@ -151,6 +151,7 @@ public:
 	void loadMapINI( AsciiString mapName );
 
 	void updateLoadProgress( Int progress );
+	static void uaWarmUpProgress( Real done );			///< UA build: for Display::warmUp()
 	void deleteLoadScreen();
 
 	//Kris: Cut setGameLoading() and replaced with setLoadingMap() and setLoadingSave() -- reason: nomenclature

@@ -1,0 +1,26 @@
+# Sounds (for branch mod-sources, kb/)
+- Everything is made by scripts: tools/sounds (branch claude/project-thread-y4ek8t): fetch.sh (CC0 gun recordings) -> make_sounds.py (all wav, 10 s) -> measure.py -> make_events.py (INI) -> install.py. demo.py makes listening samples.
+- Data/INI/Voice is read last: an AudioEvent there replaces the one of the same name in SoundEffects.ini. So a sound changes without touching weapons.
+- Wav: mono (stereo gets no direction), 44.1 kHz. One-shots as ADPCM (`ffmpeg -c:a adpcm_ima_wav`), loops as PCM: ADPCM blocks leave a gap at the join.
+- The releases use the MiniAudio backend (macos-vulkan, win64 and linux64-deploy presets), NOT OpenAL: sound code belongs into Core/Drivers/Audio/Miniaudio. uaFly (pitch from speed and dive, seamless loop, end with the machine) was only in OpenAL until 2026-12-25 and never ran in 1.6.0 to 1.6.3. Files named ua_fly... get it; every other endless loop (Control = loop, no delay, no attack) is now repeated by the mixer too, before it was played once.
+- 3D sound: 25 channels for the whole battle, Limit counts per event name.
+- The Free Firearm library is 3.4 GB: take single files from raw.githubusercontent.com. Audio of the drone detection dataset is cut from other people's videos: do not use it.
+- Aircraft and helicopters of all armies share the original loops (RaptorAmbientLoop, MigAmbientLoop, ComancheAmbientLoop ...): replace the event by name and all of them change. Buildings: BuildingDamagedStateLight, BuildingDestroy, BuildingCollapse1..3.
+- Fires: UAWeather_fire() once a picture for all that burns, UAWeather_fireSounds() plays the 4 nearest.
+- page.py makes the listening page (one row per sound, old and new at the same loudness); the originals on it stay private.
+- Real recordings, if ever needed: freesound.org has CC0 ones by qubodup (US military video) and craigsmith (old film effects): tanks 239135 189344 184275, howitzer 486030 67516, explosions 483294 438524 182432, distant 438693, .50 cal 239138 160355, two-stroke 412818 509522. Previews need no login; wait 6 s between requests. Descriptions tell which ones are synthesized.
+
+## Second set: menu, base, world, cries, music
+- reach_sounds.py lists the events a player can really hear, and whose files they are (`RUBIZH_SOLO=1 RUBIZH_ARMIES=FactionChina` = one army alone). Lines after a module's End (CommandSet, voices) belong to the object, not to the module: a map that replaces the module keeps them.
+- make_sounds2.py (236 wav, synth + CC0 recordings, LICENSE2.tsv) and make_music.py (10 own tracks, fluidsynth with the MuseScore General soundfont) -> measure.py -> make_events2.py (232 events + music) -> pack2.sh -> install2.py. page2.py makes the listening page from the same table.
+- Music of a match: UAMusic.cpp chooses calm, tense or battle (UA_Music<Mood><1..3>) from what the player's own units live through, changes on a bar (uaMusicTo in MiniAudioManager), win or lose at the finale, the arkan after a victory of Ukraine and once after a streak of 8 machines (UA_ArkanStreak). TRACKS in UAMusic.cpp must match tempo and length of make_music.py. Colours: 1 guitars (USA, NATO, Israel), 2 choir (China, Russia, Korea), 3 dulcimer (Ukraine, Iran). MusicTracks always repeat in this engine, so Game_..._01 to 11 are not heard any more; Ukraine keeps the cossack march on the load and score screens. Self-test word: music 0|1|2|-1|9, log lines [SELFTEST] MOOD.
+- Voices: UAVoice.cpp picks UA_Vo_<army>_<inf|veh|air|eng|spec>_<select|move|attack|create> by the owner of the unit, whatever event the rules name; tools/voices: lines.py (all texts, Ukrainian beside them for a dub) -> gen.py -> make_voice_events.py. For Ukraine only events without a voice of ours change.
+- ua_rz_hqlostw/e.wav hold only words now, the music of the end comes from UAMusic.cpp. Engine and sounds package go in together.
+- The radio clicks of pilots are gradio1a..f and gradio3a..e: files of the same name in the mod replace them.
+- The Ukrainian announcer speaks for all armies (Speech/UA_SpeechShared.ini), spoken upgrades are one signal (UA_SoundsUpgrades.ini).
+- Voices of the armies: tools/voices/lines.py (text in the language of the army + Ukrainian) and gen.py (Gemini TTS, checked by a second model, usage.json counts tokens). 50 lines take about 60 requests. Files vo_<army>_<who>_<what>_NN.wav: a dub gets the same names in a folder of its own.
+- Map scripts change the music too (Game_USA_01 at frame 300): on our map UAMusic_leads() keeps them out (ScriptActions::doMusicTrackChange).
+- Self-test of the end of a match: `kill UA_RubizhGateFort 0 foe`, `kill UA_RubizhGateFortB 0 foe`, `until 300`, `kill UA_RubizhHQ 0 foe` (or mine). The HQ cannot die before two gates have fallen.
+- The start of the game: make_intro.py mixes CC0 recordings to the cuts of the picture (seconds in the head of the script), events UA_MomentIntro (5.8 s) and UA_MomentLogo (1.5 s, only the blow).
+- Under the picture of the end: UA_MusicAfterWin / UA_MusicAfterLose begin 12 s after the announcement by themselves and go round every 48 s, the tail of one pass over the beginning of the next (UAMusic.cpp, afterwards()). They need InGameUI::update(), not the frames of the match.
+- IRPing, IRPingLoud, RepairSparks were silent in Zero Hour as well: no sound needed.

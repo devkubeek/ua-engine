@@ -701,7 +701,7 @@ void DX8FVFCategoryContainer::Change_Polygon_Renderer_Material(
 
 unsigned DX8FVFCategoryContainer::Define_FVF(MeshModelClass* mmc,bool enable_lighting)
 {
-	if ((!!mmc->Get_Flag(MeshGeometryClass::SORT)) && WW3D::Is_Sorting_Enabled()) {
+	if ((!!mmc->Get_Flag(MeshGeometryClass::SORT)) && WW3D::Is_Sorting_Of_Buffers()) {
 		return dynamic_fvf_type;
 	}
 
@@ -1678,6 +1678,9 @@ unsigned DX8TextureCategoryClass::Add_Mesh(
 
 // ----------------------------------------------------------------------------
 
+bool (*g_uaBeforeMesh)(MeshClass *, TextureBaseClass *, const Matrix3D &) = nullptr;
+void (*g_uaAfterMesh)() = nullptr;
+
 void DX8TextureCategoryClass::Render()
 {
 	#ifdef WWDEBUG
@@ -1928,7 +1931,12 @@ void DX8TextureCategoryClass::Render()
 				Renderer::Set_Material(vmaterial);	//restore previous material.
 			}
 			else
+			{
+				const bool own = g_uaBeforeMesh && g_uaBeforeMesh(mesh, Peek_Texture(0), *world_transform);
 				renderer->Render(mesh->Get_Base_Vertex_Offset());
+				if (own)
+					g_uaAfterMesh();
+			}
 		}
 //--------------------------------------------------------------------
 		if (mesh->Get_ObjectScale() != 1.0f)
@@ -2023,7 +2031,7 @@ static void Add_Rigid_Mesh_To_Container(FVFCategoryList* container_list,unsigned
 {
 	WWASSERT(container_list);
 	DX8FVFCategoryContainer * container = nullptr;
-	bool sorting=((!!mmc->Get_Flag(MeshModelClass::SORT)) && WW3D::Is_Sorting_Enabled() && (mmc->Get_Sort_Level() == SORT_LEVEL_NONE));
+	bool sorting=((!!mmc->Get_Flag(MeshModelClass::SORT)) && WW3D::Is_Sorting_Of_Buffers() && (mmc->Get_Sort_Level() == SORT_LEVEL_NONE));
 
 	FVFCategoryListIterator it(container_list);
 	while (!it.Is_Done()) {
@@ -2066,7 +2074,7 @@ void DX8MeshRendererClass::Register_Mesh_Type(MeshModelClass* mmc)
 	WWDEBUG_SAY(("Registering mesh: %s (%d polys, %d verts + %d gap polygons)",mmc->Get_Name(),mmc->Get_Polygon_Count(),mmc->Get_Vertex_Count(),mmc->Get_Gap_Filler_Polygon_Count()));
 #endif
 	bool skin=(mmc->Get_Flag(MeshModelClass::SKIN) && mmc->VertexBoneLink);
-	bool sorting=((!!mmc->Get_Flag(MeshModelClass::SORT)) && WW3D::Is_Sorting_Enabled() && (mmc->Get_Sort_Level() == SORT_LEVEL_NONE));
+	bool sorting=((!!mmc->Get_Flag(MeshModelClass::SORT)) && WW3D::Is_Sorting_Of_Buffers() && (mmc->Get_Sort_Level() == SORT_LEVEL_NONE));
 
 	if (skin) {
 

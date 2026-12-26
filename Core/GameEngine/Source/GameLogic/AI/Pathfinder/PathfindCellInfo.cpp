@@ -19,7 +19,7 @@
 #include "PreRTS.h"
 #include "GameLogic/Pathfinder/PathfindCellInfo.h"
 
-constexpr const UnsignedInt CELL_INFOS_TO_ALLOCATE = 30000;
+constexpr const UnsignedInt CELL_INFOS_TO_ALLOCATE = 120000;	// UA build: was 30000, but buildings and woods of Rubizh hold 17000, and long ways found no end
 
 PathfindCellInfo *PathfindCellInfo::s_infoArray = nullptr;
 PathfindCellInfo *PathfindCellInfo::s_firstFree = nullptr;
@@ -90,6 +90,8 @@ PathfindCellInfo *PathfindCellInfo::getACellInfo(PathfindCell *cell,const ICoord
 		info->m_pathParent = nullptr;
 		info->m_costSoFar = 0;
 		info->m_totalCost = 0;
+		info->m_openKey = 0;
+		info->m_openRound = 0;
 		info->m_open = 0;
 		info->m_closed = 0;
 		info->m_obstacleID = INVALID_ID;

@@ -520,7 +520,8 @@ StaticGameLODLevel GameLODManager::getRecommendedStaticLODLevel()
 	if (m_idealDetailLevel == STATIC_GAME_LOD_UNKNOWN)
 	{
 		//search all our presets for matching hardware
-		m_idealDetailLevel = STATIC_GAME_LOD_LOW;
+		// UA build: the presets name processors of 2003, so no computer of today matches one and everybody would start at the lowest level
+		m_idealDetailLevel = STATIC_GAME_LOD_HIGH;
 
 		//get system configuration - only need vide chip type, got rest in ::init().
 		testMinimumRequirements(&m_videoChipType,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr);

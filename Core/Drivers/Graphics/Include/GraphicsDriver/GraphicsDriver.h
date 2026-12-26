@@ -115,6 +115,7 @@ struct GraphicsDriverDescriptor
 	void (*shutdown)();                           // Optional teardown hook (called after IDirect3D8::Release())
 	bool (*canSubmitFrame)();                     // Optional per-frame submit gate (nullptr = always true)
 	const char *(*getLastError)();                // Optional diagnostic message from last failure (nullptr = none)
+	int (*warmPipelines)(const char *recipeFile, const char *seed, uint32_t maxMs) = nullptr; // Optional, see warmPipelines()
 };
 
 /**
@@ -178,6 +179,13 @@ void shutdownActiveGraphicsDriver();
  * Query whether the active graphics driver can submit a rendered frame on the current tick.
  */
 bool canSubmitFrame();
+
+/**
+ * UA build: make the render pipelines that earlier matches needed, for at most about maxMs. Call it again while it returns more than 0:
+ * so many are left. recipeFile remembers them from one run to the next (new ones are added by themselves); seed is the text of
+ * such a file that came with the game, or nullptr. Drivers without pipelines of their own return 0.
+ */
+int warmPipelines(const char *recipeFile, const char *seed, uint32_t maxMs);
 
 /**
  * Return the lowercase identifier of the active or resolved graphics driver.

@@ -49,6 +49,7 @@
 #include "Common/Language.h"
 #include "Common/Registry.h"
 #include "GameClient/LanguageFilter.h"
+#include "GameClient/UALang.h"
 #include "Common/Debug.h"
 #include "Common/UnicodeString.h"
 #include "Common/AsciiString.h"
@@ -174,6 +175,10 @@ class GameTextManager : public GameTextInterface
 		StringInfo			*m_patchStringInfo;
 		StringLookUp		*m_patchStringLUT;
 		Int						m_patchTextCount;
+		// UA build: English texts over the Ukrainian table. What it does not have stays Ukrainian.
+		StringInfo			*m_englishStringInfo;
+		StringLookUp		*m_englishStringLUT;
+		Int						m_englishTextCount;
 		Bool						m_initialized;
 #if defined(RTS_DEBUG)
 		Bool						m_jabberWockie;
@@ -266,6 +271,9 @@ GameTextManager::GameTextManager()
 	m_patchStringInfo(nullptr),
 	m_patchStringLUT(nullptr),
 	m_patchTextCount(0),
+	m_englishStringInfo(nullptr),
+	m_englishStringLUT(nullptr),
+	m_englishTextCount(0),
 	m_initialized(FALSE),
 	m_noStringList(nullptr),
 #if defined(RTS_DEBUG)
@@ -482,6 +490,27 @@ void GameTextManager::init()
 		}
 	}
 
+	if ( UALang_english() )
+	{
+		const Char *ENGLISH_FILE = "Data\\English\\generals_en.csf";
+		LanguageID ignored = m_language;
+		Int count = 0;
+		if ( getCSFInfo( ENGLISH_FILE, count, ignored ) && count > 0 )
+		{
+			m_englishStringInfo = NEW StringInfo[count];
+			if ( parseCSF( ENGLISH_FILE, m_englishStringInfo, count, m_maxLabelLen ) )
+			{
+				m_englishTextCount = count;
+				m_englishStringLUT = buildSortedLUT( m_englishStringInfo, count );
+			}
+			else
+			{
+				delete [] m_englishStringInfo;
+				m_englishStringInfo = nullptr;
+			}
+		}
+	}
+
 }
 
 //============================================================================
@@ -509,6 +538,13 @@ void GameTextManager::deinit()
 	delete [] m_patchStringLUT;
 	m_patchStringLUT = nullptr;
 
+	delete [] m_englishStringInfo;
+	m_englishStringInfo = nullptr;
+
+	delete [] m_englishStringLUT;
+	m_englishStringLUT = nullptr;
+
+	m_englishTextCount = 0;
 	m_textCount = 0;
 	m_fallbackTextCount = 0;
 	m_patchTextCount = 0;
@@ -1446,6 +1482,17 @@ UnicodeString GameTextManager::fetch( const Char *label, Bool *exists )
 	lb = label;
 	key.info = nullptr;
 	key.label = &lb;
+
+	if ( m_englishStringLUT )
+	{
+		lookUp = (StringLookUp *) bsearch( &key, (void*) m_englishStringLUT, m_englishTextCount, sizeof(StringLookUp), compareLUT );
+		if ( lookUp )
+		{
+			if ( exists )
+				*exists = TRUE;
+			return lookUp->info->text;
+		}
+	}
 
 	// GeneralsX @bugfix UnicodeApocalypse 10/09/2026 Data\Patch.str is an override patch: it must win over the base
 	// CSF for any key it redefines, not just fill in keys the CSF is missing. Check it before the base table.

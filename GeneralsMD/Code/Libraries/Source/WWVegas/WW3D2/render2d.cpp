@@ -616,6 +616,7 @@ void Render2DClass::Render()
 	int width, height, bits;
 	bool windowed;
 	WW3D::Get_Device_Resolution( width, height, bits, windowed );
+	DX8Wrapper::Get_Canvas( width, height );
 	RenderViewport vp;
 	vp.x			= 0;
 	vp.y			= 0;

@@ -30,6 +30,8 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include <algorithm>
+
 #include "Common/BitFlagsIO.h"
 #include "Common/RandomValue.h"
 #include "Common/ThingTemplate.h"
@@ -67,6 +69,7 @@ PointDefenseLaserUpdateModuleData::PointDefenseLaserUpdateModuleData()
 		{ "WeaponTemplate",				INI::parseWeaponTemplate,				nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_weaponTemplate ) },
 		{ "PrimaryTargetTypes",		KindOfMaskType::parseFromINI,								nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_primaryTargetKindOf ) },
 		{ "SecondaryTargetTypes",	KindOfMaskType::parseFromINI,								nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_secondaryTargetKindOf ) },
+		{ "TargetObjects",				INI::parseAsciiStringVectorAppend,	nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_targetObjects ) },
 		{ "ScanRate",							INI::parseDurationUnsignedInt,	nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_scanFrames ) },
 		{ "ScanRange",						INI::parseReal,									nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_scanRange ) },
 		{ "PredictTargetVelocityFactor", INI::parseReal,					nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_velocityFactor ) },
@@ -259,7 +262,9 @@ Object* PointDefenseLaserUpdate::scanClosestTarget()
 
 	for( Object *other = iter->first(); other; other = iter->next() )
 	{
-		if( other->isAnyKindOf( data->m_primaryTargetKindOf ) )
+		const std::vector<AsciiString>& names = data->m_targetObjects;
+		if( other->isAnyKindOf( data->m_primaryTargetKindOf )
+				|| ( !names.empty() && std::find( names.begin(), names.end(), other->getTemplate()->getName() ) != names.end() ) )
 		{
 			//Primary target type
 			index = 0;

@@ -1499,8 +1499,25 @@ static bool	Get_Texture_Information
 }
 
 
+// The detailed machines of the screen of the armies ("ua_t64bmhd", "...hdnm", "...hdtm") are looked at from close by: whole at every setting.
+static bool Is_Showpiece(const char* name)
+{
+	const char* dot = strrchr(name, '.');
+	size_t stem = dot ? (size_t)(dot - name) : strlen(name);
+	for (int i = 0; i < 2 && stem > 4; ++i)
+	{
+		if (_strnicmp(name + stem - 2, "nm", 2) == 0 || _strnicmp(name + stem - 2, "tm", 2) == 0)
+			stem -= 2;
+	}
+	return stem > 4 && name[2] == '_' && _strnicmp(name + stem - 2, "hd", 2) == 0;
+}
+
 static void Validate_Reduction(const TextureBaseClass* texture, unsigned& reduction, unsigned mip_count)
 {
+	if (Is_Showpiece(texture->Get_Texture_Name().str()))
+	{
+		reduction = 0;
+	}
 	if (!texture->Is_Reducible() || texture->MipLevelCount == MIP_LEVELS_1)
 	{
 		reduction = 0;

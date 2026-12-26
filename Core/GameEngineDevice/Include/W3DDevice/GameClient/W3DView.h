@@ -216,6 +216,7 @@ public:
 
 	virtual void setHeightAboveGround(Real z) override;
 	virtual void setZoom(Real z) override;
+	virtual void setLocation( const ViewLocation *location ) override;
 	virtual void setZoomToMax();
 	virtual void setZoomToDefault() override;									///< Set zoom to default value
 
@@ -251,6 +252,8 @@ public:
 	virtual void forceCameraAreaConstraintRecalc() override { m_cameraAreaConstraintsValid = false; }
 
 	virtual void setGuardBandBias( const Coord2D *gb ) override { m_guardBandBias.x = gb->x; m_guardBandBias.y = gb->y; }
+
+	Real uaWholeZoom( Real x, Real y ) const { return getMaxZoom(x, y); }		///< UA build: the zoom from which the most is seen at this place
 
 private:
 
@@ -289,6 +292,9 @@ private:
 
 	Coord3D m_previousLookAtPosition;
 	Coord2D m_scrollAmount;													///< scroll speed
+	Bool m_standardHeight;													///< UA build: the height limits are those of UACamera.h now
+	Real m_springZoom, m_springZoomSpeed;						///< UA build: zoom as the smooth camera left it, and its speed per second
+	Real m_springGround, m_springGroundSpeed;				///< UA build: the same for the ground level under the pivot
 	Real m_scrollAmountCutoffSqr;										///< scroll speed at which we do not adjust height
 
 #if PRESERVE_RETAIL_SCRIPTED_CAMERA

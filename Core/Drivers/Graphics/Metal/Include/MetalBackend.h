@@ -95,6 +95,7 @@ public:
 	void setGammaRamp(const uint16_t red[256], const uint16_t green[256], const uint16_t blue[256]) override;
 
 	static bool canSubmitFrameActive();
+	static int warmPipelinesActive(const char *recipeFile, const char *seed, uint32_t maxMs);
 
 	bool beginPass(
 		const RHI::GfxRenderTargetBinding &target,

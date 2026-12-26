@@ -29,6 +29,8 @@
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+
+#include "Common/UASpike.h"
 #include "Common/GameMemory.h"
 #include "Common/GameState.h"
 #include "Common/GlobalData.h"
@@ -72,6 +74,8 @@
 #include "GameLogic/Module/SupplyTruckAIUpdate.h"
 #include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/UACargoDrone.h"
+#include "GameLogic/UAShop.h"
 
 
 #define SUPPLY_CENTER_CLOSE_DIST (20*PATHFIND_CELL_SIZE_F)
@@ -288,7 +292,7 @@ void AIPlayer::queueSupplyTruck()
 			for (DLINK_ITERATOR<Object> objIter = team->iterate_TeamMemberList(); !objIter.done(); objIter.advance()) {
 				Object *obj = objIter.cur();
 				if (!obj)  continue;
-				if (!obj->isKindOf(KINDOF_HARVESTER)) continue;
+				if (!obj->isKindOf(KINDOF_HARVESTER) || UACargoDrone_is(obj)) continue;	// UA: cargo drones do not count as pickups
 				if (!obj->getAI()) continue;
 
 				SupplyTruckAIInterface* supplyTruckAI = obj->getAI()->getSupplyTruckAIInterface();
@@ -353,7 +357,7 @@ void AIPlayer::queueSupplyTruck()
 						for (DLINK_ITERATOR<Object> objIter = team->iterate_TeamMemberList(); !objIter.done(); objIter.advance()) {
 							Object *obj = objIter.cur();
 							if (!obj)  continue;
-							if (!obj->isKindOf(KINDOF_HARVESTER)) continue;
+							if (!obj->isKindOf(KINDOF_HARVESTER) || UACargoDrone_is(obj)) continue;	// UA: cargo drones do not count as pickups
 							if (!obj->getAI()) continue;
 
 							SupplyTruckAIInterface* supplyTruckAI = obj->getAI()->getSupplyTruckAIInterface();
@@ -387,7 +391,7 @@ void AIPlayer::queueSupplyTruck()
 					for (DLINK_ITERATOR<Object> objIter = team->iterate_TeamMemberList(); !objIter.done(); objIter.advance()) {
 						Object *obj = objIter.cur();
 						if (!obj)  continue;
-						if (!obj->isKindOf(KINDOF_HARVESTER)) continue;
+						if (!obj->isKindOf(KINDOF_HARVESTER) || UACargoDrone_is(obj)) continue;	// UA: cargo drones do not count as pickups
 						if (!obj->getAI()) continue;
 
 						SupplyTruckAIInterface* supplyTruckAI = obj->getAI()->getSupplyTruckAIInterface();
@@ -421,7 +425,7 @@ void AIPlayer::queueSupplyTruck()
 			m_player->setCanBuildUnits(true);
 			const ThingTemplate *tTemplate = TheThingFactory->firstTemplate();
 			while (tTemplate) {
-				Bool isSupplyTruck = tTemplate->isKindOf(KINDOF_HARVESTER);
+				Bool isSupplyTruck = tTemplate->isKindOf(KINDOF_HARVESTER) && !UACargoDrone_isPlan(tTemplate);
 				if (isSupplyTruck) {
 					Object *factory = findFactory(tTemplate, false);
 					if (factory) {
@@ -548,7 +552,7 @@ Object *AIPlayer::buildStructureNow(const ThingTemplate *bldgPlan, BuildListInfo
 
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
-Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildListInfo *info)
+Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildListInfo *info, Bool inPortions)
 {
 	// Find a dozer.
 	Object *dozer = findDozer(info->getLocation());
@@ -609,6 +613,38 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 				}
 			}
 			Coord3D newPos = pos;
+
+			// UA build: thousands of places can be looked at here, up to 150 ms. So many in a frame of the game, then the next frame goes on
+			constexpr const Int PORTION = 48;
+			const UnsignedInt nowFrame = TheGameLogic->getFrame();
+			UAPlaceSearch whole;
+			UAPlaceSearch &search = inPortions ? m_uaSearch : whole;
+			if (!inPortions || search.plan != bldgPlan || search.at.x != pos.x || search.at.y != pos.y || search.angle != angle || nowFrame - search.frame > 2)
+			{
+				search.plan = bldgPlan;
+				search.at = pos;
+				search.angle = angle;
+				search.looked = 0;
+				search.turn = (Int)(nowFrame / 7 % 4);
+			}
+			search.frame = nowFrame;
+			const Int from = search.looked;
+			Int number = 0;
+			Bool paused = false;
+			const auto fits = [&]() -> Bool
+			{
+				if (paused) return true;				// only to leave the loops
+				if (number++ < from) return false;	// was no place in an earlier frame
+				if (inPortions && number > from + PORTION) {
+					paused = true;
+					return true;
+				}
+				search.looked = number;
+				return UAOtaman::legal( *this, &newPos, bldgPlan, angle,
+					BuildAssistant::CLEAR_PATH | BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP,
+					dozer, m_player ) == LBC_OK;
+			};
+
 			for (posOffset = 0; posOffset<limit; posOffset += 2*PATHFIND_CELL_SIZE_F) {
 				if (isSkirmishAI()) {
 					posOffset += 2*PATHFIND_CELL_SIZE_F;
@@ -620,18 +656,10 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 					if (isSkirmishAI()) xPos += PATHFIND_CELL_SIZE_F;
 					newPos.x = xPos;
 					newPos.y = yPos;
-					valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
-																							 BuildAssistant::CLEAR_PATH |
-																							 BuildAssistant::TERRAIN_RESTRICTIONS |
-																							 BuildAssistant::NO_OBJECT_OVERLAP,
-																							 dozer, m_player ) == LBC_OK;
+					valid = fits();
 					if (valid) break;
 					newPos.y = yPos+posOffset;
-					valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
-																							 BuildAssistant::CLEAR_PATH |
-																							 BuildAssistant::TERRAIN_RESTRICTIONS |
-																							 BuildAssistant::NO_OBJECT_OVERLAP,
-																							 dozer, m_player ) == LBC_OK;
+					valid = fits();
 				}
 				if (valid) break;
 				xPos = pos.x-offset;
@@ -639,22 +667,14 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 					if (isSkirmishAI()) yPos += PATHFIND_CELL_SIZE_F;
 					newPos.x = xPos;
 					newPos.y = yPos;
-					valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
-																							 BuildAssistant::CLEAR_PATH |
-																							 BuildAssistant::TERRAIN_RESTRICTIONS |
-																							 BuildAssistant::NO_OBJECT_OVERLAP,
-																							 dozer, m_player ) == LBC_OK;
+					valid = fits();
 					if (valid) break;
 					newPos.x = xPos+posOffset;
-					valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
-																							 BuildAssistant::CLEAR_PATH |
-																							 BuildAssistant::TERRAIN_RESTRICTIONS |
-																							 BuildAssistant::NO_OBJECT_OVERLAP,
-																							 dozer, m_player ) == LBC_OK;
+					valid = fits();
 				}
 				if (valid) break;
 			}
-			if (valid) pos = newPos;
+			if (valid && !paused) pos = newPos;
 			// UA build: maps can forbid building outside the base (terrain with RestrictConstruction). When the build
 			// list spot and its surroundings are all forbidden, look for a legal spot around the AI's own command
 			// center instead of sending the dozer to a place where it can never build (it would stand idle forever).
@@ -665,7 +685,7 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 					// square rings around the command center, no trig, so every peer picks the same spot
 					const Real step = 4*PATHFIND_CELL_SIZE_F;
 					// every try looks a little differently: turned by a quarter, moved by half a step. A large building fits sooner or later
-					const Int turn = (Int)(TheGameLogic->getFrame() / 7 % 4);
+					const Int turn = search.turn;
 					if (turn & 1) angle += PI/2;
 					for (Int ring = 2; !valid && ring <= 24; ++ring) {
 						const Real r = ring*step;
@@ -674,15 +694,11 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 								newPos.x = center.x + (turn/2)*step/2 + (side == 0 ? t : side == 1 ? r : side == 2 ? -t : -r);
 								newPos.y = center.y + (turn/2)*step/2 + (side == 0 ? -r : side == 1 ? t : side == 2 ? r : -t);
 								newPos.z = TheTerrainLogic->getGroundHeight(newPos.x, newPos.y);
-								valid = UAOtaman::legal( *this, &newPos, bldgPlan, angle,
-																										 BuildAssistant::CLEAR_PATH |
-																										 BuildAssistant::TERRAIN_RESTRICTIONS |
-																										 BuildAssistant::NO_OBJECT_OVERLAP,
-																										 dozer, m_player ) == LBC_OK;
+								valid = fits();
 							}
 						}
 					}
-					if (valid) {
+					if (valid && !paused) {
 						pos = newPos;
 						Coord3D listPos = newPos;
 						listPos.z = 0;                 // build list spots are stored without the ground height
@@ -691,11 +707,19 @@ Object *AIPlayer::buildStructureWithDozer(const ThingTemplate *bldgPlan, BuildLi
 					}
 				}
 				if (!valid) {
+					UAOtaman::noPlace(*this, bldgPlan);
 					TheTerrainVisual->removeAllBibs();
 					info->setObjectTimestamp(TheGameLogic->getFrame()+1);	// try the other buildings first, this one later
+					search.plan = nullptr;
 					return nullptr;
 				}
 			}
+			if (paused) {
+				TheTerrainVisual->removeAllBibs();
+				m_buildDelay = 1;		// go on in the next frame
+				return nullptr;
+			}
+			search.plan = nullptr;
 			if (!valid) {
 				valid = TheBuildAssistant->isLocationLegalToBuild( &pos, bldgPlan, angle,
 																						 BuildAssistant::NO_ENEMY_OBJECT_OVERLAP,
@@ -1923,6 +1947,8 @@ Bool AIPlayer::buildUpgrade(const AsciiString &upgrade)
 		TheScriptEngine->AppendDebugMessage( msg, false);
 		return FALSE;
 	}
+ 	if (UAShop_hides(curUpgrade))
+		return UAShop_buy(m_player, curUpgrade);	// UA build: on Rubizh the shop sells it
  	if (curUpgrade->getUpgradeType()==UPGRADE_TYPE_OBJECT) {
 		AsciiString msg = "Player build upgrade: Upgrade ";
 		msg.concat(upgrade);
@@ -3203,18 +3229,26 @@ void AIPlayer::update()
 {
 	//USE_PERF_TIMER(AIPlayer_update)
 
+	UASpike part("bot: starts", 5.0);
+	part.next("bot: builds the base", 5.0, nullptr);
 	doBaseBuilding();		// See if it's time to build another building.
 
+	part.next("bot: ready teams", 5.0, nullptr);
 	checkReadyTeams(); // See if any teams are ready to start.
 
+	part.next("bot: queued teams", 5.0, nullptr);
 	checkQueuedTeams(); // See if any teams are complete.
 
+	part.next("bot: builds teams", 5.0, nullptr);
 	doTeamBuilding(); // See if it's time to start another team.
 
+	part.next("bot: upgrades", 5.0, nullptr);
 	doUpgradesAndSkills(); // See if it's time to build an upgrade or buy a skill.
 
+	part.next("bot: bridges", 5.0, nullptr);
 	updateBridgeRepair(); // Handle any bridge repairs.
 
+	part.next("bot: strategy", 5.0, nullptr);
 	if (m_aiStrategy)
 	{
 		m_aiStrategy->onUpdate(*this);

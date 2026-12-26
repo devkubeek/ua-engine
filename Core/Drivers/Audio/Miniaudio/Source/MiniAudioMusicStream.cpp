@@ -27,7 +27,7 @@ static ma_format musicSampleFormat(AVSampleFormat format)
 	}
 }
 
-bool MiniAudioMusicStream::open(File *file)
+bool MiniAudioMusicStream::open(File *file, double skipSeconds)
 {
 	if (!m_decoder.open(file, FFmpegFile::LoopingAudio)) {
 		return false;
@@ -43,6 +43,7 @@ bool MiniAudioMusicStream::open(File *file)
 	}
 	m_ringInitialized = true;
 	ma_pcm_rb_set_sample_rate(&m_ring, rate);
+	m_skipFrames = (int)(skipSeconds * rate);
 	m_decoder.setFrameCallback([this](AVFrame *frame, int, int, void *) {
 		writeFrame(frame);
 	});
@@ -102,7 +103,10 @@ void MiniAudioMusicStream::writeFrame(AVFrame *frame)
 		return;
 	}
 	const unsigned sampleBytes = ma_get_bytes_per_sample(format);
-	for (int offset = 0; offset < frame->nb_samples && !m_stop && !m_failed; ) {
+	const int skipped = m_skipFrames < frame->nb_samples ? m_skipFrames : frame->nb_samples;
+	m_skipFrames -= skipped;
+	m_wroteFrames = m_wroteFrames || skipped > 0;
+	for (int offset = skipped; offset < frame->nb_samples && !m_stop && !m_failed; ) {
 		ma_uint32 count = frame->nb_samples - offset;
 		void *output = nullptr;
 		if (ma_pcm_rb_acquire_write(&m_ring, &count, &output) != MA_SUCCESS) {

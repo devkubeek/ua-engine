@@ -78,6 +78,7 @@ public:
 	W3DShaderManager();	///<constructor
 	static void init();	///<determine optimal shaders for current device.
 	static void shutdown();	///<release resources used by shaders
+	static void getCloudOffset(float *x, float *y);	///<how far the clouds have moved, in their picture
 	static void updateCloud();	///<update the cloud position once every render frame.
 	static ChipsetType getChipset();	///<return current device chipset.
 	static GraphicsVenderID getCurrentVendor() {return m_currentVendor;}	///<return current card vendor.

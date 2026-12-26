@@ -268,6 +268,8 @@ KeyVal SDL3Keyboard::translateScanCodeToKeyVal(unsigned char scan)
 		
 		// Arrow keys
 		case SDL_SCANCODE_UP: return KEY_UP;
+		case UA_SCANCODE_MOUSE4: return KEY_MOUSE4;
+		case UA_SCANCODE_MOUSE5: return KEY_MOUSE5;
 		case SDL_SCANCODE_DOWN: return KEY_DOWN;
 		case SDL_SCANCODE_LEFT: return KEY_LEFT;
 		case SDL_SCANCODE_RIGHT: return KEY_RIGHT;

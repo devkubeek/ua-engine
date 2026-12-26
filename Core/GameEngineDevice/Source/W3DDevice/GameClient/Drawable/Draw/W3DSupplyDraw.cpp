@@ -61,6 +61,7 @@ W3DSupplyDraw::W3DSupplyDraw( Thing *thing, const ModuleData* moduleData ) : W3D
 {
 	m_totalBones = -1;
 	m_lastNumberShown = 0;
+	m_lastRenderObject = nullptr;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -73,10 +74,12 @@ void W3DSupplyDraw::updateDrawModuleSupplyStatus( Int maxSupply, Int currentSupp
 	W3DModelDraw::updateDrawModuleSupplyStatus( maxSupply, currentSupply );
 
 	AsciiString boneName = getW3DSupplyDrawModuleData()->m_supplyBonePrefix;
-	if( m_totalBones == -1 )
+	// UA: a building changes its model when it is finished or damaged, count and hide again then
+	if( m_totalBones == -1 || m_lastRenderObject != getRenderObject() )
 	{
 		m_totalBones = getDrawable()->getPristineBonePositions( boneName.str(), 1, nullptr, nullptr, INT_MAX );// The last arg is to guard the size of the arrays.  I am not passing any in, I am just counting bones.
 		m_lastNumberShown = m_totalBones;
+		m_lastRenderObject = getRenderObject();
 	}
 
 	// Figure the % of our bones we should show, and if it is a different % than last time

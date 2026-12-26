@@ -36,13 +36,17 @@
 #include "Common/AudioHandleSpecialValues.h"
 #include "Common/GameAudio.h"
 #include "GameClient/Shell.h"
+#include "GameClient/UAScreens.h"
 #include "GameClient/WindowLayout.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GameWindowTransitions.h"
 #include "GameClient/IMEManager.h"
 #include "GameClient/AnimateWindowManager.h"
 #include "GameClient/ShellMenuScheme.h"
+#include "GameClient/KeyDefs.h"
+#include "GameClient/UAFront.h"
 #include "GameClient/UAStyle.h"
+#include "Common/NameKeyGenerator.h"
 #include "GameLogic/GameLogic.h"
 #if defined(SAGE_USE_GAMESPY)
 #include "GameNetwork/GameSpyOverlay.h"
@@ -80,6 +84,7 @@ void Shell::construct()
 		m_screenStack[ i ] = nullptr;
 
 	m_pendingPush = FALSE;
+	m_uaSettling = 0;
 	m_pendingPop = FALSE;
 	m_pendingPushName.set( "" );
 	m_isShellActive = TRUE;
@@ -204,6 +209,8 @@ void Shell::reset()
 //-------------------------------------------------------------------------------------------------
 void Shell::update()
 {
+	// UA build: a click on a tab of "saves and replays" changes the screen here
+
 	static Int lastUpdate = timeGetTime();
 	static const Int shellUpdateDelay = 30;  // try to update 30 frames a second
 	Int now = timeGetTime();
@@ -212,8 +219,12 @@ void Shell::update()
 	// we keep the shell updates fixed in time so that we can write consistent animation
 	// speeds during the screen update functions
 	//
-	if( now - lastUpdate >= ((1000.0f / shellUpdateDelay ) - 1) )
+	UAFront_update();
+	if( now - lastUpdate >= ((1000.0f / shellUpdateDelay ) - 1) || (UAStyle_on() && (uaIsChanging() || UAFront_isLeaving())) )
 	{
+		// UA build: a screen comes up within its first updates, these follow one another at once
+		if( m_uaSettling > 0 )
+			--m_uaSettling;
 
 		// run the updates for every window layout on the stack
 		for( Int i = m_screenCount - 1; i >= 0; i-- )
@@ -235,7 +246,7 @@ void Shell::update()
 		// UA build: without the battle in the background nothing else starts the menu music
 		if (UAStyle_on() && m_isShellActive && m_screenCount > 0 && TheAudio && TheGameLogic && !TheGameLogic->isInGame())
 		{
-			static Int s_nextMusicCheck = 0;
+			static Int s_nextMusicCheck = now;	// not 0: the clock may read negative as Int, for weeks at a time
 			if (now - s_nextMusicCheck >= 0)
 			{
 				s_nextMusicCheck = now + 3000;
@@ -679,6 +690,7 @@ void Shell::hideShell()
 		TheAudio->removeAudioEvent(AHSV_StopTheMusicFade);
 
 	// Mark that the shell is no longer up.
+	m_uaSettling = 0;
 	m_isShellActive = FALSE;
 
 }
@@ -854,6 +866,8 @@ void Shell::shutdownComplete( WindowLayout *screen, Bool impendingPush )
 
 	// Reset the AnimateWindowManager
 	m_animateWindowManager->reset();
+	if( UAStyle_on() && (m_pendingPush || m_pendingPop) )
+		m_uaSettling = 4;
 
 	// check for pending push or pop
 	if( m_pendingPush )
@@ -1019,4 +1033,34 @@ void Shell::destroyOptionsLayout() {
 		deleteInstance(m_optionsLayout);
 		m_optionsLayout = nullptr;
 	}
+}
+
+//-------------------------------------------------------------------------------------------------
+/** UA build: the pages of saves and replays have no key handler of their own */
+//-------------------------------------------------------------------------------------------------
+Bool Shell::uaPressBack()
+{
+	static const char *const BACK[] = { "SaveLoad.wnd:ButtonBack", "ReplayMenu.wnd:ButtonBack" };
+	for( const char *name : BACK )
+	{
+		const NameKeyType id = TheNameKeyGenerator->nameToKey( name );
+		GameWindow *button = TheWindowManager->winGetWindowFromId( nullptr, id );
+		if( !button || button->winIsHidden() || !button->winGetOwner() )
+			continue;
+		TheWindowManager->winSendSystemMsg( button->winGetOwner(), GBM_SELECTED, (WindowMsgData)button, id );
+		return TRUE;
+	}
+	return FALSE;
+}
+
+//-------------------------------------------------------------------------------------------------
+Bool Shell::uaEscape()
+{
+	WindowLayout *screen = getOptionsLayout( FALSE );
+	if( !screen || screen->isHidden() )
+		screen = top();
+	for( GameWindow *window = screen ? screen->getFirstWindow() : nullptr; window; window = window->winGetNextInLayout() )
+		if( !window->winIsHidden() && TheWindowManager->winSendInputMsg( window, GWM_CHAR, KEY_ESC, KEY_STATE_UP ) == MSG_HANDLED )
+			return TRUE;
+	return uaPressBack();
 }

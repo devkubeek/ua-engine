@@ -46,9 +46,11 @@ int GeneralsXBrowserShouldHoldMatch(void);
 #endif
 
 #include "Common/AudioAffect.h"
+#include "Common/UASpike.h"
 #include "Common/AudioHandleSpecialValues.h"
 #include "Common/BuildAssistant.h"
 #include "Common/CRCDebug.h"
+#include "GameClient/UASelfTest.h"
 #include "Common/FramePacer.h"
 #include "Common/GameAudio.h"
 #include "Common/GameEngine.h"
@@ -107,7 +109,10 @@ int GeneralsXBrowserShouldHoldMatch(void);
 #include "GameClient/CampaignManager.h"
 #include "GameClient/GameWindowTransitions.h"
 
+#include "GameClient/UAAnnounce.h"
 #include "GameClient/UAWeather.h"
+#include "GameLogic/UAMud.h"
+#include "GameLogic/UAArmies.h"
 #include "GameLogic/AI.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/CaveSystem.h"
@@ -204,7 +209,8 @@ enum
 	LOAD_PROGRESS_POST_PATHFINDER_NEW_MAP = LOAD_PROGRESS_POST_BRIDGE_LOAD + 1,
 
 	LOAD_PROGRESS_LOOP_ALL_THE_FREAKN_OBJECTS = LOAD_PROGRESS_POST_BRIDGE_LOAD + 1,
-	LOAD_PROGRESS_MAX_ALL_THE_FREAKN_OBJECTS = 80,// THE END OF THE BIG ASS PROGRESS PAUSE
+	LOAD_PROGRESS_MAX_ALL_THE_FREAKN_OBJECTS = 55,	// UA build: was 80, the rest is for warmUp()
+	// THE END OF THE BIG ASS PROGRESS PAUSE
 
 	LOAD_PROGRESS_LOOP_INITIAL_NETWORK_BUILDINGS = LOAD_PROGRESS_MAX_ALL_THE_FREAKN_OBJECTS + 1,  // Increment the next one by at least MAX_SLOTS
 	LOAD_PROGRESS_POST_INITIAL_NETWORK_BUILDINGS = LOAD_PROGRESS_LOOP_INITIAL_NETWORK_BUILDINGS + MAX_SLOTS + 1,
@@ -820,6 +826,25 @@ static void populateRandomSideAndColor( GameInfo *game )
 		// clean up random factions
 		Int playerTemplateIdx = slot->getPlayerTemplate();
 		DEBUG_LOG(("Player %d has playerTemplate index %d", i, playerTemplateIdx));
+#ifdef MORE_RANDOM
+		// UA build: on the Rubizh map only the armies of the side of this slot
+		std::vector<Int> choice = startSlots;
+		if (playerTemplateIdx != PLAYERTEMPLATE_OBSERVER && UAArmies_onMap(game->getMap()))
+		{
+			const Int side = UAArmies_sideOfSlot(slot);
+			std::vector<Int> ours;
+			for (size_t k = 0; k < startSlots.size(); ++k)
+				if (UAArmies_allowed(ThePlayerTemplateStore->getNthPlayerTemplate(startSlots[k]), side))
+					ours.push_back(startSlots[k]);
+			if (!ours.empty())
+			{
+				choice = ours;
+				// the self-test may force any army on any side
+				if (playerTemplateIdx >= 0 && !UASelfTest_on() && !UAArmies_allowed(ThePlayerTemplateStore->getNthPlayerTemplate(playerTemplateIdx), side))
+					playerTemplateIdx = PLAYERTEMPLATE_RANDOM;
+			}
+		}
+#endif
 		while (playerTemplateIdx != PLAYERTEMPLATE_OBSERVER && (playerTemplateIdx < 0 || playerTemplateIdx >= ThePlayerTemplateStore->getPlayerTemplateCount()))
 		{
 			DEBUG_ASSERTCRASH(playerTemplateIdx == PLAYERTEMPLATE_RANDOM, ("Non-random bad playerTemplate %d in slot %d", playerTemplateIdx, i));
@@ -832,8 +857,8 @@ static void populateRandomSideAndColor( GameInfo *game )
 			{
 				GameLogicRandomValue(0, 1);	// ignore result
 			}
-			Int idxIdx = GameLogicRandomValue(0, 1000) % startSlots.size();
-			playerTemplateIdx = startSlots[idxIdx];
+			Int idxIdx = GameLogicRandomValue(0, 1000) % choice.size();
+			playerTemplateIdx = choice[idxIdx];
 #else
 			playerTemplateIdx = GameLogicRandomValue(0, ThePlayerTemplateStore->getPlayerTemplateCount()-1);
 #endif
@@ -1171,6 +1196,13 @@ void GameLogic::updateLoadProgress( Int progress )
 	}
 }
 
+/// UA build: how far TheDisplay->warmUp() is
+void GameLogic::uaWarmUpProgress( Real done )
+{
+	const Int from = LOAD_PROGRESS_POST_STARTING_CAMERA_2, most = LOAD_PROGRESS_END - 1;
+	TheGameLogic->updateLoadProgress(from + REAL_TO_INT_FLOOR((most - from) * clamp(0.0f, done, 1.0f)));
+}
+
 // ------------------------------------------------------------------------------------------------
 /** Delete the load screen */
 // ------------------------------------------------------------------------------------------------
@@ -1203,8 +1235,8 @@ void GameLogic::setGameMode( GameMode mode )
 
 	updateDisplayBusyState();
 }
-// UA build: on the Rubizh maps every player of the West is blue and every player of the East red, like the
-// map's own West and East armies. The side comes from the start spot (the first half of the spots is the West).
+// UA build: on the Rubizh maps the players of the West are shades of blue and those of the East shades of red,
+// like the map's own West and East armies. The side comes from the start spot (the first half is the West).
 static Bool uaRubizhSideColor(const GameSlot *slot, Int *color, Int *night)
 {
 	if (TheGameInfo == nullptr || slot == nullptr)
@@ -1221,8 +1253,8 @@ static Bool uaRubizhSideColor(const GameSlot *slot, Int *color, Int *night)
 	if (n < 2)
 		n = 2;
 	const Bool west = pos < n / 2;
-	*color = west ? (Int)0xFF2E6FE0 : (Int)0xFFD83A2E;
-	*night = west ? (Int)0xFF1E4AA0 : (Int)0xFF9A281F;
+	const Int place = (pos - (west ? 0 : n / 2)) % UA_SIDE_SEATS;
+	UAArmies_seatColor((west ? 0 : UA_SIDE_SEATS) + place, color, night);
 	return TRUE;
 }
 
@@ -1244,6 +1276,14 @@ void GameLogic::startNewGame( Bool loadingSaveGame )
 			TheGameEngine->setQuitting(TRUE);
 		}
 	}
+}
+
+/// UA build: is this thing of the map only a picture on this computer (a prop) and no object; the same answer for a new game and a loaded one
+static Bool isClientProp( const ThingTemplate *thingTemplate, Bool forceFluffToProp )
+{
+	// Objects that are cleared by building, but aren't fences, are fluff. jba. [7/14/2003]
+	const Bool isFluff = thingTemplate->isKindOf(KINDOF_CLEARED_BY_BUILD) && thingTemplate->getFenceWidth() == 0.0f;
+	return thingTemplate->isKindOf(KINDOF_PROP) || (isFluff && forceFluffToProp);
 }
 
 void GameLogic::tryStartNewGame( Bool loadingSaveGame )
@@ -2010,6 +2050,10 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		forceFluffToProp = TRUE; // Always do client side fluff - faster, and syncs properly. jba.
 	}
 
+	// UA build: a saved game brings its own switch (PartitionManager::xfer)
+	UASight_newGame(TheGameInfo ? TheGameInfo->getSight() : TRUE, useTrees);
+	UAMud_newGame();
+
 	if( loadingSaveGame ) {
 		// Loading a loadingSaveGame, need to add the trees to the client. jba. [8/11/2003]
 		for (MapObject *pMapObj = MapObject::getFirstMapObject(); pMapObj; pMapObj = pMapObj->getNext())
@@ -2028,6 +2072,11 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 			if (thingTemplate->isKindOf(KINDOF_OPTIMIZED_TREE)) {
 				createOptimizedTree(thingTemplate, &pos, angle);
+			}
+			else if (isClientProp(thingTemplate, forceFluffToProp) && !pMapObj->getFlag(FLAG_BRIDGE_FLAGS) && !pMapObj->getFlag(FLAG_ROAD_FLAGS) && !thingTemplate->isBridgeLike()) {
+				// UA build: props are no objects and not in the save, so all rocks and small things were gone after loading.
+				// The order is the one of a new game: W3DPropBuffer::xfer then takes away what buildings had cleared.
+				TheTerrainVisual->addProp(thingTemplate, &pos, angle);
 			}
 		}
 	}
@@ -2075,15 +2124,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			}
 
 #if 1
-			Bool isProp = thingTemplate->isKindOf(KINDOF_PROP);
-			Bool isFluff = false;
-			if (thingTemplate->isKindOf(KINDOF_CLEARED_BY_BUILD)) {
-				if (thingTemplate->getFenceWidth() == 0.0f) {
-					// Objects that are cleared by building, but aren't fences, are fluff. jba. [7/14/2003]
-					isFluff = true;
-				}
-			}
-			if (isProp || (isFluff && forceFluffToProp)) {
+			if (isClientProp(thingTemplate, forceFluffToProp)) {
 				TheTerrainVisual->addProp(thingTemplate, &pos, angle);
 				continue;
 			}
@@ -2417,6 +2458,11 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		}
 	}
 #endif
+
+	// UA build: models, textures and shaders now, not in the first pictures of the match. In a network match the others see the bar
+	// go on, and nobody starts before all are here.
+	if (m_loadScreen && m_gameMode != GAME_SHELL)
+		TheDisplay->warmUp(!loadingSaveGame, uaWarmUpProgress);
 
 	updateLoadProgress(LOAD_PROGRESS_END);
 
@@ -2924,6 +2970,8 @@ void GameLogic::processCommandList( CommandList *list )
 			}
 		}
 
+		if (!sawCRCMismatch)
+			++UASelfTest_sameStates;		// UA build: the self-test shows that the states were really compared
 		if (sawCRCMismatch)
 		{
 			// GeneralsX @build GitHubCopilot 12/04/2026 Dump frame CRC set to stderr so Linux/macOS logs can be compared directly.
@@ -4033,6 +4081,10 @@ void GameLogic::update()
 	ScopedFPUGuard fpuGuard;
 
 	LatchRestore<Bool> inUpdateLatch(m_isInUpdate, TRUE);
+	{
+		UASpike spike("logic: self-test", 5.0);
+		UASelfTest_logic();
+	}
 #ifdef DO_UNIT_TIMINGS
 	unitTimings();
 #endif
@@ -4077,9 +4129,21 @@ void GameLogic::update()
 
 	// update (execute) scripts
 	{
+		UASpike spike("logic: scripts", 5.0);
 		TheScriptEngine->UPDATE();
 	}
-	UAWeather_logicUpdate();
+	{
+		UASpike spike("logic: weather", 5.0);
+		UAWeather_logicUpdate();
+	}
+	{
+		UASpike spike("logic: sight", 5.0);
+		UASight_logicUpdate();
+	}
+	{
+		UASpike spike("logic: announcements", 5.0);
+		UAAnnounce_logicUpdate();
+	}
 
 	// TheSuperHackers @info Updates the frozen time status because it may have changed after the script engine update.
 	TheFramePacer->setTimeFrozen(TheGameEngine->isTimeFrozen());
@@ -4090,6 +4154,7 @@ void GameLogic::update()
 	// Note - TerrainLogic update needs to happen after ScriptEngine update, but before object updates.  jba.
 	// This way changes in bridges are noted in the script engine before being cleared in TerrainLogic->update
 	{
+		UASpike spike("logic: terrain", 5.0);
 		TheTerrainLogic->UPDATE();
 	}
 
@@ -4116,7 +4181,10 @@ void GameLogic::update()
 
 	if (generateForSolo || generateForMP)
 	{
-		m_CRC = getCRC( CRC_RECALC );
+		{
+			UASpike spike("logic: checksum", 5.0);
+			m_CRC = getCRC( CRC_RECALC );
+		}
 
 		// TheSuperHackers @tweak Caball009 30/09/2026 Playback CRC is now separate from regular CRC,
 		// removing the need for the second parameter used to distinguish them. Older clients can still
@@ -4144,11 +4212,13 @@ void GameLogic::update()
 
 	// Update the Recorder
 	{
+		UASpike spike("logic: recorder", 5.0);
 		TheRecorder->UPDATE();
 	}
 
 	// process client commands
 	{
+		UASpike spike("logic: orders", 5.0);
 		processCommandList( TheCommandList );
 	}
 
@@ -4186,6 +4256,7 @@ void GameLogic::update()
 #endif
 
 	{
+		UASpike spike("logic: objects", 5.0);
 		while (!m_sleepyUpdates.empty())
 		{
 			UpdateModulePtr u = peekSleepyUpdate();
@@ -4240,16 +4311,19 @@ void GameLogic::update()
 
 	// update the Artificial Intelligence system
 	{
+		UASpike spike("logic: AI and paths", 5.0);
 		TheAI->UPDATE();
 	}
 
 	// production updates
 	{
+		UASpike spike("logic: buildings in work", 5.0);
 		TheBuildAssistant->UPDATE();
 	}
 
 	// update partition info
 	{
+		UASpike spike("logic: partition", 5.0);
 		ThePartitionManager->UPDATE();
 	}
 
@@ -4257,8 +4331,10 @@ void GameLogic::update()
 	// End of frame clean-up
 	//
 
+	UASpike rest("logic: the dead", 5.0);
 	// destroy all pending objects
 	processDestroyList();
+	rest.next("logic: end of the step", 5.0, nullptr);
 
 	// reset the command list, destroying all messages
 	TheCommandList->reset();

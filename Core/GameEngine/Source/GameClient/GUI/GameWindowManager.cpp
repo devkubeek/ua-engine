@@ -37,6 +37,8 @@
 #include "Common/Language.h"
 #include "GameClient/Display.h"
 #include "GameClient/GameWindowManager.h"
+#include "GameClient/UAScreens.h"
+#include "GameClient/UAFront.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/DisplayStringManager.h"
@@ -830,6 +832,10 @@ WinInputReturnCode GameWindowManager::winProcessMouseEvent( GameWindowMessage ms
 	Int dx, dy;
 	Bool clearGrabWindow = FALSE;
 
+	// UA build: the logo of a page lies over its windows and leads to the main screen
+	if( UAFront_logoMouse( msg ) )
+		return WIN_INPUT_USED;
+
 	// pack mouse coords into one entity for message passing
 	packedMouseCoords = SHORTTOLONG( mousePos->x, mousePos->y );
 
@@ -1607,6 +1613,36 @@ void GameWindowManager::winSetLoneWindow( GameWindow *window )
 }
 
 //-------------------------------------------------------------------------------------------------
+Bool GameWindowManager::uaEscape()
+{
+	if( m_loneWindow )
+	{
+		winSetLoneWindow( nullptr );
+		return TRUE;
+	}
+
+	if( !m_modalHead || !m_modalHead->window )
+		return FALSE;
+
+	static const char *const BUTTONS[] =
+	{
+		"MessageBox.wnd:ButtonNo", "MessageBox.wnd:ButtonCancel", "MessageBox.wnd:ButtonOk",
+		"QuitMessageBox.wnd:ButtonNo", "QuitMessageBox.wnd:ButtonCancel", "QuitMessageBox.wnd:ButtonOk"
+	};
+	for( const char *name : BUTTONS )
+	{
+		const NameKeyType id = TheNameKeyGenerator->nameToKey( name );
+		GameWindow *button = winGetWindowFromId( m_modalHead->window, id );
+		if( button && !button->winIsHidden() && button->winGetOwner() )
+		{
+			winSendSystemMsg( button->winGetOwner(), GBM_SELECTED, (WindowMsgData)button, id );
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+//-------------------------------------------------------------------------------------------------
 /** Create a Modal Message Box */
 //-------------------------------------------------------------------------------------------------
 GameWindow *GameWindowManager::gogoMessageBox(Int x, Int y, Int width, Int height, UnsignedShort buttonFlags,
@@ -1782,6 +1818,8 @@ GameWindow *GameWindowManager::gogoMessageBox(Int x, Int y, Int width, Int heigh
 	//make sure the dialog is showing and bring it to the top
 	parent->winHide(FALSE);
 	parent->winBringToTop();
+
+	UAScreens_message( trueParent, useLogo ? "QuitMessageBox.wnd" : "MessageBox.wnd", titleString, bodyString, (buttonFlags & MSG_BOX_YES) != 0 );
 
 	//Changed By Chris
 	return trueParent;

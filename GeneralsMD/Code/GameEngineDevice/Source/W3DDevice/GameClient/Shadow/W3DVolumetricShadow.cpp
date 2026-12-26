@@ -39,6 +39,9 @@
 
 // USER INCLUDES //////////////////////////////////////////////////////////////
 #include "WWLib/always.h"
+#include "Common/UASpike.h"
+#include <algorithm>
+#include <vector>
 #include "GameClient/View.h"
 #include "WW3D2/camera.h"
 #include "WW3D2/light.h"
@@ -639,6 +642,37 @@ class W3DShadowGeometry : public RefCountClass, public	HashableClass
 
 #define MAX_SHADOW_VOLUME_VERTS 16384
 
+/** UA build: the first vertex at the same place, for every vertex; returns how many places there are. Comparing each with
+each took most of the 100 ms that the first soldier of a kind cost, because our soldiers have thousands of vertices. */
+static Int uaWeldVertices(const Vector3 *verts, Int count, UnsignedShort *parent)
+{
+	static UnsignedShort first[MAX_SHADOW_VOLUME_VERTS * 4];	// a hash table of places, a power of two
+	const UnsignedInt mask = ARRAY_SIZE(first) - 1;
+	memset(first, 0xff, sizeof(first));
+	Int places = 0;
+	for (Int i = 0; i < count; ++i)
+	{
+		const Vector3 &v = verts[i];
+		UnsignedInt bits[3];
+		memcpy(bits, &v, sizeof(bits));
+		for (UnsignedInt &b : bits)
+			if (b == 0x80000000u)
+				b = 0;		// minus zero is the same place
+		UnsignedInt at = bits[0] * 73856093u ^ bits[1] * 19349663u ^ bits[2] * 83492791u;
+		at = (at ^ (at >> 15)) * 2654435761u;
+		at = (at ^ (at >> 13)) & mask;
+		while (first[at] != 0xffff && !(verts[first[at]].X == v.X && verts[first[at]].Y == v.Y && verts[first[at]].Z == v.Z))
+			at = (at + 1) & mask;
+		if (first[at] == 0xffff)
+		{
+			first[at] = (UnsignedShort)i;
+			++places;
+		}
+		parent[i] = first[at];
+	}
+	return places;
+}
+
 Int W3DShadowGeometry::initFromHLOD(RenderObjClass *robj)
 {
 	HLodClass *hlod=(HLodClass *)robj;
@@ -646,7 +680,7 @@ Int W3DShadowGeometry::initFromHLOD(RenderObjClass *robj)
 	//vertices are removed.
 	UnsignedShort vertParent[MAX_SHADOW_VOLUME_VERTS];
 
-	Int i,j,k,newVertexCount;
+	Int i,newVertexCount;
 
 	Int top = hlod->Get_LOD_Count()-1;
 	W3DShadowGeometryMesh *geomMesh=&m_meshList[m_meshCount];
@@ -681,29 +715,8 @@ Int W3DShadowGeometry::initFromHLOD(RenderObjClass *robj)
 			if (geomMesh->m_numVerts > MAX_SHADOW_VOLUME_VERTS)
 				return FALSE;	//too many vertices to process
 
-			//reset index of all vertices
-			memset(vertParent,0xffffffff,sizeof(vertParent));
-			newVertexCount=geomMesh->m_numVerts;
 			//Find all duplicated vertices.
-			for (j=0; j<geomMesh->m_numVerts; j++)
-			{
-				if (vertParent[j] != 0xffff)
-					continue;	//this vertex has already been processed
-
-				const Vector3 *v_curr=&geomMesh->m_verts[j];
-
-				for (k=j+1; k<geomMesh->m_numVerts; k++)
-				{
-					Vector3 len(*v_curr - geomMesh->m_verts[k]);
-					if (len.Length2() == 0)
-					{
-						//found duplicate vertex
-						vertParent[k]=j;
-						newVertexCount--;	//decrease total vertices since duplicate found.
-					}
-				}
-				vertParent[j]=j;	//first instance of new vertex
-			}
+			newVertexCount=uaWeldVertices(geomMesh->m_verts, geomMesh->m_numVerts, vertParent);
 			geomMesh->m_parentVerts = NEW UnsignedShort[geomMesh->m_numVerts];
 			memcpy(geomMesh->m_parentVerts,vertParent,sizeof(UnsignedShort)*geomMesh->m_numVerts);
 			geomMesh->m_numVerts=newVertexCount;	//adjust actual vertex count to ignore duplicates
@@ -758,14 +771,14 @@ Int W3DShadowGeometry::initFromHLOD(RenderObjClass *robj)
 				memset(vertParent,0xffffffff,sizeof(vertParent));
 				newVertexCount=geomMesh->m_numVerts;
 				//Find all duplicated vertices.
-				for (j=0; j<geomMesh->m_numVerts; j++)
+				for (Int j=0; j<geomMesh->m_numVerts; j++)
 				{
 					if (vertParent[j] != 0xffff)
 						continue;	//this vertex has already been processed
 
 					const Vector3 *v_curr=&geomMesh->m_verts[j];
 
-					for (k=j+1; k<geomMesh->m_numVerts; k++)
+					for (Int k=j+1; k<geomMesh->m_numVerts; k++)
 					{
 						Vector3 len(*v_curr - geomMesh->m_verts[k]);
 						if (len.Length2() == 0)
@@ -838,29 +851,9 @@ Int W3DShadowGeometry::initFromHLOD(RenderObjClass *robj)
 			if (geomMesh->m_numVerts > MAX_SHADOW_VOLUME_VERTS)
 				return FALSE;	//too many vertices to process
 
-			//reset index of all vertices
-			memset(vertParent,0xffffffff,sizeof(vertParent));
-			newVertexCount=geomMesh->m_numVerts;
 			//Find all duplicated vertices. A skin's duplicates are duplicated in the bind pose and stay
 			//welded in every pose, since both copies are driven by the same bone weights.
-			for (j=0; j<geomMesh->m_numVerts; j++)
-			{
-				if (vertParent[j] != 0xffff)
-					continue;	//this vertex has already been processed
-
-				const Vector3 *v_curr=&geomMesh->m_verts[j];
-
-				for (k=j+1; k<geomMesh->m_numVerts; k++)
-				{
-					Vector3 len(*v_curr - geomMesh->m_verts[k]);
-					if (len.Length2() == 0)
-					{	//found duplicate vertex
-						vertParent[k]=j;
-						newVertexCount--;	//decrease total vertices since duplicate found.
-					}
-				}
-				vertParent[j]=j;	//first instance of new vertex
-			}
+			newVertexCount=uaWeldVertices(geomMesh->m_verts, geomMesh->m_numVerts, vertParent);
 			geomMesh->m_parentVerts = NEW UnsignedShort[geomMesh->m_numVerts];
 			memcpy(geomMesh->m_parentVerts,vertParent,sizeof(UnsignedShort)*geomMesh->m_numVerts);
 			geomMesh->m_numVerts=newVertexCount;	//adjust actual vertex count to ignore duplicates
@@ -888,7 +881,7 @@ Int W3DShadowGeometry::initFromMesh(RenderObjClass *robj)
 	//vertices are removed.
 	UnsignedShort vertParent[MAX_SHADOW_VOLUME_VERTS];
 
-	Int j,k,newVertexCount;
+	Int newVertexCount;
 	W3DShadowGeometryMesh *geomMesh=&m_meshList[m_meshCount];
 
 	assert (m_meshCount < MAX_SHADOW_CASTER_MESHES);
@@ -912,29 +905,8 @@ Int W3DShadowGeometry::initFromMesh(RenderObjClass *robj)
 	if (geomMesh->m_numVerts > MAX_SHADOW_VOLUME_VERTS)
 		return FALSE;	//too many vertices to process
 
-	//reset index of all vertices
-	memset(vertParent,0xffffffff,sizeof(vertParent));
-	newVertexCount=geomMesh->m_numVerts;
 	//Find all duplicated vertices.
-	for (j=0; j<geomMesh->m_numVerts; j++)
-	{
-		if (vertParent[j] != 0xffff)
-			continue;	//this vertex has already been processed
-
-		const Vector3 *v_curr=&geomMesh->m_verts[j];
-
-		for (k=j+1; k<geomMesh->m_numVerts; k++)
-		{
-			Vector3 len(*v_curr - geomMesh->m_verts[k]);
-			if (len.Length2() == 0)
-			{
-				//found duplicate vertex
-				vertParent[k]=j;
-				newVertexCount--;	//decrease total vertices since duplicate found.
-			}
-		}
-		vertParent[j]=j;	//first instance of new vertex
-	}
+	newVertexCount=uaWeldVertices(geomMesh->m_verts, geomMesh->m_numVerts, vertParent);
 
 	geomMesh->m_parentVerts = NEW UnsignedShort[geomMesh->m_numVerts];
 	memcpy(geomMesh->m_parentVerts,vertParent,sizeof(UnsignedShort)*geomMesh->m_numVerts);
@@ -1077,6 +1049,28 @@ void W3DShadowGeometryMesh::buildPolygonNeighbors()
 
 	}
 
+	// UA build: only polygons with a common vertex can be neighbors, so keep the polygons of every vertex, in order
+	std::vector<Int> firstOfVertex(m_numSourceVerts + 1, 0), ofVertex(m_numPolyNeighbors * 3), candidates;
+	for( i = 0; i < m_numPolyNeighbors; i++ )
+	{
+		Short poly[ 3 ];
+		GetPolygonIndex( i, poly );
+		for( j = 0; j < 3; j++ )
+			++firstOfVertex[ poly[ j ] + 1 ];
+	}
+	for( i = 0; i < m_numSourceVerts; i++ )
+		firstOfVertex[ i + 1 ] += firstOfVertex[ i ];
+	{
+		std::vector<Int> next(firstOfVertex);
+		for( i = 0; i < m_numPolyNeighbors; i++ )
+		{
+			Short poly[ 3 ];
+			GetPolygonIndex( i, poly );
+			for( j = 0; j < 3; j++ )
+				ofVertex[ next[ poly[ j ] ]++ ] = i;
+		}
+	}
+
 	// assign polygon data for each of our polygons
 	for( i = 0; i < m_numPolyNeighbors; i++ )
 	{
@@ -1087,9 +1081,16 @@ void W3DShadowGeometryMesh::buildPolygonNeighbors()
 		GetPolygonIndex( i, poly );
 		const Vector3& vNorm=GetPolygonNormal(i);
 
+		candidates.clear();
+		for( j = 0; j < 3; j++ )
+			candidates.insert( candidates.end(), ofVertex.begin() + firstOfVertex[ poly[ j ] ], ofVertex.begin() + firstOfVertex[ poly[ j ] + 1 ] );
+		std::sort( candidates.begin(), candidates.end() );
+		candidates.erase( std::unique( candidates.begin(), candidates.end() ), candidates.end() );
+
 		// find the neighbors of this polygon
-		for( j = 0; j < m_numPolyNeighbors; j++ )
+		for( size_t candidate = 0; candidate < candidates.size(); candidate++ )
 		{
+			j = candidates[ candidate ];
 			Int a, b;
 			Int index1, index2;
 			Int index1Pos[2]; //positions of shared edge vertices in triangle list. (0,1 or 2)
@@ -1504,6 +1505,45 @@ void W3DVolumetricShadow::RenderMeshVolume(Int meshIndex, Int lightIndex, const 
 
 }
 
+/** UA build: room for the biggest single shadow volume. The buffers were made for the models of 2003 (4096 corners); the volume of a detailed one
+is larger and was written past their end, which broke the memory of the game while a match was loading. false: it can not be drawn. */
+static Bool uaRoomForVolume(LPDIRECT3DDEVICE8 dev, Int numVerts, Int numIndex, const char *model)
+{
+	if (numVerts > SHADOW_VERTEX_SIZE || numIndex > SHADOW_INDEX_SIZE)
+		fprintf(stderr, "[SHADOW] more room for the volume of %s: %d corners, %d indices\n", model, numVerts, numIndex);
+	if (shadowVertexBufferD3D == nullptr || shadowIndexBufferD3D == nullptr || numVerts > 65536)
+		return FALSE;
+	if (numVerts > SHADOW_VERTEX_SIZE)
+	{
+		Int size = SHADOW_VERTEX_SIZE;
+		while (size < numVerts)
+			size *= 2;
+		LPDIRECT3DVERTEXBUFFER8 larger = nullptr;
+		if (FAILED(dev->CreateVertexBuffer(size*sizeof(SHADOW_DYNAMIC_VOLUME_VERTEX), D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC, 0, D3DPOOL_DEFAULT, &larger)))
+			return FALSE;
+		if (lastActiveVertexBuffer == shadowVertexBufferD3D)
+			lastActiveVertexBuffer = nullptr;
+		shadowVertexBufferD3D->Release();
+		shadowVertexBufferD3D = larger;
+		SHADOW_VERTEX_SIZE = size;
+		nShadowVertsInBuf = size;		// full: the next one begins it anew
+	}
+	if (numIndex > SHADOW_INDEX_SIZE)
+	{
+		Int size = SHADOW_INDEX_SIZE;
+		while (size < numIndex)
+			size *= 2;
+		LPDIRECT3DINDEXBUFFER8 larger = nullptr;
+		if (FAILED(dev->CreateIndexBuffer(size*sizeof(WORD), D3DUSAGE_WRITEONLY|D3DUSAGE_DYNAMIC, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &larger)))
+			return FALSE;
+		shadowIndexBufferD3D->Release();
+		shadowIndexBufferD3D = larger;
+		SHADOW_INDEX_SIZE = size;
+		nShadowIndicesInBuf = size;
+	}
+	return TRUE;
+}
+
 void W3DVolumetricShadow::RenderDynamicMeshVolume(Int meshIndex, Int lightIndex, const Matrix3D *meshXform)
 {
 	Geometry *geometry;
@@ -1535,6 +1575,8 @@ void W3DVolumetricShadow::RenderDynamicMeshVolume(Int meshIndex, Int lightIndex,
 	if( numVerts == 0 || numPolys == 0 )
 		return;
 
+	if (!uaRoomForVolume(m_pDev, numVerts, numIndex, m_robj ? m_robj->Get_Name() : ""))
+		return;
 
 	if (nShadowVertsInBuf > (SHADOW_VERTEX_SIZE-numVerts))	//check if room for model verts
 	{
@@ -3790,8 +3832,8 @@ void W3DVolumetricShadowManager::renderShadows( Bool forceStencilFill )
 
  		//According to Nvidia there's a D3D bug that happens if you don't start with a
  		//new dynamic VB each frame - so we force a DISCARD by overflowing the counter.
- 		nShadowIndicesInBuf = 0xffff;
- 		nShadowVertsInBuf = 0xffff;
+ 		nShadowIndicesInBuf = SHADOW_INDEX_SIZE;
+ 		nShadowVertsInBuf = SHADOW_VERTEX_SIZE;
 
 		//Set W3D to some known state
 		VertexMaterialClass *vmat=VertexMaterialClass::Get_Preset(VertexMaterialClass::PRELIT_DIFFUSE);
@@ -4406,6 +4448,8 @@ int W3DShadowGeometryManager::Load_Geom(RenderObjClass *robj, const char *name)
 
 	newgeom->Set_Name(name);
 
+	{
+	UASpike spike("late: shadow volume of a new model", 4.0);
 	switch (robj->Class_ID())
 	{
 		case RenderObjClass::CLASSID_HLOD:
@@ -4417,6 +4461,7 @@ int W3DShadowGeometryManager::Load_Geom(RenderObjClass *robj, const char *name)
 		default:
 			break;	//unknown render object type
 	};
+	}
 
 	if (res != TRUE)
 	{

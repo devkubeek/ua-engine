@@ -51,6 +51,8 @@
 #include "Common/StatsCollector.h"
 #include "Common/Radar.h"
 
+#include "GameLogic/UACoalition.h"
+#include "GameLogic/UAShop.h"
 #include "GameLogic/AIPathfind.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Locomotor.h"
@@ -826,6 +828,17 @@ void GameLogic::logicMessageDispatcher( GameMessage *msg, void *userData )
 		case GameMessage::MSG_SELF_DESTRUCT:
 		{
 			onSelfDestruct(msg);
+			break;
+		}
+		case GameMessage::MSG_UA_COALITION:
+		{
+			UACoalition_order(getMessagePlayer(msg), msg->getArgument(0)->integer, msg->getArgument(1)->integer, msg->getArgument(2)->integer,
+				msg->getArgument(3)->location);
+			break;
+		}
+		case GameMessage::MSG_UA_SHOP:
+		{
+			UAShop_order(getMessagePlayer(msg), msg->getArgument(0)->integer, msg->getArgument(1)->objectID, msg->getArgument(2)->location);
 			break;
 		}
 		case GameMessage::MSG_SET_REPLAY_CAMERA:

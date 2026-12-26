@@ -213,6 +213,7 @@ enum WeaponBonusConditionType CPP_11(: Int)
 	WEAPONBONUSCONDITION_FRENZY_ONE,
 	WEAPONBONUSCONDITION_FRENZY_TWO,
 	WEAPONBONUSCONDITION_FRENZY_THREE,
+	WEAPONBONUSCONDITION_TARGET_MARKED, // Rubizh: the target is lit by a scout drone
 
 	WEAPONBONUSCONDITION_COUNT
 };
@@ -251,6 +252,7 @@ static const char *const TheWeaponBonusNames[] =
 	"FRENZY_ONE",
 	"FRENZY_TWO",
 	"FRENZY_THREE",
+	"TARGET_MARKED",
 
 	nullptr
 };
@@ -451,6 +453,7 @@ public:
 	Int getContinuousFireTwoShotsNeeded() const { return m_continuousFireTwoShotsNeeded; }
 	UnsignedInt getContinuousFireCoastFrames() const { return m_continuousFireCoastFrames; }
  	UnsignedInt getAutoReloadWhenIdleFrames() const { return m_autoReloadWhenIdleFrames; }
+	Bool uaIsVolley() const { return m_uaVolley; }		// UA build
 	UnsignedInt getSuspendFXDelay() const { return m_suspendFXDelay; }
 
 	const FXList* getFireFX(VeterancyLevel v) const { return m_fireFXs[v]; }
@@ -546,6 +549,7 @@ private:
 	Int m_continuousFireOneShotsNeeded;			///< How many consecutive shots will give my owner the ContinuousFire Property
 	Int m_continuousFireTwoShotsNeeded;			///< How many consecutive shots will give my owner the ContinuousFireTwo Property
 	SimulationFrameValue<UnsignedInt> m_continuousFireCoastFrames;///< How long after we should have shot should we start to wind down from Continuous fire mode
+	Bool m_uaVolley = FALSE;								///< UA build: every full clip starts at the first barrel, one tube for each rocket
 	SimulationFrameValue<UnsignedInt> m_autoReloadWhenIdleFrames;	///< How long we have to wait after our last shot to force a reload
 	Int m_shotsPerBarrel;										///< If non zero, don't cycle through your launch points every shot, mod the shot by this to get even chucks of firing
 	Int m_antiMask;													///< what we can target
@@ -676,6 +680,7 @@ public:
 
 	// do not ever use this unless you are weaponset.cpp
 	void setPossibleNextShotFrame( UnsignedInt frameNum ) { m_whenWeCanFireAgain = frameNum; }
+	void uaHold() { m_status = BETWEEN_FIRING_SHOTS; }	///< UA build: until the frame of the next shot (UADrive.cpp)
 	void setPreAttackFinishedFrame( UnsignedInt frameNum ) { m_whenPreAttackFinished = frameNum; }
 	void setLastReloadStartedFrame( UnsignedInt frameNum ) { m_whenLastReloadStarted = frameNum; }
 

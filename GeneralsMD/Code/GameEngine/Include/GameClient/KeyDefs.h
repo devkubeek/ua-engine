@@ -221,6 +221,10 @@ enum KeyDefType CPP_11(: UnsignedByte)
 	KEY_CIRCUMFLEX 					= DIK_CIRCUMFLEX,
 	KEY_KANJI 							= DIK_KANJI,
 
+	// UA build: the buttons at the side of a mouse come as keys ------------------
+	KEY_MOUSE4							= 0xF0,
+	KEY_MOUSE5							= 0xF1,
+
 	// specials -------------------------------------------------------------------
 	KEY_NONE								= 0x00,		///< to report end of key stream
 	KEY_LOST								= 0xFF,		///< to report lost keyboard focus

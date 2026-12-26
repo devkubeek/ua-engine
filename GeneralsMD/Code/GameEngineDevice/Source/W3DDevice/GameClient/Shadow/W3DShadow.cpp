@@ -40,6 +40,7 @@
 #include "WW3D2/hlod.h"
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
+#include "W3DDevice/GameClient/W3DPostProcess.h"
 #include "W3DDevice/GameClient/HeightMap.h"
 #include "d3dx8math.h"
 #include "Common/GlobalData.h"
@@ -112,7 +113,7 @@ void DoShadows(RenderInfoClass & rinfo, Bool stencilPass)
 				projectionCount=TheW3DProjectedShadowManager->renderShadows(rinfo);
 	}
 
-	if (stencilPass == TRUE && TheW3DVolumetricShadowManager)
+	if (stencilPass == TRUE && TheW3DVolumetricShadowManager && !(TheW3DPostProcess && TheW3DPostProcess->haveSunMap()))	// UA build: the shadow map has them all
 	{
 
 //		TheW3DShadowManager->loadTerrainShadows();

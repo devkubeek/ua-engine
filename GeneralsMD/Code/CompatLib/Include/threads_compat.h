@@ -75,10 +75,10 @@ inline void EnterCriticalSection(CRITICAL_SECTION *cs) {
 inline void LeaveCriticalSection(CRITICAL_SECTION *cs) {
     cs->ref_count--;
     
-    if (cs->ref_count == 0) {
+    if (cs->ref_count == 0)
         cs->owner = 0;
-        pthread_mutex_unlock(&cs->mutex);
-    }
+    // the mutex is recursive and counts by itself: one unlock for each lock, or it stays locked after a nested enter
+    pthread_mutex_unlock(&cs->mutex);
 }
 
 #ifdef __cplusplus

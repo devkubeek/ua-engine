@@ -134,6 +134,7 @@ public:
 	const Image *findImage( NameKeyType namekey ) const; ///< find image based on name key
 	const Image *findImageByName( const AsciiString& name ) const; ///< find image based on name
 	const Image *findImageByName( const char* name ) const; ///< find image based on name
+	const Image *findExactly( const AsciiString& name ) const; ///< UA build: for the reader of the INI files, never the English twin
 
   /// adds the given image to the collection, transfers ownership to this object
   void addImage(Image *image);
@@ -149,6 +150,7 @@ public:
 
 protected:
   ImageMap m_imageMap;  ///< maps named keys to images
+  ImageMap m_english;   ///< UA build: English twins under the key of the usual name, they belong to m_imageMap
 };
 
 // INLINING ///////////////////////////////////////////////////////////////////////////////////////

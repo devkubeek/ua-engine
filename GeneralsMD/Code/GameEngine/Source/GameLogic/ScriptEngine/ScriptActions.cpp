@@ -29,6 +29,7 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include "Common/UASpike.h"
 #include "Common/AudioAffect.h"
 #include "Common/AudioHandleSpecialValues.h"
 #include "Common/FramePacer.h"
@@ -46,7 +47,9 @@
 #include "Common/Team.h"
 #include "Common/Upgrade.h"
 
+#include "GameClient/UAMusic.h"
 #include "GameClient/UAFeed.h"
+#include "GameClient/UAMoment.h"
 #include "GameClient/Anim2D.h"
 #include "GameClient/CampaignManager.h"
 #include "GameClient/CommandXlat.h"
@@ -217,7 +220,7 @@ void ScriptActions::doVictory()
 		Bool showObserverWindow = localPlayer->isPlayerObserver() || TheScriptEngine->hasShownMPLocalDefeatWindow();
 		if(showObserverWindow)
 			m_messageWindow = TheWindowManager->winCreateFromScript("Menus/ObserverQuit.wnd");
-		else
+		else if (!UAMoment_end())
 		{
 			m_messageWindow = TheWindowManager->winCreateFromScript("Menus/Victorious.wnd");
 		}
@@ -241,7 +244,7 @@ void ScriptActions::doDefeat()
 		Bool showObserverWindow = localPlayer->isPlayerObserver() || TheScriptEngine->hasShownMPLocalDefeatWindow();
 		if(showObserverWindow)
 			m_messageWindow = TheWindowManager->winCreateFromScript("Menus/ObserverQuit.wnd");
-		else
+		else if (!UAMoment_end())
 		{
 			m_messageWindow = TheWindowManager->winCreateFromScript("Menus/Defeat.wnd");
 		}
@@ -3375,6 +3378,13 @@ void ScriptActions::doAmbientSoundsPause(Bool pausing)	// if true, then pause, i
 //-------------------------------------------------------------------------------------------------
 void ScriptActions::doMusicTrackChange(const AsciiString& newTrackName, Bool fadeout, Bool fadein)
 {
+	// UA build: on our map the music follows the match (UAMusic.cpp), a script must not break into it
+	if (UAMusic_leads())
+	{
+		TheScriptEngine->setCurrentTrackName(newTrackName);
+		return;
+	}
+
 	// Stop playing the music
 	if (fadeout) {
 		TheAudio->removeAudioEvent(AHSV_StopTheMusicFade);
@@ -6624,6 +6634,25 @@ void ScriptActions::doNamedSetTrainHeld( const AsciiString &locoName, const Bool
 //-------------------------------------------------------------------------------------------------
 void ScriptActions::executeAction( ScriptAction *pAction )
 {
+	// self-test: which action makes the game jerk?
+	struct Watch
+	{
+		ScriptAction *act;
+		UASpike::Clock::time_point began;
+		Watch(ScriptAction *a) : act(UASpike::on() ? a : nullptr) { if (act) began = UASpike::Clock::now(); }
+		~Watch()
+		{
+			if (!act)
+				return;
+			const double ms = std::chrono::duration<double, std::milli>(UASpike::Clock::now() - began).count();
+			if (ms < 4.0)
+				return;
+			fprintf(stderr, "[SPIKE] script action %d", (Int)act->getActionType());
+			for (Int i = 0; i < act->getNumParameters() && i < 3; ++i)
+				fprintf(stderr, " %s", act->getParameter(i)->getString().str());
+			fprintf(stderr, " %.1f ms\n", ms);
+		}
+	} watch(pAction);
 	switch (pAction->getActionType()) {
 		default:
 			DEBUG_CRASH(("Unknown ScriptAction type %d", pAction->getActionType())); return;

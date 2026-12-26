@@ -1,5 +1,5 @@
 // UA build: our own look of the menus. Drawn by code over the stock art, so no game textures are changed.
-// It works only with a mod that has the picture UA_MenuMain.
+// It works only with a mod that has the pictures of the main screen (UAScenes.h).
 #pragma once
 
 #include "Lib/BaseType.h"
@@ -26,7 +26,13 @@ void UAStyle_button( Int x0, Int y0, Int x1, Int y1, UAStyleState state, Bool pr
 void UAStyle_field( Int x0, Int y0, Int x1, Int y1, UAStyleState state, UnsignedByte alpha = 255 );
 void UAStyle_row( Int x0, Int y0, Int x1, Int y1, Bool selected );
 void UAStyle_frame( Int x0, Int y0, Int x1, Int y1 );
+/// the worn rim of a field, tile or panel, in pixels; see uakit::edge
+void UAStyle_edge( Int x0, Int y0, Int x1, Int y1, Real on = 0.0f, Bool chosen = FALSE, UnsignedByte alpha = 255 );
 Bool UAStyle_isPrimary( const AsciiString& windowName );
+
+/// the scene of the main screen or of the bunker, dimmed: the background of the menus behind their panels
+/// FALSE: the mod has no such picture
+Bool UAStyle_backdrop();
 
 /// makes the map preview of a menu square like the maps, and larger when the caption above it can go (label may be null)
 void UAStyle_squareMap( GameWindow *map, GameWindow *label );

@@ -93,6 +93,9 @@ private:
 	void Make_HLOD_Unique(RenderObjClass *robj, Bool colors);
 	TextureClass * Find_Texture(const char * name, const int color);
 	TextureClass * Recolor_Texture(TextureClass *texture, const int color);
+public:
+	TextureClass * uaPainted(TextureClass *texture, const int look);	///< UA build: UAPaint.h
+private:
 	TextureClass * Recolor_Texture_One_Time(TextureClass *texture, const int color);
 	void Remap_Palette(SurfaceClass *surface, const int color, Bool doPaletteOnly, Bool useAlpha);
 	int replaceAssetTexture(RenderObjClass *robj, TextureClass *oldTex, TextureClass *newTex);

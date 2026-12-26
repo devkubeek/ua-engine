@@ -67,6 +67,7 @@
 #include "Win32Device/Common/Win32GameEngine.h"
 #endif
 #include "Win32Device/Common/GXD3DWin32.h"
+#include "UASplashPicture.h"
 #include "Common/OptionPreferences.h"
 #include "GraphicsDriver/GraphicsDriver.h"
 #include "Common/version.h"
@@ -798,7 +799,6 @@ static LONG WINAPI UnHandledExceptionFilter( struct _EXCEPTION_POINTERS* e_info 
 	{
 		// Create both minimal and full memory dumps
 		TheMiniDumper->TriggerMiniDumpForException(e_info, DumpType_Minimal);
-		TheMiniDumper->TriggerMiniDumpForException(e_info, DumpType_Full);
 	}
 
 	MiniDumper::shutdownMiniDumper();
@@ -896,7 +896,7 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 			GeneralsX::Graphics::preInitGraphicsDriver();
 		}
 #ifdef SAGE_USE_SDL3
-		if(!TheGlobalData->m_headless && gxwin32::initializeSDL3Window(hInstance, "Command and Conquer Generals Zero Hour", IDI_ApplicationIcon, TheSDL3Window, ApplicationHWnd, GeneralsX::Graphics::getActiveGraphicsWindowFlags()) == false)
+		if(!TheGlobalData->m_headless && gxwin32::initializeSDL3Window(hInstance, "RUBIZH", IDI_ApplicationIcon, TheSDL3Window, ApplicationHWnd, GeneralsX::Graphics::getActiveGraphicsWindowFlags()) == false)
 		{
 			return exitcode;
 		}
@@ -954,24 +954,7 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 		if (!TheGlobalData->m_headless)
 		{
 #ifdef SAGE_USE_SDL3
-#if defined(RTS_DEBUG) || defined(RTS_PROFILE_LEGACY)
-			// GeneralsX @bugfix fbraz 27/11/2026 Preserve localized debug/profile splash lookup before falling back to root Install_Final.bmp.
-			char splashPath[_MAX_PATH];
-			const char *splashFileName = "Install_Final.bmp";
-			snprintf(splashPath, sizeof(splashPath), "Data/%s/%s", GetRegistryLanguage().str(), splashFileName);
-			FILE *splashFile = fopen(splashPath, "rb");
-			if (splashFile)
-			{
-				fclose(splashFile);
-				gx::SDL3SplashScreen::show("Command and Conquer Generals Zero Hour", splashPath);
-			}
-			else
-			{
-				gx::SDL3SplashScreen::show("Command and Conquer Generals Zero Hour", splashFileName);
-			}
-#else
-			gx::SDL3SplashScreen::show("Command and Conquer Generals Zero Hour");
-#endif
+			gx::SDL3SplashScreen::showPng("RUBIZH", UA_SPLASH_PNG, sizeof(UA_SPLASH_PNG));
 #endif
 		}
 

@@ -75,6 +75,11 @@ bool canSubmitFrameImpl()
 	return MetalBackend::canSubmitFrameActive();
 }
 
+int warmPipelinesImpl(const char *recipeFile, const char *seed, uint32_t maxMs)
+{
+	return MetalBackend::warmPipelinesActive(recipeFile, seed, maxMs);
+}
+
 ::IDirect3D8 *createDirect3D8Impl(uint32_t)
 {
 	s_lastError.clear();
@@ -118,7 +123,8 @@ const GraphicsDriverDescriptor &getDriverDescriptor()
 		&createDirect3D8Impl,
 		nullptr,
 		&canSubmitFrameImpl,
-		&getLastErrorImpl
+		&getLastErrorImpl,
+		&warmPipelinesImpl
 	};
 	return kDescriptor;
 }

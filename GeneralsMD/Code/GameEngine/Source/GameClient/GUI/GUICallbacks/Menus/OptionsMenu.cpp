@@ -45,8 +45,17 @@
 #include "Common/version.h"
 
 #include "GameClient/ClientInstance.h"
+#include "GameClient/UAGuide.h"
+#include "GameClient/UAHud.h"
+#include "GameClient/UAUnits.h"
+#include "GameClient/UALang.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/UAScreen.h"
+#include "GameClient/UAOptionsPage.h"
+#include <vector>
+#include "GameClient/UASettings.h"
+#include "GameClient/UAStyle.h"
 #include "GameClient/LookAtXlat.h"
 #include "GameClient/WindowLayout.h"
 #include "GameClient/Gadget.h"
@@ -57,6 +66,9 @@
 #include "GameClient/GadgetRadioButton.h"
 #include "GameClient/GadgetSlider.h"
 #include "GameClient/HeaderTemplate.h"
+#ifdef SAGE_USE_SDL3
+#include <SDL3/SDL_filesystem.h>
+#endif
 #include "GameClient/Shell.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/GameWindowManager.h"
@@ -212,6 +224,9 @@ static GameWindow *   radioLow   = nullptr;
 */
 
 DisplaySettings oldDispSettings, newDispSettings;
+AsciiString UAOldResolution;	///< the "Resolution" preference before the change, for the way back in MainMenu.cpp
+static Int uaResolutionShown = -1;	///< the entry of the resolution box when the menu opened
+static GameWindow *uaCheckLimit = nullptr;	///< "not more than 120 pictures a second"
 Bool dispChanged = FALSE;
 extern Int timer;
 extern void DoResolutionDialog();
@@ -247,24 +262,15 @@ static void setDefaults()
 
 	//-------------------------------------------------------------------------------------------------
 	// Resolution
-	//Find index of 800x600 mode.
 	Bool canSelectResolution = (TheGameLogic->isInGame() == FALSE || TheGameLogic->isInShellGame() == TRUE);
 #if defined(SAGE_USE_GAMESPY)
 	canSelectResolution = canSelectResolution && !TheGameSpyInfo;
 #endif
 	if (canSelectResolution) {
-		Int numResolutions = TheDisplay->getDisplayModeCount();
-		Int defaultResIndex=0;
-		for( Int i = 0; i < numResolutions; ++i )
-		{	Int xres,yres,bitDepth;
-			TheDisplay->getDisplayModeDescription(i,&xres,&yres,&bitDepth);
-			if (xres == DEFAULT_DISPLAY_WIDTH && yres == DEFAULT_DISPLAY_HEIGHT)	//keep track of default mode in case we need it.
-			{	defaultResIndex=i;
-				break;
-			}
-		}
-		GadgetComboBoxSetSelectedPos( comboBoxResolution, defaultResIndex );	//should be 800x600 (our lowest supported mode)
+		GadgetComboBoxSetSelectedPos( comboBoxResolution, 0 );	// UA build: the size of the screen
 	}
+	if (uaCheckLimit)
+		GadgetCheckBoxSetChecked( uaCheckLimit, TRUE );
 	}
 
 	//-------------------------------------------------------------------------------------------------
@@ -376,6 +382,71 @@ static void setDefaults()
 	}
 }
 
+// UA build: the stock page starts its lines at five different places. Everything that is drawn near one of the
+// two edges, left half and right half, is moved onto it.
+static void uaAlign( GameWindow *window, const Int edge[2], Int before[2], Int after[2] )
+{
+	for (; window; window = window->winGetNext())
+	{
+		if (window->winIsHidden())
+			continue;
+		uaAlign(window->winGetChild(), edge, before, after);
+
+		Int x, y, w, h, drawn;
+		window->winGetScreenPosition(&x, &y);
+		window->winGetSize(&w, &h);
+		drawn = x;
+		const UnsignedInt style = window->winGetStyle();
+		TextData *const text = BitIsSet(style, GWS_STATIC_TEXT) ? (TextData *)window->winGetUserData() : nullptr;
+		if (text)
+		{
+			if (!text->text || text->text->getTextLength() == 0)
+				continue;
+			drawn += text->centered ? (w - text->text->getWidth()) / 2 : text->leftMargin;
+		}
+		else if (BitIsSet(style, GWS_HORZ_SLIDER))
+		{
+			// the boxes of a slider stand in the middle of its window, see W3DGadgetHorizontalSliderImageDraw
+			const Image *const box = GadgetSliderGetDisabledImageLeft(window);
+			const Int boxW = box ? (Int)(box->getImageWidth() * (TheDisplay->getUILayoutWidth() / (Real)DEFAULT_DISPLAY_WIDTH)) : 0;
+			Int covered = 0;
+			while (boxW > 0 && covered + boxW < w)
+				covered += boxW + 2;
+			if (covered > 0)
+				drawn += (w - covered) / 2;
+		}
+		else if (!BitIsSet(style, GWS_CHECK_BOX) && !BitIsSet(style, GWS_COMBO_BOX))
+			continue;
+
+		for (Int side = 0; side < 2; ++side)
+			if (drawn >= edge[side] - before[side] && drawn <= edge[side] + after[side])
+			{
+				if (text)
+				{
+					text->centered = FALSE;
+					text->leftMargin = 0;
+					drawn = x;
+				}
+				Int px, py;
+				window->winGetPosition(&px, &py);
+				window->winSetPosition(px + edge[side] - drawn, py);
+				break;
+			}
+	}
+}
+
+static void uaAlignPage( GameWindow *page )
+{
+	if (!UAStyle_on() || !page || !comboBoxResolution || !sliderMusicVolume)
+		return;
+	const Real unit = TheDisplay->getUILayoutWidth() / 1280.0f;
+	Int edge[2], y;
+	comboBoxResolution->winGetScreenPosition(&edge[0], &y);
+	sliderMusicVolume->winGetScreenPosition(&edge[1], &y);
+	Int before[2] = { (Int)(18 * unit), (Int)(30 * unit) }, after[2] = { (Int)(18 * unit), (Int)(12 * unit) };
+	uaAlign(page->winGetChild(), edge, before, after);
+}
+
 // UA build: friends meet over our relay, so the addresses mean nothing here. The place shows what our picture is made of.
 static void uaGraphicsSection()
 {
@@ -384,6 +455,7 @@ static void uaGraphicsSection()
 	GameWindow *first = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:StaticTextOnlineIpAddresses"));
 	GameWindow *second = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:StaticTextFirewallPortOverride"));
 	GameWindow *parent = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:NetworkParent"));
+	uaCheckLimit = nullptr;
 	if (!comboBoxOnlineIP || !comboBoxLANIP || !entry || !first || !second)
 		return;
 	Int ex, ey, x, y, w, h, sw, sh;
@@ -394,24 +466,67 @@ static void uaGraphicsSection()
 	second->winGetSize(&sw, &sh);
 	first->winGetSize(&w, &h);
 	first->winSetSize(sw, h);
-	GadgetStaticTextSetText(first, UnicodeString(L"\u0422\u0456\u043d\u0456 \u0432 \u043a\u0443\u0442\u0430\u0445:"));
-	GadgetStaticTextSetText(second, UnicodeString(L"\u0421\u044f\u0439\u0432\u043e \u0441\u0432\u0456\u0442\u043b\u0430:"));
+	GadgetStaticTextSetText(first, UnicodeString(UA_T(L"\u0422\u0456\u043d\u0456 \u0432 \u043a\u0443\u0442\u0430\u0445", L"Shadows in corners")));
+	GadgetStaticTextSetText(second, UnicodeString(UA_T(L"\u0421\u044f\u0439\u0432\u043e \u0441\u0432\u0456\u0442\u043b\u0430", L"Light glow")));
 	for (const char *name : GONE)
 		if (GameWindow *window = TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey(name)))
 			window->winHide(TRUE);
 	// the heading has no name of its own
 	for (GameWindow *child = parent ? parent->winGetChild() : nullptr; child; child = child->winGetNext())
 		if (BitIsSet(child->winGetStyle(), GWS_STATIC_TEXT) && GadgetStaticTextGetText(child) == TheGameText->fetch("GUI:NetworkOptions"))
-			GadgetStaticTextSetText(child, UnicodeString(L"\u0415\u0424\u0415\u041a\u0422\u0418 \u0413\u0420\u0410\u0424\u0406\u041a\u0418"));
-	GameWindow *const boxes[UALOOK_COUNT] = { comboBoxOnlineIP, comboBoxLANIP };
-	for (Int what = 0; what < UALOOK_COUNT; ++what)
+			GadgetStaticTextSetText(child, UnicodeString(UA_T(L"\u0415\u0424\u0415\u041a\u0422\u0418 \u0413\u0420\u0410\u0424\u0406\u041a\u0418", L"GRAPHICS EFFECTS")));
+	GameWindow *const boxes[UALOOK_BOXES] = { comboBoxOnlineIP, comboBoxLANIP };
+	for (Int what = 0; what < UALOOK_BOXES; ++what)
 	{
 		const Color color = GameMakeColor(255, 255, 255, 255);
 		GadgetComboBoxReset(boxes[what]);
-		GadgetComboBoxAddEntry(boxes[what], UnicodeString(L"\u0423\u0432\u0456\u043c\u043a\u043d\u0435\u043d\u043e"), color);
-		GadgetComboBoxAddEntry(boxes[what], UnicodeString(L"\u0412\u0438\u043c\u043a\u043d\u0435\u043d\u043e"), color);
+		GadgetComboBoxAddEntry(boxes[what], UnicodeString(UA_T(L"\u0423\u0432\u0456\u043c\u043a\u043d\u0435\u043d\u043e", L"On")), color);
+		GadgetComboBoxAddEntry(boxes[what], UnicodeString(UA_T(L"\u0412\u0438\u043c\u043a\u043d\u0435\u043d\u043e", L"Off")), color);
 		GadgetComboBoxSetSelectedPos(boxes[what], UALook_on(what) ? 0 : 1);
 	}
+
+	// the two labels look like those of the rest of the page
+	GameWindow *const labels[] = { first, second };
+	for (GameWindow *label : labels)
+	{
+		Int left, top, boxW, boxH, labelW, labelH;
+		label->winGetPosition(&left, &top);
+		label->winGetSize(&labelW, &labelH);
+		comboBoxLANIP->winGetSize(&boxW, &boxH);
+		label->winSetPosition(left, label == first ? y : ey);
+		label->winSetSize(max(labelW, ex - left), boxH);
+		TextData *const text = (TextData *)label->winGetUserData();
+		text->centeredVertically = TRUE;
+		if (checkAlternateMouse)
+			GadgetStaticTextSetFont(label, checkAlternateMouse->winGetFont());
+	}
+
+	// the limit of pictures a second, one line below the two boxes
+	static const char LIMIT_NAME[] = "OptionsMenu.wnd:UACheckLimit";
+	uaCheckLimit = TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey(LIMIT_NAME));
+	if (!uaCheckLimit)
+	{
+		WinInstanceData inst;
+		inst.init();
+		inst.m_decoratedNameString = LIMIT_NAME;
+		inst.m_id = TheNameKeyGenerator->nameToKey(LIMIT_NAME);
+		inst.m_style = GWS_CHECK_BOX | GWS_MOUSE_TRACK;
+		Int left, top, boxW, boxH;
+		second->winGetPosition(&left, &top);
+		comboBoxLANIP->winGetSize(&boxW, &boxH);
+		const Int row = abs(ey - y);
+		uaCheckLimit = TheWindowManager->gogoGadgetCheckbox(second->winGetParent(), WIN_STATUS_ENABLED, left, max(ey, y) + row,
+			ex + boxW - left, boxH * 9 / 10, &inst, checkAlternateMouse ? checkAlternateMouse->winGetFont() : second->winGetFont(), TRUE);
+		if (uaCheckLimit)
+		{
+			const Color white = GameMakeColor(255, 255, 255, 255), black = GameMakeColor(0, 0, 0, 255);
+			uaCheckLimit->winSetEnabledTextColors(white, black);
+			uaCheckLimit->winSetHiliteTextColors(white, black);
+			GadgetCheckBoxSetText(uaCheckLimit, UnicodeString(UA_T(L"\u041d\u0435 \u0431\u0456\u043b\u044c\u0448\u0435 120 \u043a\u0430\u0434\u0440\u0456\u0432 \u0437\u0430 \u0441\u0435\u043a\u0443\u043d\u0434\u0443", L"No more than 120 frames a second")));
+		}
+	}
+	if (uaCheckLimit)
+		GadgetCheckBoxSetChecked(uaCheckLimit, UASettings_frameLimit() <= UALIMIT_DEFAULT);
 }
 
 static void saveOptions()
@@ -526,8 +641,8 @@ static void saveOptions()
 
 	//-------------------------------------------------------------------------------------------------
 	// UA build: the two boxes of the network part switch our own effects now (uaGraphicsSection)
-	GameWindow *const uaBoxes[UALOOK_COUNT] = { comboBoxOnlineIP, comboBoxLANIP };
-	for (Int what = 0; what < UALOOK_COUNT; ++what)
+	GameWindow *const uaBoxes[UALOOK_BOXES] = { comboBoxOnlineIP, comboBoxLANIP };
+	for (Int what = 0; what < UALOOK_BOXES; ++what)
 		if (uaBoxes[what])
 		{
 			GadgetComboBoxGetSelectedPos(uaBoxes[what], &index);
@@ -537,6 +652,14 @@ static void saveOptions()
 				(*pref)[UALook_name(what)] = index == 0 ? "yes" : "no";
 			}
 		}
+
+	// UA build: pictures a second. Only the picture: the game itself keeps its own clock of 30 steps a second.
+	if (uaCheckLimit)
+	{
+		const Bool limited = GadgetCheckBoxIsChecked(uaCheckLimit);
+		if (limited != (UASettings_frameLimit() <= UALIMIT_DEFAULT))
+			UASettings_setFrameLimit(*pref, limited ? UALIMIT_DEFAULT : UALIMIT_NONE);
+	}
 
 	//-------------------------------------------------------------------------------------------------
 	// Firewall Port Override
@@ -896,9 +1019,23 @@ static void saveOptions()
 	oldDispSettings.bitDepth = TheDisplay->getBitDepth();
 	oldDispSettings.windowed = TheDisplay->getWindowed();
 
-	if (comboBoxResolution && comboBoxResolution->winGetEnabled() && index < TheDisplay->getDisplayModeCount() && index >= 0)
+	// UA build: entry 0 is the size of the screen, the list of the card follows. Untouched, nothing changes.
+	if (comboBoxResolution && comboBoxResolution->winGetEnabled() && index != uaResolutionShown && index <= TheDisplay->getDisplayModeCount() && index >= 0)
 	{
-		TheDisplay->getDisplayModeDescription(index,&xres,&yres,&bitDepth);
+		xres = oldDispSettings.xRes;
+		yres = oldDispSettings.yRes;
+		bitDepth = oldDispSettings.bitDepth;
+		if (index == 0)
+			UAScreen_autoSize(&xres, &yres);
+		else
+			TheDisplay->getDisplayModeDescription(index - 1,&xres,&yres,&bitDepth);
+
+		UAOldResolution = (*pref)["Resolution"];
+		AsciiString prefString = "auto";
+		if (index != 0)
+			prefString.format("%d %d own", xres, yres );
+		(*pref)["Resolution"] = prefString;
+
 		if (TheGlobalData->m_xResolution != xres || TheGlobalData->m_yResolution != yres)
 		{
 			if (TheDisplay->setDisplayMode(xres,yres,bitDepth,TheDisplay->getWindowed()))
@@ -916,10 +1053,6 @@ static void saveOptions()
 				newDispSettings.bitDepth = bitDepth;
 				newDispSettings.windowed = TheDisplay->getWindowed();
 
-				AsciiString prefString;
-				prefString.format("%d %d", xres, yres );
-				(*pref)["Resolution"] = prefString;
-
 				TheShell->recreateWindowLayouts();
 
 				TheInGameUI->recreateControlBar();
@@ -930,6 +1063,8 @@ static void saveOptions()
 				TheTacticalView->setCameraHeightAboveGroundLimitsToDefault();
 				TheTacticalView->setZoomToMax();
 			}
+			else
+				(*pref)["Resolution"] = UAOldResolution;
 		}
 	}
 
@@ -962,6 +1097,34 @@ static void cancelAdvancedOptions()
 	WinAdvancedDisplay->winHide(TRUE);
 }
 
+// UA build: the launcher keeps the version in version.txt next to the engine. Without it: number of the commit.
+static UnicodeString uaEngineVersion()
+{
+	UnicodeString version = TheVersion->getUnicodeProductVersion();
+#ifdef SAGE_USE_SDL3
+	static const char *const PLACES[] = { "version.txt", "../version.txt" };
+	const char *const base = SDL_GetBasePath();
+	for (const char *place : PLACES)
+	{
+		AsciiString path;
+		path.format("%s%s", base ? base : "", place);
+		char line[64] = "";
+		if (FILE *f = fopen(path.str(), "r"))
+		{
+			const Bool read = fgets(line, sizeof(line), f) != nullptr;
+			fclose(f);
+			line[strcspn(line, "\r\n")] = 0;
+			if (read && line[0])
+			{
+				version.translate(line);
+				break;
+			}
+		}
+	}
+#endif
+	return version;
+}
+
 // TheSuperHackers @tweak Now prints additional version information in the version label.
 static void initLabelVersion()
 {
@@ -973,6 +1136,14 @@ static void initLabelVersion()
 		if (TheVersion && TheGlobalData)
 		{
 			UnicodeString text = TheVersion->getUnicodeProductVersionHashString();
+			if (UAStyle_on())	// UA build: our name, the version of the engine, and the codes that must be equal for all players
+			{
+				UnicodeString codes;
+				codes.format(L" | exe:%08X ini:%08X", TheGlobalData->m_exeCRC, TheGlobalData->m_iniCRC);
+				text = L"RUBIZH ";
+				text.concat(uaEngineVersion());
+				text.concat(codes);
+			}
 			GadgetStaticTextSetText( labelVersion, text );
 		}
 		else
@@ -980,6 +1151,223 @@ static void initLabelVersion()
 			labelVersion->winHide( TRUE );
 		}
 	}
+}
+
+// UA build: with the mod the screen shows our page by categories (UAOptionsPage.cpp). The stock gadgets stay, hidden:
+// the page puts the choices into them and into the preferences and presses the stock button, so applying is the same.
+static void uaPressButton( const char *name )
+{
+	GameWindow *parent = TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:OptionsMenuParent"));
+	const NameKeyType id = TheNameKeyGenerator->nameToKey(name);
+	GameWindow *button = TheWindowManager->winGetWindowFromId(nullptr, id);
+	if (parent && button)
+		TheWindowManager->winSendSystemMsg(parent, GBM_SELECTED, (WindowMsgData)button, id);
+}
+
+static UAOptionsValues s_uaOpened;	///< what the page started with: only what differs is touched
+
+static void uaPrefFlag( const char *name, Int on )
+{
+	(*pref)[name] = on ? "yes" : "no";
+}
+
+static void uaApplyPage( const UAOptionsValues &v )
+{
+	if (!pref)
+		return;
+	const UAOptionsValues &was = s_uaOpened;
+	const Int detail = v.detail, antiAlias = v.antiAlias, resolution = v.resolution;
+	if (detail != was.detail)
+		GadgetComboBoxSetSelectedPos(comboBoxDetail, detail);
+	if (antiAlias != was.antiAlias)
+		GadgetComboBoxSetSelectedPos(comboBoxAntiAliasing, antiAlias);
+	if (resolution != was.resolution)
+		GadgetComboBoxSetSelectedPos(comboBoxResolution, resolution);
+
+	for (Int what = 0; what < UALOOK_COUNT; ++what)
+		if (what != UALOOK_GRAIN && what != UALOOK_CULL)
+		{
+			UALook_set(what, v.look[what] != 0);
+			uaPrefFlag(UALook_name(what), v.look[what]);
+		}
+	GameWindow *const boxes[UALOOK_BOXES] = { comboBoxOnlineIP, comboBoxLANIP };
+	for (Int what = 0; what < UALOOK_BOXES; ++what)
+		if (boxes[what])
+			GadgetComboBoxSetSelectedPos(boxes[what], v.look[what] ? 0 : 1);
+
+	if (v.frameLimit != was.frameLimit)
+		UASettings_setFrameLimit(*pref, v.frameLimit);
+	if (v.vsync != was.vsync)
+		UASettings_setVSync(*pref, v.vsync != 0);
+	if (v.grass != was.grass)
+		UASettings_setGrassAmount(*pref, v.grass);
+	if (v.master != was.master)
+		UASettings_setMasterVolume(*pref, v.master);
+	if (v.language != was.language)
+		UASettings_setNextEnglish(*pref, v.language != 0);
+	if (v.hints != was.hints)
+		UAGuide_setHints(v.hints != 0, pref);
+	if (v.platoons != was.platoons)
+		UAUnits_setAuto(v.platoons != 0, pref);
+	if (v.hudSize != was.hudSize)
+		UAHud_setSize(v.hudSize, pref);
+	if (v.wasd != was.wasd)
+		UASettings_setWasd(*pref, (UAWasdMode)v.wasd);
+	if (v.pauseKey != was.pauseKey)
+		UASettings_setPauseKey(*pref, UA_PAUSE_KEYS[v.pauseKey]);
+	if (v.signalKey != was.signalKey)
+		UASettings_setSignalKey(*pref, v.signalKey);
+
+	GadgetSliderSetPosition(sliderGamma, v.brightness);
+	GadgetSliderSetPosition(sliderMusicVolume, v.music);
+	GadgetSliderSetPosition(sliderSFXVolume, v.effects);
+	GadgetSliderSetPosition(sliderVoiceVolume, v.voices);
+	if (v.scroll != was.scroll)
+		GadgetSliderSetPosition(sliderScrollSpeed, v.scroll);
+	GadgetCheckBoxSetChecked(checkAlternateMouse, v.alternateMouse != 0);
+	GadgetCheckBoxSetChecked(checkRetaliation, v.retaliation != 0);
+	GadgetCheckBoxSetChecked(checkDoubleClickAttackMove, v.doubleClick != 0);
+
+	// saveOptions() reads these from the preferences
+	if (v.cursorInside != was.cursorInside)
+	{
+		uaPrefFlag("CursorCaptureEnabledInWindowedGame", v.cursorInside);
+		uaPrefFlag("CursorCaptureEnabledInWindowedMenu", v.cursorInside);
+		uaPrefFlag("CursorCaptureEnabledInFullscreenGame", v.cursorInside);
+		uaPrefFlag("CursorCaptureEnabledInFullscreenMenu", v.cursorInside);
+	}
+	if (v.edgeScroll != was.edgeScroll)
+	{
+		uaPrefFlag("ScreenEdgeScrollEnabledInWindowedApp", v.edgeScroll);
+		uaPrefFlag("ScreenEdgeScrollEnabledInFullscreenApp", v.edgeScroll);
+	}
+	uaPrefFlag("UseRightMouseScrollWithAlternateMouse", v.rightScroll);
+	uaPrefFlag("PlayAudioInBackground", v.soundInBackground);
+	uaPrefFlag("ShowMoneyPerMinute", v.moneyPerMinute);
+	uaPrefFlag("ArchiveReplays", v.keepReplays);
+
+	uaPressButton("OptionsMenu.wnd:ButtonAccept");
+}
+
+static void uaCancelPage()
+{
+	uaPressButton("OptionsMenu.wnd:ButtonBack");
+}
+
+/// the usual choices; nothing changes until they are accepted
+static void uaDefaultPage( UAOptionsValues &v )
+{
+	const Bool inMatch = TheGameLogic->isInGame() && !TheGameLogic->isInShellGame();
+	const Int level = (Int)TheGameLODManager->getRecommendedStaticLODLevel();
+	const Bool strong = level >= STATIC_GAME_LOD_HIGH;
+	if (!inMatch)
+	{
+		v.detail = level;
+		v.resolution = 0;
+	}
+	v.antiAlias = strong ? 2 : 0;
+	for (Int what = 0; what < UALOOK_COUNT; ++what)
+		v.look[what] = what != UALOOK_GRAIN && (what < UALOOK_BOXES || what == UALOOK_CULL || strong);
+	v.grass = 100;
+	v.frameLimit = UALIMIT_DEFAULT;
+	if (UASettings_canSwitchVSync())
+		v.vsync = TRUE;
+	v.brightness = 50;
+	v.cursorInside = TRUE;
+	v.master = 100;
+	v.music = REAL_TO_INT(TheAudio->getAudioSettings()->m_defaultMusicVolume * 100.0f);
+	v.effects = REAL_TO_INT(MAX(TheAudio->getAudioSettings()->m_defaultSoundVolume, TheAudio->getAudioSettings()->m_default3DSoundVolume) * 100.0f);
+	v.voices = REAL_TO_INT(TheAudio->getAudioSettings()->m_defaultSpeechVolume * 100.0f);
+	v.soundInBackground = FALSE;
+	v.wasd = UAWASD_OFF;
+	v.scroll = REAL_TO_INT(TheGlobalData->m_keyboardDefaultScrollFactor * 100.0f);
+	v.pauseKey = 0;
+	v.signalKey = UASIGNALKEY_USUAL;
+	v.edgeScroll = TRUE;
+	v.alternateMouse = FALSE;
+	v.rightScroll = TRUE;
+	v.retaliation = TRUE;
+	v.doubleClick = FALSE;
+	v.moneyPerMinute = FALSE;
+	v.keepReplays = FALSE;
+	v.hints = TRUE;
+	v.platoons = TRUE;
+	v.hudSize = 100;
+}
+
+static void uaOpenPage( GameWindow *parent )
+{
+	UAOptionsValues v;
+	memset(&v, 0, sizeof(v));
+	GadgetComboBoxGetSelectedPos(comboBoxDetail, &v.detail);
+	GadgetComboBoxGetSelectedPos(comboBoxAntiAliasing, &v.antiAlias);
+	GadgetComboBoxGetSelectedPos(comboBoxResolution, &v.resolution);
+	for (Int what = 0; what < UALOOK_COUNT; ++what)
+		v.look[what] = UALook_on(what) ? 1 : 0;
+	v.frameLimit = UASettings_frameLimit();
+	v.vsync = UASettings_vsync();
+	v.grass = UASettings_grassAmount();
+	v.master = UASettings_masterVolume();
+	v.wasd = UASettings_wasd();
+	v.signalKey = UASettings_signalKey();
+	v.hints = UAGuide_hints();
+	v.platoons = UAUnits_auto();
+	v.hudSize = UAHud_size();
+	v.language = UASettings_nextEnglish() ? 1 : 0;
+	for (Int i = 0; i < UA_PAUSE_KEY_COUNT; ++i)
+		if (UASettings_pauseKey().compareNoCase(UA_PAUSE_KEYS[i]) == 0)
+			v.pauseKey = i;
+	v.brightness = REAL_TO_INT(pref->getGammaValue());
+	v.music = REAL_TO_INT(pref->getMusicVolume());
+	v.effects = REAL_TO_INT(MAX(pref->getSoundVolume(), pref->get3DSoundVolume()));
+	v.voices = REAL_TO_INT(pref->getSpeechVolume());
+	v.scroll = REAL_TO_INT(TheGlobalData->m_keyboardScrollFactor * 100.0f);
+	v.cursorInside = (pref->getCursorCaptureMode() & (CursorCaptureMode_EnabledInFullscreenGame | CursorCaptureMode_EnabledInWindowedGame)) != 0;
+	v.edgeScroll = (pref->getScreenEdgeScrollMode() & (ScreenEdgeScrollMode_EnabledInFullscreenApp | ScreenEdgeScrollMode_EnabledInWindowedApp)) != 0;
+	v.alternateMouse = TheGlobalData->m_useAlternateMouse;
+	v.rightScroll = pref->getRightMouseScrollWithAlternateMouseEnabled();
+	v.soundInBackground = pref->getPlayAudioInBackground();
+	v.retaliation = TheGlobalData->m_clientRetaliationModeEnabled;
+	v.doubleClick = TheGlobalData->m_doubleClickAttackMove;
+	v.moneyPerMinute = pref->getShowMoneyPerMinute();
+	v.keepReplays = pref->getArchiveReplaysEnabled();
+	s_uaOpened = v;
+
+	static std::vector<UnicodeString> resolutions;
+	resolutions.clear();
+	UnicodeString line;
+	Int width = TheDisplay->getWidth(), height = TheDisplay->getHeight();
+	UAScreen_autoSize(&width, &height);
+	line.format(UA_T(L"\u0410\u0432\u0442\u043e (%d x %d)", L"Auto (%d x %d)"), width, height);
+	resolutions.push_back(line);
+	// the same lines as in the stock box
+	for (Int i = 0; i < TheDisplay->getDisplayModeCount(); ++i)
+	{
+		Int xres, yres, bits;
+		TheDisplay->getDisplayModeDescription(i, &xres, &yres, &bits);
+		line.format(L"%d x %d", xres, yres);
+		resolutions.push_back(line);
+	}
+	if (GadgetComboBoxGetLength(comboBoxResolution) > (Int)resolutions.size())
+	{
+		line.format(L"%d x %d", TheDisplay->getWidth(), TheDisplay->getHeight());
+		resolutions.push_back(line);
+	}
+
+	UAOptionsSetup setup;
+	setup.resolutions = &resolutions[0];
+	setup.resolutionCount = (Int)resolutions.size();
+	GadgetSliderGetMinMax(sliderScrollSpeed, &setup.scrollMin, &setup.scrollMax);
+	setup.inMatch = !comboBoxDetail->winGetEnabled();
+	setup.canSwitchVSync = UASettings_canSwitchVSync();
+	setup.version = UnicodeString(UA_T(L"\u0440\u0443\u0448\u0456\u0439 ", L"engine "));
+	setup.version.concat(uaEngineVersion());
+
+	// the stock box of the limit would overrule the slider
+	uaCheckLimit = nullptr;
+
+	const UAOptionsActions actions = { uaApplyPage, uaCancelPage, uaDefaultPage };
+	UAOptionsPage_open(parent, v, setup, actions);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1248,25 +1636,21 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	GadgetComboBoxSetSelectedPos(comboBoxAntiAliasing, pos);
 
 	// get resolution from saved preferences file
-	AsciiString selectedResolution = (*pref) ["Resolution"];
-	Int selectedXRes=DEFAULT_DISPLAY_WIDTH;
-	Int selectedYRes=DEFAULT_DISPLAY_HEIGHT;
+	Int selectedXRes, selectedYRes;
+	const Bool automatic = !pref->getChosenResolution(&selectedXRes, &selectedYRes);
 	Int selectedResIndex=-1;
-	if (!selectedResolution.isEmpty())
-	{
-		//try to parse 2 integers out of string
-		if (sscanf(selectedResolution.str(),"%d%d", &selectedXRes, &selectedYRes) != 2)
-		{
-			selectedXRes=DEFAULT_DISPLAY_WIDTH;
-			selectedYRes=DEFAULT_DISPLAY_HEIGHT;
-		}
-	}
 
 	// populate resolution modes
 	GadgetComboBoxReset(comboBoxResolution);
 	Int numResolutions = TheDisplay->getDisplayModeCount();
 	UnsignedInt displayWidth = TheDisplay->getWidth();
 	UnsignedInt displayHeight = TheDisplay->getHeight();
+
+	// UA build: first the size of the screen, so that nobody has to look for it in the list
+	Int autoWidth = displayWidth, autoHeight = displayHeight;
+	UAScreen_autoSize(&autoWidth, &autoHeight);
+	str.format(UA_T(L"\u0410\u0432\u0442\u043e (%d x %d)", L"Auto (%d x %d)"), autoWidth, autoHeight);
+	GadgetComboBoxAddEntry( comboBoxResolution, str, color );
 
 	for( i = 0; i < numResolutions; ++i )
 	{	Int xres,yres,bitDepth;
@@ -1277,8 +1661,10 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 		// instead of the resolution read from the Option Preferences, because the active display resolution
 		// is the most relevant to make a selection with and the Option Preferences could be wrong.
 		if ( xres == displayWidth && yres == displayHeight )
-			selectedResIndex=i;
+			selectedResIndex=i + 1;
 	}
+	if (automatic && autoWidth == (Int)displayWidth && autoHeight == (Int)displayHeight)
+		selectedResIndex = 0;
 
 	if (selectedResIndex == -1)
 	{
@@ -1292,6 +1678,7 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	}
 
 	GadgetComboBoxSetSelectedPos( comboBoxResolution, selectedResIndex );
+	uaResolutionShown = selectedResIndex;
 
 	// set the display detail
 	// TheSuperHackers @tweak xezon 24/09/2025 The Detail Combo Box now has the same value order as StaticGameLODLevel for simplicity.
@@ -1441,6 +1828,8 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	// set the gamma slider
  	GadgetSliderSetPosition( sliderGamma, REAL_TO_INT(pref->getGammaValue()) );
 
+	uaAlignPage(TheWindowManager->winGetWindowFromId(nullptr, NAMEKEY("OptionsMenu.wnd:OptionsMenuParent")));
+
 	// show menu
 	layout->hide( FALSE );
 
@@ -1484,8 +1873,15 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	}
 
 
-	TheWindowManager->winSetModal(parent);
+	// only a root window can be modal, and in our own layout the parent lies in a nameless one
+	GameWindow *root = parent;
+	while (root && root->winGetParent())
+		root = root->winGetParent();
+	TheWindowManager->winSetModal(root);
 	ignoreSelected = FALSE;
+
+	if (UAStyle_on())
+		uaOpenPage(parent);
 }
 
 //-------------------------------------------------------------------------------------------------
